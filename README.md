@@ -12,86 +12,41 @@ GodzillaBot is a complete architectural redesign of the crypto trading bot, feat
 GodzillaBot follows Domain-Driven Design (DDD) principles with a hexagonal architecture:
 
 ```mermaid
-graph TD
-    %% Presentation Layer
-    subgraph PL ["🎨 Presentation Layer"]
-        CI["📟 Console Interface<br/>Clean, Minimal, Symmetrical"]
-    end
-    
-    %% Event Communication
-    EB["⚡ Event Bus (AsyncIO)<br/>🔄 Pub/Sub Pattern for Decoupling"]
-    
-    %% Application Layer - Symmetrical 3x2 Grid
-    subgraph AL ["🔧 Application Layer"]
-        direction TB
-        subgraph ROW1 [" "]
-            UC["📋 Use Cases"] 
-            CQ["📝 Commands/Queries"]
-            EH["🎯 Event Handlers"]
-        end
-        subgraph ROW2 [" "]
-            OR["🎼 Orchestrators"]
-            DE["🧠 Decision Engine"]
-        end
-    end
-    
-    %% Core Domain Layer - Symmetrical Layout
-    subgraph CDL ["💎 Core Domain"]
-        direction TB
-        subgraph DROW1 [" "]
-            EN["📦 Entities"]
-            VO["💰 Value Objects"]
-            AG["🏗️ Aggregates"]
-        end
-        subgraph DROW2 [" "]
-            DE_EVENTS["📡 Domain Events"]
-            REPO_INT["🔌 Repository Interfaces"]
-        end
-    end
-    
-    %% Infrastructure Layer - Symmetrical Layout
-    subgraph IL ["🛠️ Infrastructure Layer"]
-        direction TB
-        subgraph IROW1 [" "]
-            EA["🏦 Exchange Adapters"]
-            AI["🤖 AI Service Adapters"]
-        end
-        subgraph IROW2 [" "]
-            DB["💾 Database Repositories"]
-            LOG["📊 Logging Services"]
-            CONFIG["⚙️ Configuration Loader"]
-        end
-    end
-    
-    %% Vertical Flow Connections
-    CI --> EB
-    EB --> AL
-    AL --> CDL
-    CDL --> IL
-    
-    %% Internal Connections (simplified)
-    UC -.-> OR
-    CQ -.-> EH
-    OR -.-> DE
-    
-    EN -.-> VO
-    EN -.-> DE_EVENTS
-    AG -.-> EN
-    
-    %% Styling
-    classDef presentationStyle fill:#e1f5fe,stroke:#01579b,stroke-width:2px
-    classDef eventStyle fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
-    classDef applicationStyle fill:#e8f5e8,stroke:#1b5e20,stroke-width:2px
-    classDef domainStyle fill:#fff3e0,stroke:#e65100,stroke-width:2px
-    classDef infrastructureStyle fill:#fce4ec,stroke:#880e4f,stroke-width:2px
-    classDef hiddenStyle fill:transparent,stroke:transparent
-    
-    class PL,CI presentationStyle
-    class EB eventStyle
-    class AL,UC,CQ,EH,OR,DE applicationStyle
-    class CDL,EN,VO,DE_EVENTS,AG,REPO_INT domainStyle
-    class IL,EA,AI,DB,LOG,CONFIG infrastructureStyle
-    class ROW1,ROW2,DROW1,DROW2,IROW1,IROW2 hiddenStyle
+%%{init: {"theme": "dark", "flowchart": {"diagramPadding": 12, "htmlLabels": true, "curve": "linear"}} }%%
+graph TB
+  A[Console Interface<br/>(Clean, Minimal, Symmetrical)]
+  A --> B[Event Bus (AsyncIO)<br/>(Pub/Sub for Decoupling)]
+
+  subgraph C["Core Domain"]
+    direction TB
+    C1[Entities]
+    C2[Value Objects]
+    C3[Domain Events]
+    C4[Aggregates]
+    C5[Repositories]
+  end
+
+  subgraph D["Application Layer"]
+    direction TB
+    D1[Use Cases]
+    D2[Commands / Queries]
+    D3[Event Handlers]
+    D4[Orchestrators]
+    D5[Decision Engine]
+  end
+
+  subgraph E["Infrastructure"]
+    direction TB
+    E1[Exchange Adapters]
+    E2[AI Service Adapters]
+    E3[Database Repositories]
+    E4[Logging Services]
+    E5[Configuration Loader]
+  end
+
+  B --> C
+  B --> D
+  B --> E
 ```
 
 ## ✨ Key Features
