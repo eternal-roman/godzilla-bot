@@ -12,41 +12,40 @@ GodzillaBot is a complete architectural redesign of the crypto trading bot, feat
 GodzillaBot follows Domain-Driven Design (DDD) principles with a hexagonal architecture:
 
 ```mermaid
-%%{init: {"theme": "dark", "flowchart": {"diagramPadding": 12, "htmlLabels": true, "curve": "linear"}} }%%
-graph TB
-  A[Console Interface<br/>(Clean, Minimal, Symmetrical)]
-  A --> B[Event Bus (AsyncIO)<br/>(Pub/Sub for Decoupling)]
+flowchart TB
+  UI[Console Interface]
+  UI --> BUS[Event Bus (AsyncIO)\n(Pub/Sub for Decoupling)]
 
-  subgraph C["Core Domain"]
+  subgraph CORE["Core Domain"]
     direction TB
-    C1[Entities]
-    C2[Value Objects]
-    C3[Domain Events]
-    C4[Aggregates]
-    C5[Repositories]
+    CORE1[Entities]
+    CORE2[Value Objects]
+    CORE3[Domain Events]
+    CORE4[Aggregates]
+    CORE5[Repositories]
   end
 
-  subgraph D["Application Layer"]
+  subgraph APP["Application Layer"]
     direction TB
-    D1[Use Cases]
-    D2[Commands / Queries]
-    D3[Event Handlers]
-    D4[Orchestrators]
-    D5[Decision Engine]
+    APP1[Use Cases]
+    APP2[Commands / Queries]
+    APP3[Event Handlers]
+    APP4[Orchestrators]
+    APP5[Decision Engine]
   end
 
-  subgraph E["Infrastructure"]
+  subgraph INFRA["Infrastructure"]
     direction TB
-    E1[Exchange Adapters]
-    E2[AI Service Adapters]
-    E3[Database Repositories]
-    E4[Logging Services]
-    E5[Configuration Loader]
+    INF1[Exchange Adapters]
+    INF2[AI Service Adapters]
+    INF3[Database Repositories]
+    INF4[Logging Services]
+    INF5[Configuration Loader]
   end
 
-  B --> C
-  B --> D
-  B --> E
+  BUS --> CORE1
+  BUS --> APP1
+  BUS --> INF1
 ```
 
 ## ✨ Key Features
