@@ -11,43 +11,26 @@ GodzillaBot is a complete architectural redesign of the crypto trading bot, feat
 
 GodzillaBot follows Domain-Driven Design (DDD) principles with a hexagonal architecture:
 
-```mermaid
-
-flowchart TB
-  UI[Console Interface]
-  UI --> BUS[Event Bus (AsyncIO)\n(Pub/Sub for Decoupling)]
-
-  subgraph CORE["Core Domain"]
-    direction TB
-    CORE1[Entities]
-    CORE2[Value Objects]
-    CORE3[Domain Events]
-    CORE4[Aggregates]
-    CORE5[Repositories]
-  end
-
-  subgraph APP["Application Layer"]
-    direction TB
-    APP1[Use Cases]
-    APP2[Commands / Queries]
-    APP3[Event Handlers]
-    APP4[Orchestrators]
-    APP5[Decision Engine]
-  end
-
-  subgraph INFRA["Infrastructure"]
-    direction TB
-    INF1[Exchange Adapters]
-    INF2[AI Service Adapters]
-    INF3[Database Repositories]
-    INF4[Logging Services]
-    INF5[Configuration Loader]
-  end
-
-  BUS --> CORE1
-  BUS --> APP1
-  BUS --> INF1
-
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                              Console Interface                               │
+│                         Clean, Minimal, Symmetrical                          │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                   │
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                             Event Bus (AsyncIO)                              │
+│                       Pub/Sub Pattern for Decoupling                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                   │
+┌───────────────────────────┬───────────────────────────┬───────────────────────────┐
+│        Core Domain        │      Application Layer    │       Infrastructure      │
+├───────────────────────────┼───────────────────────────┼───────────────────────────┤
+│ • Entities                │ • Use Cases               │ • Exchange Adapters       │
+│ • Value Objects           │ • Commands / Queries      │ • AI Service Adapters     │
+│ • Domain Events           │ • Event Handlers          │ • Database Repositories   │
+│ • Aggregates              │ • Orchestrators           │ • Logging Services        │
+│ • Repositories            │ • Decision Engine         │ • Configuration Loader    │
+└───────────────────────────┴───────────────────────────┴───────────────────────────┘
 ```
 
 ## ✨ Key Features
