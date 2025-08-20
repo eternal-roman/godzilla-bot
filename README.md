@@ -12,25 +12,25 @@ GodzillaBot is a complete architectural redesign of the crypto trading bot, feat
 GodzillaBot follows Domain-Driven Design (DDD) principles with a hexagonal architecture:
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                          Console Interface                           │
-│                    (Clean, Minimal, Symmetrical)                    │
-└──────────────────────────────┬──────────────────────────────────────┘
-                               │
-┌──────────────────────────────┴──────────────────────────────────────┐
-│                         Event Bus (AsyncIO)                          │
-│                    (Pub/Sub Pattern for Decoupling)                 │
-└──────────────────────────────┬──────────────────────────────────────┘
-                               │
-┌─────────────────┬────────────┴────────────┬─────────────────────────┐
-│   Core Domain   │    Application Layer    │   Infrastructure        │
-├─────────────────┼────────────────────────┼─────────────────────────┤
-│ • Entities      │ • Use Cases            │ • Exchange Adapters     │
-│ • Value Objects │ • Commands/Queries     │ • AI Service Adapters   │
-│ • Domain Events │ • Event Handlers       │ • Database Repositories │
-│ • Aggregates    │ • Orchestrators        │ • Logging Services      │
-│ • Repositories  │ • Decision Engine      │ • Configuration Loader  │
-└─────────────────┴────────────────────────┴─────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                              Console Interface                               │
+│                         Clean, Minimal, Symmetrical                          │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                   │
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                             Event Bus (AsyncIO)                              │
+│                       Pub/Sub Pattern for Decoupling                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                   │
+┌───────────────────────────┬───────────────────────────┬───────────────────────────┐
+│        Core Domain        │      Application Layer    │       Infrastructure      │
+├───────────────────────────┼───────────────────────────┼───────────────────────────┤
+│ • Entities                │ • Use Cases               │ • Exchange Adapters       │
+│ • Value Objects           │ • Commands / Queries      │ • AI Service Adapters     │
+│ • Domain Events           │ • Event Handlers          │ • Database Repositories   │
+│ • Aggregates              │ • Orchestrators           │ • Logging Services        │
+│ • Repositories            │ • Decision Engine         │ • Configuration Loader    │
+└───────────────────────────┴───────────────────────────┴───────────────────────────┘
 ```
 
 ## ✨ Key Features
