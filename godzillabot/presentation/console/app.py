@@ -1,0 +1,450 @@
+"""Main console application for GodzillaBot."""
+
+import asyncio
+import sys
+from datetime import datetime
+from typing import Optional
+import argparse
+
+from godzillabot.shared.config import ConfigLoader, Settings
+from godzillabot.shared.constants import Colors
+from godzillabot.infrastructure.logging import setup_logging, StructuredLogger
+from godzillabot.application.orchestration import TradingCycleOrchestrator, TradingCycleConfig
+from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
+from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
+from .displays import BannerDisplay, PortfolioDisplay, MarketDisplay, TradeDisplay
+from .commands import CommandParser, CommandHandler
+
+
+class ConsoleApplication:
+    """Main console application for GodzillaBot."""
+    
+    def __init__(self, settings: Settings, mode: str = "live"):
+        """Initialize console application.
+        
+        Args:
+            settings: Application settings
+            mode: Trading mode (live, dry_run, backtest)
+        """
+        self._settings = settings
+        self._mode = mode
+        self._logger = StructuredLogger(__name__)
+        self._running = False
+        self._orchestrator: Optional[TradingCycleOrchestrator] = None
+        self._event_bus: Optional[AsyncEventBus] = None
+        
+        # Display components
+        self._banner_display = BannerDisplay()
+        self._portfolio_display = PortfolioDisplay()
+        self._market_display = MarketDisplay()
+        self._trade_display = TradeDisplay()
+        
+        # Command handling
+        self._command_parser = CommandParser()
+        self._command_handler: Optional[CommandHandler] = None
+        
+        # Note: Signal handlers are set up in main.py for immediate exit
+    
+    async def initialize(self) -> None:
+        """Initialize all components."""
+        try:
+            # Display banner
+            self._banner_display.show()
+            
+            self._logger.info(
+                f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot v2.0.0 initializing..."
+            )
+            
+            # Initialize event bus
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting event bus...")
+            self._event_bus = AsyncEventBus()
+            await self._event_bus.start()
+            
+            # Initialize database
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Initializing database...")
+            db_path = "data/godzillabot.db"  # Default database path
+            database = SQLiteDatabase(db_path)
+            await database.initialize()
+            
+            # Initialize repositories
+            from godzillabot.infrastructure.persistence.sqlite import (
+                SQLiteTradeRepository,
+                SQLitePositionRepository,
+                SQLiteMarketDataRepository
+            )
+            
+            trade_repo = SQLiteTradeRepository(database)
+            position_repo = SQLitePositionRepository(database)
+            market_repo = SQLiteMarketDataRepository(database)
+            
+            # Initialize exchange service
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to exchange...")
+            
+            if self._mode == "backtest":
+                # Backtest mode: Use mock exchange for historical simulation
+                from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
+                exchange_service = MockExchangeAdapter()
+                self._logger.info(f"{Colors.INFO}[Exchange]{Colors.RESET} Using mock exchange for backtesting")
+            elif self._mode == "dry_run":
+                # Dry run mode: Live market data + simulated trading
+                from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
+                from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
+                import os
+                
+                api_key = os.getenv('KRAKEN_API_KEY', '')
+                api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
+                
+                if not api_key or not api_secret:
+                    raise ValueError("Kraken API credentials not found in environment. Please check your .env file.")
+                
+                # Create real Kraken adapter for live data
+                real_kraken = KrakenExchangeAdapter(api_key=api_key, api_secret=api_secret)
+                
+                # Wrap with paper trading for simulated execution
+                exchange_service = PaperTradingAdapter(real_kraken)
+                self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Data, Paper Trading)")
+            else:
+                # Live mode: Real Kraken trading
+                from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
+                import os
+                
+                api_key = os.getenv('KRAKEN_API_KEY', '')
+                api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
+                
+                if not api_key or not api_secret:
+                    raise ValueError("Kraken API credentials not found in environment. Please check your .env file.")
+                
+                exchange_service = KrakenExchangeAdapter(
+                    api_key=api_key,
+                    api_secret=api_secret
+                )
+                self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Trading)")
+            await exchange_service.initialize()
+            
+            # Initialize AI service
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to AI service...")
+            
+            if self._mode == "backtest":
+                # Backtest mode: Use mock AI for historical simulation
+                from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+                ai_service = MockAIAdapter()
+                self._logger.info(f"{Colors.INFO}[AI]{Colors.RESET} Using mock AI for backtesting")
+            else:
+                # Live and dry_run modes: Use real Grok AI for live decisions
+                from godzillabot.infrastructure.ai.grok_adapter import GrokAIAdapter
+                import os
+                
+                # Try XAI_API_KEY is the Grok AI Key set in .env file
+                grok_api_key = os.getenv('XAI_API_KEY', '')
+                if not grok_api_key:
+                    raise ValueError("xAI API key not found in environment. Please check your .env file.")
+                
+                ai_service = GrokAIAdapter(
+                    api_key=grok_api_key,
+                    model=self._settings.ai.model,
+                    temperature=self._settings.ai.temperature
+                )
+                
+                if self._mode == "dry_run":
+                    self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Decisions, Paper Trading)")
+                else:
+                    self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Trading)")
+            
+            # Initialize technical analysis service
+            from godzillabot.infrastructure.analysis.ta_service import TechnicalAnalysisService
+            ta_service = TechnicalAnalysisService(
+                market_data_repo=market_repo,
+                exchange_service=exchange_service
+            )
+            
+            # Initialize use cases
+            from godzillabot.application.use_cases.analyze_market import AnalyzeMarketUseCase
+            from godzillabot.application.use_cases.execute_trade import ExecuteTradeUseCase
+            from godzillabot.application.use_cases.monitor_positions import MonitorPositionsUseCase
+            
+            analyze_market = AnalyzeMarketUseCase(
+                market_data_repo=market_repo,
+                ta_service=ta_service
+            )
+            
+            execute_trade = ExecuteTradeUseCase(
+                trade_repo=trade_repo,
+                position_repo=position_repo,
+                exchange_service=exchange_service,
+                event_bus=self._event_bus
+            )
+            
+            monitor_positions = MonitorPositionsUseCase(
+                position_repo=position_repo,
+                market_data_repo=market_repo,
+                event_bus=self._event_bus
+            )
+            
+            # Initialize command and query buses
+            from godzillabot.application.commands.base import CommandBus
+            from godzillabot.application.queries.base import QueryBus
+            
+            command_bus = CommandBus()
+            query_bus = QueryBus()
+            
+            # Register command handlers
+            from godzillabot.application.commands.place_trade import (
+                PlaceTradeCommand,
+                PlaceTradeCommandHandler
+            )
+            from godzillabot.application.commands.close_position import (
+                ClosePositionCommand,
+                ClosePositionCommandHandler
+            )
+            
+            command_bus.register(
+                PlaceTradeCommand,
+                PlaceTradeCommandHandler(execute_trade)
+            )
+            
+            command_bus.register(
+                ClosePositionCommand,
+                ClosePositionCommandHandler(position_repo, execute_trade, self._event_bus)
+            )
+            
+            # Register query handlers
+            from godzillabot.application.queries.portfolio_status import (
+                GetPortfolioStatusQuery,
+                GetPortfolioStatusQueryHandler
+            )
+            from godzillabot.application.queries.market_analysis import (
+                GetMarketAnalysisQuery,
+                GetMarketAnalysisQueryHandler
+            )
+            
+            query_bus.register(
+                GetPortfolioStatusQuery,
+                GetPortfolioStatusQueryHandler(
+                    position_repo,
+                    market_repo,
+                    exchange_service.get_balance
+                )
+            )
+            
+            query_bus.register(
+                GetMarketAnalysisQuery,
+                GetMarketAnalysisQueryHandler(analyze_market)
+            )
+            
+            # Initialize orchestrator
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting trading orchestrator...")
+            
+            cycle_config = TradingCycleConfig(
+                market_data_interval=self._settings.trading.data_fetch_interval,
+                ai_decision_interval=self._settings.trading.query_interval,
+                position_monitoring_interval=60
+            )
+            
+            self._orchestrator = TradingCycleOrchestrator(
+                settings=self._settings,
+                analyze_market_use_case=analyze_market,
+                monitor_positions_use_case=monitor_positions,
+                command_bus=command_bus,
+                query_bus=query_bus,
+                event_bus=self._event_bus,
+                ai_service=ai_service,
+                exchange_service=exchange_service,
+                market_data_repo=market_repo,
+                config=cycle_config
+            )
+            
+            # Initialize command handler
+            self._command_handler = CommandHandler(
+                orchestrator=self._orchestrator,
+                query_bus=query_bus,
+                command_bus=command_bus,
+                portfolio_display=self._portfolio_display,
+                market_display=self._market_display,
+                trade_display=self._trade_display
+            )
+            
+            # Subscribe displays to events
+            self._setup_event_subscriptions()
+            
+            self._logger.success(
+                f"{Colors.SUCCESS}[Ready]{Colors.RESET} GodzillaBot initialized successfully"
+            )
+            print()  # Visual separation
+            
+        except Exception as e:
+            self._logger.error(
+                f"{Colors.ERROR}[Error]{Colors.RESET} Failed to initialize: {e}"
+            )
+            raise
+    
+    def _setup_event_subscriptions(self) -> None:
+        """Setup event subscriptions for displays."""
+        from godzillabot.core.events import (
+            TradeExecutedEvent,
+            PositionUpdatedEvent,
+            MarketDataFetchedEvent
+        )
+        
+        # Portfolio display subscriptions
+        self._event_bus.subscribe(
+            PositionUpdatedEvent,
+            self._portfolio_display
+        )
+        
+        # Market display subscriptions
+        self._event_bus.subscribe(
+            MarketDataFetchedEvent,
+            self._market_display
+        )
+        
+        # Trade display subscriptions
+        self._event_bus.subscribe(
+            TradeExecutedEvent,
+            self._trade_display
+        )
+    
+    async def run(self) -> None:
+        """Run the console application."""
+        self._running = True
+        
+        try:
+            # Start orchestrator
+            await self._orchestrator.start()
+            
+            self._logger.info(
+                f"{Colors.SUCCESS}[Running]{Colors.RESET} Bot is running in {self._mode} mode"
+            )
+            self._logger.info(
+                f"{Colors.INFO}[Info]{Colors.RESET} Type 'help' for available commands"
+            )
+            print()  # Visual separation
+            
+            # Start command loop
+            await self._run_command_loop()
+            
+        except Exception as e:
+            self._logger.error(
+                f"{Colors.ERROR}[Error]{Colors.RESET} Application error: {e}"
+            )
+            raise
+        # Note: No finally block - we want immediate exit on Ctrl+C
+    
+    async def _run_command_loop(self) -> None:
+        """Run the interactive command loop."""
+        import aioconsole
+        
+        while self._running:
+            try:
+                # Get user input
+                command_str = await aioconsole.ainput(f"{Colors.INFO}>{Colors.RESET} ")
+                
+                if not command_str.strip():
+                    continue
+                
+                # Parse command
+                command = self._command_parser.parse(command_str)
+                
+                if command.name == "exit" or command.name == "quit":
+                    self._running = False
+                    break
+                
+                # Handle command
+                await self._command_handler.handle(command)
+                
+            except KeyboardInterrupt:
+                print(f"\n{Colors.WARNING}[Exit]{Colors.RESET} GodzillaBot stopped")
+                self._running = False
+                return  # Exit immediately
+            except Exception as e:
+                self._logger.error(
+                    f"{Colors.ERROR}[Error]{Colors.RESET} Command error: {e}"
+                )
+    
+    async def shutdown(self) -> None:
+        """Shutdown the application gracefully."""
+        self._logger.info(
+            f"\n{Colors.SYSTEM}[System]{Colors.RESET} Shutting down GodzillaBot..."
+        )
+        
+        try:
+            # Set short timeouts for shutdown to prevent hanging
+            shutdown_timeout = 2.0  # 2 seconds max
+            
+            # Stop orchestrator with timeout
+            if self._orchestrator:
+                try:
+                    await asyncio.wait_for(self._orchestrator.stop(), timeout=shutdown_timeout)
+                except asyncio.TimeoutError:
+                    self._logger.warning("Orchestrator shutdown timed out")
+            
+            # Stop event bus with timeout  
+            if self._event_bus:
+                try:
+                    await asyncio.wait_for(self._event_bus.shutdown(timeout=1.0), timeout=shutdown_timeout)
+                except asyncio.TimeoutError:
+                    self._logger.warning("Event bus shutdown timed out")
+            
+            self._logger.success(
+                f"{Colors.SUCCESS}[Shutdown]{Colors.RESET} GodzillaBot stopped"
+            )
+            
+        except Exception as e:
+            self._logger.error(
+                f"{Colors.ERROR}[Error]{Colors.RESET} Error during shutdown: {e}"
+            )
+            # Don't re-raise - just exit
+
+
+async def main():
+    """Main entry point."""
+    # Parse command line arguments
+    parser = argparse.ArgumentParser(description="GodzillaBot - Crypto Trading Bot")
+    parser.add_argument(
+        "--mode",
+        choices=["live", "dry_run", "backtest"],
+        default="dry_run",
+        help="Trading mode"
+    )
+    parser.add_argument(
+        "--config",
+        default="config.json",
+        help="Path to configuration file"
+    )
+    parser.add_argument(
+        "--log-level",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        default="INFO",
+        help="Logging level"
+    )
+    
+    args = parser.parse_args()
+    
+    # Setup logging
+    setup_logging(level=args.log_level)
+    
+    # Load configuration
+    config_loader = ConfigLoader()
+    settings = config_loader.load_from_file(args.config)
+    
+    # Validate configuration
+    config_loader.validate(settings)
+    
+    # Create and run application
+    app = ConsoleApplication(settings, mode=args.mode)
+    
+    try:
+        await app.initialize()
+        await app.run()
+    except KeyboardInterrupt:
+        # Immediate exit on Ctrl+C - don't hang in shutdown
+        print(f"\n{Colors.WARNING}[Interrupted]{Colors.RESET} Stopping GodzillaBot...")
+        return  # Exit immediately, let main.py handle the rest
+    except Exception as e:
+        print(f"{Colors.ERROR}[Fatal]{Colors.RESET} {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

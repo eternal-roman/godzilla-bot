@@ -1,0 +1,251 @@
+"""SQLite database connection and management."""
+
+import aiosqlite
+import logging
+from pathlib import Path
+from typing import Optional
+from contextlib import asynccontextmanager
+
+
+logger = logging.getLogger(__name__)
+
+
+class Database:
+    """SQLite database connection manager."""
+    
+    def __init__(self, db_path: str):
+        """Initialize database connection.
+        
+        Args:
+            db_path: Path to the SQLite database file
+        """
+        self.db_path = db_path
+        self._connection: Optional[aiosqlite.Connection] = None
+        
+        # Ensure directory exists
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    
+    async def initialize(self) -> None:
+        """Initialize database connection and create tables."""
+        self._connection = await aiosqlite.connect(
+            self.db_path,
+            isolation_level=None  # Auto-commit mode
+        )
+        
+        # Set row factory to return rows as dictionaries
+        self._connection.row_factory = aiosqlite.Row
+        
+        # Enable foreign keys
+        await self._connection.execute("PRAGMA foreign_keys = ON")
+        
+        # Enable WAL mode for better concurrency
+        await self._connection.execute("PRAGMA journal_mode = WAL")
+        
+        # Create tables
+        await self._create_tables()
+        
+        logger.info(f"Database initialized at {self.db_path}")
+    
+    async def _create_tables(self) -> None:
+        """Create database tables."""
+        # Trades table
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS trades (
+                id TEXT PRIMARY KEY,
+                pair_base TEXT NOT NULL,
+                pair_quote TEXT NOT NULL,
+                side TEXT NOT NULL,
+                order_type TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                price REAL NOT NULL,
+                status TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL,
+                executed_at TIMESTAMP,
+                executed_price REAL,
+                stop_loss REAL,
+                take_profit REAL,
+                cancel_reason TEXT
+            )
+        """)
+        
+        # Create indexes for trades
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_trades_status 
+            ON trades(status)
+        """)
+        
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_trades_pair 
+            ON trades(pair_base, pair_quote)
+        """)
+        
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_trades_created_at 
+            ON trades(created_at DESC)
+        """)
+        
+        # Positions table
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS positions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                asset TEXT NOT NULL UNIQUE,
+                quantity REAL NOT NULL,
+                entry_price REAL NOT NULL,
+                is_closed BOOLEAN NOT NULL DEFAULT 0,
+                exit_price REAL,
+                realized_pnl REAL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                closed_at TIMESTAMP
+            )
+        """)
+        
+        # Create indexes for positions
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_positions_asset 
+            ON positions(asset)
+        """)
+        
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_positions_is_closed 
+            ON positions(is_closed)
+        """)
+        
+        # Market data table
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS market_data (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pair_base TEXT NOT NULL,
+                pair_quote TEXT NOT NULL,
+                bid REAL NOT NULL,
+                ask REAL NOT NULL,
+                last REAL NOT NULL,
+                volume REAL NOT NULL,
+                timestamp TIMESTAMP NOT NULL,
+                high_24h REAL,
+                low_24h REAL,
+                vwap_24h REAL
+            )
+        """)
+        
+        # Create indexes for market data
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_market_data_pair_timestamp 
+            ON market_data(pair_base, pair_quote, timestamp DESC)
+        """)
+        
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_market_data_timestamp 
+            ON market_data(timestamp)
+        """)
+        
+        # Events table for event sourcing
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                event_data TEXT NOT NULL,
+                occurred_at TIMESTAMP NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        # Create index for events
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_events_occurred_at 
+            ON events(occurred_at DESC)
+        """)
+        
+        await self._connection.commit()
+    
+    @asynccontextmanager
+    async def transaction(self):
+        """Create a database transaction context."""
+        async with self._connection.execute("BEGIN"):
+            try:
+                yield self._connection
+                await self._connection.commit()
+            except Exception:
+                await self._connection.rollback()
+                raise
+    
+    @property
+    def connection(self) -> aiosqlite.Connection:
+        """Get the database connection.
+        
+        Returns:
+            The database connection
+            
+        Raises:
+            RuntimeError: If database is not initialized
+        """
+        if self._connection is None:
+            raise RuntimeError("Database not initialized. Call initialize() first.")
+        return self._connection
+    
+    async def close(self) -> None:
+        """Close the database connection and clean up lock files."""
+        if self._connection:
+            try:
+                # Ensure all transactions are complete
+                await self._connection.commit()
+                # Close connection
+                await self._connection.close()
+                self._connection = None
+                logger.info("Database connection closed")
+            except Exception as e:
+                logger.warning(f"Error during database close: {e}")
+                self._connection = None
+    
+    async def execute(self, query: str, parameters: tuple = ()) -> aiosqlite.Cursor:
+        """Execute a query.
+        
+        Args:
+            query: SQL query to execute
+            parameters: Query parameters
+            
+        Returns:
+            Cursor with results
+        """
+        return await self.connection.execute(query, parameters)
+    
+    async def executemany(self, query: str, parameters: list) -> aiosqlite.Cursor:
+        """Execute a query with multiple parameter sets.
+        
+        Args:
+            query: SQL query to execute
+            parameters: List of parameter tuples
+            
+        Returns:
+            Cursor with results
+        """
+        return await self.connection.executemany(query, parameters)
+    
+    async def fetchone(self, query: str, parameters: tuple = ()) -> Optional[aiosqlite.Row]:
+        """Execute a query and fetch one result.
+        
+        Args:
+            query: SQL query to execute
+            parameters: Query parameters
+            
+        Returns:
+            Single row or None
+        """
+        cursor = await self.execute(query, parameters)
+        return await cursor.fetchone()
+    
+    async def fetchall(self, query: str, parameters: tuple = ()) -> list[aiosqlite.Row]:
+        """Execute a query and fetch all results.
+        
+        Args:
+            query: SQL query to execute
+            parameters: Query parameters
+            
+        Returns:
+            List of rows
+        """
+        cursor = await self.execute(query, parameters)
+        return await cursor.fetchall()
+    
+    async def commit(self) -> None:
+        """Commit the current transaction."""
+        await self.connection.commit()

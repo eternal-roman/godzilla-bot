@@ -1,0 +1,45 @@
+{
+  "trading": {
+    "mode": "dry_run",
+    "pairs": ["BTC/USD", "ADA/BTC", "ADA/USD"],
+    "intervals": ["1h", "4h", "1d"],
+    "confidence_threshold": 0.7,
+    "query_interval": 2700,
+    "data_fetch_interval": 180,
+    "min_trade_size_usd": 10,
+    "max_trade_size_usd": 10000
+  },
+  "ai": {
+    "provider": "xai",
+    "model": "grok-4-0709",
+    "temperature": 0,
+    "max_tokens": 8192,
+    "timeout": 30
+  },
+  "exchange": {
+    "name": "kraken",
+    "rate_limit_per_minute": 20,
+    "timeout": 30,
+    "retry_attempts": 3,
+    "retry_delay": 1
+  },
+  "risk": {
+    "max_position_size": 0.1,
+    "stop_loss_percentage": 0.02,
+    "take_profit_percentage": 0.05,
+    "max_daily_loss": 0.05,
+    "max_open_positions": 5,
+    "portfolio_allocation": {
+      "BTC": 0.35,
+      "ADA": 0.50,
+      "USD": 0.15
+    }
+  },
+  "logging": {
+    "level": "INFO",
+    "console_enabled": true,
+    "file_enabled": true,
+    "max_file_size": 104857600,
+    "backup_count": 5
+  }
+}
