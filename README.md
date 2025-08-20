@@ -12,6 +12,7 @@ GodzillaBot is a complete architectural redesign of the crypto trading bot, feat
 GodzillaBot follows Domain-Driven Design (DDD) principles with a hexagonal architecture:
 
 ```mermaid
+
 flowchart TB
   UI[Console Interface]
   UI --> BUS[Event Bus (AsyncIO)\n(Pub/Sub for Decoupling)]
@@ -46,6 +47,7 @@ flowchart TB
   BUS --> CORE1
   BUS --> APP1
   BUS --> INF1
+
 ```
 
 ## ✨ Key Features
