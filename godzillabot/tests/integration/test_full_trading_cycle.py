@@ -528,8 +528,33 @@ class TestFullTradingCycleIntegration:
             'accuracy_score': 0.95
         }
         
-        # Simulate PortfolioValue for validation
-        portfolio_value = type('MockPortfolioValue', (), test_portfolio_data)()
+        # Create real PortfolioValue for validation
+        from godzillabot.core.services.portfolio_calculator import PortfolioValue, PositionDetail
+        from godzillabot.core.value_objects import Percentage
+        
+        position_detail = PositionDetail(
+            asset='ADA',
+            amount=Decimal('15639.071936'),
+            current_price=Price(Decimal('0.9108')),
+            current_value=Money(Decimal('14244.1606'), 'USD'),
+            cost_basis=Price(Decimal('0.9265')),
+            total_invested=Money(Decimal('14490.04'), 'USD'),
+            pnl_usd=Money(Decimal('-245.88'), 'USD'),
+            pnl_percentage=Decimal('-1.7'),
+            status="⚠️ BELOW COST BASIS",
+            confidence_score=0.95,
+            cost_basis_method='recent_weighted'
+        )
+        
+        portfolio_value = PortfolioValue(
+            total_value=Money(Decimal('32605.75'), 'USD'),
+            cash_balance=Money(Decimal('6364.18'), 'USD'),
+            invested_value=Money(Decimal('26502.98'), 'USD'),
+            total_unrealized_pnl=Money(Decimal('-245.88'), 'USD'),
+            total_unrealized_pnl_percentage=Percentage(Decimal('-1.7')),
+            position_details=[position_detail],
+            accuracy_score=0.95
+        )
         
         # Validate accuracy
         validation_result = calculation_validator.validate_portfolio_calculations(portfolio_value)

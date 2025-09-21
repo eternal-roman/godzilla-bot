@@ -33,6 +33,8 @@ class ConsoleApplication:
         self._running = False
         self._orchestrator: Optional[TradingCycleOrchestrator] = None
         self._event_bus: Optional[AsyncEventBus] = None
+        self._exchange_service = None  # Track exchange service for cleanup
+        self._database = None  # Track database for cleanup
         
         # Display components
         self._banner_display = BannerDisplay()
@@ -64,8 +66,8 @@ class ConsoleApplication:
             # Initialize database
             self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Initializing database...")
             db_path = "data/godzillabot.db"  # Default database path
-            database = SQLiteDatabase(db_path)
-            await database.initialize()
+            self._database = SQLiteDatabase(db_path)
+            await self._database.initialize()
             
             # Initialize repositories
             from godzillabot.infrastructure.persistence.sqlite import (
@@ -74,9 +76,9 @@ class ConsoleApplication:
                 SQLiteMarketDataRepository
             )
             
-            trade_repo = SQLiteTradeRepository(database)
-            position_repo = SQLitePositionRepository(database)
-            market_repo = SQLiteMarketDataRepository(database)
+            trade_repo = SQLiteTradeRepository(self._database)
+            position_repo = SQLitePositionRepository(self._database)
+            market_repo = SQLiteMarketDataRepository(self._database)
             
             # Initialize exchange service - ALL modes use real Kraken
             self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to Kraken...")
@@ -97,14 +99,14 @@ class ConsoleApplication:
             
             if self._mode == "live":
                 # Live mode: Real Kraken trading with real money
-                exchange_service = real_kraken
+                self._exchange_service = real_kraken
                 self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Trading)")
             else:
                 # dry_run and backtest: Live data + simulated execution
-                exchange_service = PaperTradingAdapter(real_kraken)
+                self._exchange_service = PaperTradingAdapter(real_kraken)
                 mode_desc = "Paper Trading" if self._mode == "dry_run" else "Backtesting"
                 self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Data, {mode_desc})")
-            await exchange_service.initialize()
+            await self._exchange_service.initialize()
             
             # Initialize AI service - ALL modes use real Grok AI
             self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to Grok AI...")
@@ -153,7 +155,7 @@ class ConsoleApplication:
             from godzillabot.infrastructure.analysis.ta_service import TechnicalAnalysisService
             ta_service = TechnicalAnalysisService(
                 market_data_repo=market_repo,
-                exchange_service=exchange_service
+                exchange_service=self._exchange_service
             )
             
             # Initialize use cases
@@ -169,7 +171,7 @@ class ConsoleApplication:
             execute_trade = ExecuteTradeUseCase(
                 trade_repo=trade_repo,
                 position_repo=position_repo,
-                exchange_service=exchange_service,
+                exchange_service=self._exchange_service,
                 event_bus=self._event_bus
             )
             
@@ -221,7 +223,7 @@ class ConsoleApplication:
                 GetPortfolioStatusQueryHandler(
                     position_repo,
                     market_repo,
-                    exchange_service.get_balance
+                    self._exchange_service.get_balance
                 )
             )
             
@@ -251,7 +253,7 @@ class ConsoleApplication:
                     position_repo=position_repo,
                     market_data_repo=market_repo,
                     cost_basis_calculator=cost_basis_calc,
-                    get_balance_fn=exchange_service.get_balance
+                    get_balance_fn=self._exchange_service.get_balance
                 )
             except ImportError:
                 # Fall back to basic portfolio handler
@@ -260,7 +262,7 @@ class ConsoleApplication:
                     GetPortfolioStatusQueryHandler(
                         position_repo,
                         market_repo,
-                        exchange_service.get_balance
+                        self._exchange_service.get_balance
                     )
                 )
                 portfolio_handler = query_bus
@@ -286,7 +288,7 @@ class ConsoleApplication:
             
             # Create enhanced market data service
             enhanced_data_service = EnhancedMarketDataService(
-                exchange_adapter=exchange_service,
+                exchange_adapter=self._exchange_service,
                 logger=StructuredLogger("enhanced_data_service")
             )
             
@@ -306,7 +308,7 @@ class ConsoleApplication:
                 query_bus=query_bus,
                 event_bus=self._event_bus,
                 ai_service=ai_service,
-                exchange_service=exchange_service,
+                exchange_service=self._exchange_service,
                 market_data_repo=market_repo,
                 portfolio_handler=portfolio_handler,
                 config=cycle_config,
@@ -439,6 +441,26 @@ class ConsoleApplication:
                 except asyncio.TimeoutError:
                     self._logger.warning("Orchestrator shutdown timed out")
             
+            # Close exchange service with timeout
+            if self._exchange_service:
+                try:
+                    await asyncio.wait_for(self._exchange_service.close(), timeout=shutdown_timeout)
+                    self._logger.info("Exchange service closed")
+                except asyncio.TimeoutError:
+                    self._logger.warning("Exchange service shutdown timed out")
+                except Exception as e:
+                    self._logger.warning(f"Exchange service shutdown error: {e}")
+            
+            # Close database with timeout
+            if self._database:
+                try:
+                    await asyncio.wait_for(self._database.close(), timeout=shutdown_timeout)
+                    self._logger.info("Database closed")
+                except asyncio.TimeoutError:
+                    self._logger.warning("Database shutdown timed out")
+                except Exception as e:
+                    self._logger.warning(f"Database shutdown error: {e}")
+            
             # Stop event bus with timeout  
             if self._event_bus:
                 try:
@@ -500,12 +522,17 @@ async def main():
     except KeyboardInterrupt:
         # Immediate exit on Ctrl+C - don't hang in shutdown
         print(f"\n{Colors.WARNING}[Interrupted]{Colors.RESET} Stopping GodzillaBot...")
-        return  # Exit immediately, let main.py handle the rest
+        await app.shutdown()
+        return
     except Exception as e:
         print(f"{Colors.ERROR}[Fatal]{Colors.RESET} {e}")
         import traceback
         traceback.print_exc()
+        await app.shutdown()
         sys.exit(1)
+    finally:
+        # Ensure cleanup even on normal exit
+        await app.shutdown()
 
 
 if __name__ == "__main__":

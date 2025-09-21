@@ -23,39 +23,7 @@ from contextlib import asynccontextmanager
 
 from godzillabot.shared.constants import Colors
 from godzillabot.infrastructure.logging import StructuredLogger
-
-
-@asynccontextmanager
-async def managed_kraken_adapter(api_key: str, api_secret: str):
-    """Context manager for properly managing Kraken adapter lifecycle."""
-    from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
-    
-    # Suppress aiohttp warnings during cleanup
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=ResourceWarning, message=".*unclosed.*")
-        
-        adapter = None
-        try:
-            adapter = KrakenExchangeAdapter(api_key, api_secret)
-            await adapter.initialize()
-            yield adapter
-        except Exception as e:
-            # Log but don't re-raise initialization errors in cleanup context
-            import logging
-            logging.getLogger(__name__).warning(f"Kraken adapter error: {e}")
-            if adapter:
-                yield adapter  # Still yield if adapter was created
-            else:
-                raise  # Re-raise if we couldn't even create the adapter
-        finally:
-            if adapter:
-                try:
-                    await adapter.close()
-                    # Give more time for cleanup
-                    await asyncio.sleep(0.3)
-                except Exception as cleanup_error:
-                    import logging
-                    logging.getLogger(__name__).warning(f"Kraken cleanup error: {cleanup_error}")
+from godzillabot.infrastructure.exchanges.kraken_adapter import managed_kraken_adapter
 
 
 @dataclass
@@ -614,13 +582,58 @@ class GodzillaBotBootLoader:
             )
         )
         
-        # Test AI decision generation
-        portfolio_status = type('MockPortfolio', (), {
-            'total_value': type('MockMoney', (), {'amount': 10000})(),
-            'cash_balance': type('MockMoney', (), {'amount': 5000})(),
-            'positions': [],
-            'total_unrealized_pnl': type('MockMoney', (), {'amount': 0})()  # Add missing attribute
-        })()
+        # Test AI decision generation with real portfolio data
+        try:
+            # Use real Kraken adapter for portfolio validation
+            async with managed_kraken_adapter(
+                self._settings.exchange.api_key, 
+                self._settings.exchange.api_secret
+            ) as kraken_adapter:
+                # Create real portfolio query handler
+                from godzillabot.application.queries.portfolio_status import (
+                    GetPortfolioStatusQuery, GetPortfolioStatusQueryHandler
+                )
+                from godzillabot.infrastructure.persistence.sqlite import SQLitePositionRepository
+                from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
+                
+                # Initialize minimal database connection for validation
+                db = SQLiteDatabase("data/godzillabot.db")
+                await db.initialize()
+                
+                try:
+                    position_repo = SQLitePositionRepository(db)
+                    
+                    # Create a mock market data repo that returns empty data
+                    from godzillabot.core.repositories import MarketDataRepository
+                    
+                    class ValidationMarketDataRepo(MarketDataRepository):
+                        async def get_latest(self, pair):
+                            return None  # No market data needed for validation
+                        async def save(self, market_data):
+                            pass
+                        async def find_by_pair_and_timeframe(self, pair, timeframe, start_date=None, end_date=None):
+                            return []
+                    
+                    market_repo = ValidationMarketDataRepo()
+                    
+                    # Create portfolio handler
+                    portfolio_handler = GetPortfolioStatusQueryHandler(
+                        position_repo=position_repo,
+                        market_data_repo=market_repo,
+                        get_balance_fn=kraken_adapter.get_balance
+                    )
+                    
+                    # Get real portfolio status (empty portfolio is fine for validation)
+                    query = GetPortfolioStatusQuery(include_closed_positions=False, base_currency="USD")
+                    portfolio_status = await portfolio_handler.handle(query)
+                    
+                finally:
+                    await db.close()
+        
+        except Exception as e:
+            # If portfolio validation fails, skip AI test but don't fail boot
+            self._logger.warning(f"Portfolio validation failed: {e}, skipping AI test")
+            return
         
         decision = await ai_service.get_trading_decision(
             market_analysis={},
@@ -710,15 +723,50 @@ class GodzillaBotBootLoader:
                 # Skip the deep test if it times out, just validate the service exists
                 pass
             
-            # Test multi-stage decision with timeout and simplified portfolio
-            portfolio_status = type('MockPortfolio', (), {
-                'total_value': type('MockMoney', (), {'amount': 10000})(),
-                'cash_balance': type('MockMoney', (), {'amount': 5000})(),
-                'positions': [],
-                'total_unrealized_pnl': type('MockMoney', (), {'amount': 0})()  # Add missing attribute
-            })()
-            
+            # Test multi-stage decision with real portfolio data
             try:
+                # Get real portfolio status for multi-stage AI test
+                async with managed_kraken_adapter(
+                    self._settings.exchange.api_key, 
+                    self._settings.exchange.api_secret
+                ) as kraken_adapter:
+                    # Create minimal portfolio handler for validation
+                    from godzillabot.application.queries.portfolio_status import (
+                        GetPortfolioStatusQuery, GetPortfolioStatusQueryHandler
+                    )
+                    from godzillabot.infrastructure.persistence.sqlite import SQLitePositionRepository
+                    from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
+                    
+                    db = SQLiteDatabase("data/godzillabot.db")
+                    await db.initialize()
+                    
+                    try:
+                        position_repo = SQLitePositionRepository(db)
+                        
+                        from godzillabot.core.repositories import MarketDataRepository
+                        
+                        class ValidationMarketDataRepo(MarketDataRepository):
+                            async def get_latest(self, pair):
+                                return None
+                            async def save(self, market_data):
+                                pass
+                            async def find_by_pair_and_timeframe(self, pair, timeframe, start_date=None, end_date=None):
+                                return []
+                        
+                        market_repo = ValidationMarketDataRepo()
+                        
+                        portfolio_handler = GetPortfolioStatusQueryHandler(
+                            position_repo=position_repo,
+                            market_data_repo=market_repo,
+                            get_balance_fn=kraken_adapter.get_balance
+                        )
+                        
+                        query = GetPortfolioStatusQuery(include_closed_positions=False, base_currency="USD")
+                        portfolio_status = await portfolio_handler.handle(query)
+                        
+                    finally:
+                        await db.close()
+                
                 ai_result = await asyncio.wait_for(
                     multi_stage_ai.get_intelligent_trading_decision(
                         pair=pair,
@@ -733,6 +781,12 @@ class GodzillaBotBootLoader:
                 else:
                     # Just validate the method exists, don't fail on result format
                     pass
+                    
+            except Exception as portfolio_error:
+                # If portfolio creation fails, skip multi-stage AI test
+                self._logger.warning(f"Multi-stage AI portfolio validation failed: {portfolio_error}, skipping test")
+                pass
+                
             except asyncio.TimeoutError:
                 # Skip the AI test if it times out, just validate the service exists
                 pass

@@ -54,22 +54,31 @@ class TestGrokAIAdapter:
     
     @pytest.fixture
     def mock_portfolio_status(self):
-        """Create mock portfolio status."""
-        class MockPortfolio:
-            total_value = Money(50000, 'USD')
-            cash_balance = Money(20000, 'USD')
-            positions = [
-                Mock(
-                    asset='BTC',
-                    quantity=Quantity(0.5),
-                    entry_price=Price(45000),
-                    current_price=Price(50000),
-                    unrealized_pnl=Money(2500, 'USD'),
-                    unrealized_pnl_percentage=Mock(value=11.1)
-                )
-            ]
+        """Create real portfolio status object."""
+        from godzillabot.application.queries.portfolio_status import PortfolioSummary, PositionInfo
+        from godzillabot.core.value_objects import Percentage
         
-        return MockPortfolio()
+        position_info = PositionInfo(
+            asset='BTC',
+            quantity=Quantity(0.5),
+            entry_price=Price(45000),
+            current_price=Price(50000),
+            current_value=Money(25000, 'USD'),
+            cost_basis=Money(22500, 'USD'),
+            unrealized_pnl=Money(2500, 'USD'),
+            unrealized_pnl_percentage=Percentage(11.1),
+            is_profitable=True
+        )
+        
+        return PortfolioSummary(
+            total_value=Money(50000, 'USD'),
+            cash_balance=Money(20000, 'USD'),
+            invested_value=Money(30000, 'USD'),
+            total_unrealized_pnl=Money(2500, 'USD'),
+            total_unrealized_pnl_percentage=Percentage(8.3),
+            positions=[position_info],
+            holdings_breakdown={'BTC': 50.0, 'USD': 40.0}
+        )
     
     def test_build_trading_prompt(self, adapter, mock_market_analysis, mock_portfolio_status):
         """Test prompt building."""

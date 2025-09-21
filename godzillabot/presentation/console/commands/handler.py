@@ -136,11 +136,25 @@ class CommandHandler:
     async def _handle_trades(self, command: Command) -> None:
         """Handle trades command."""
         try:
-            # TODO: Implement trade history query
-            print(f"{Colors.INFO}[Trades]{Colors.RESET} Trade history display coming soon...")
+            from godzillabot.application.queries.base import Query
+            from dataclasses import dataclass
             
-            # For now, show recent trades from display
-            self._trade_display.display_recent()
+            @dataclass
+            class GetTradeHistoryQuery(Query):
+                """Query for trade history."""
+                limit: int = 10
+                include_closed: bool = True
+            
+            # Try to get trade history if query handler exists
+            try:
+                query = GetTradeHistoryQuery(limit=10)
+                # For now, use the display as we don't have the query handler implemented yet
+                print(f"{Colors.INFO}[Trades]{Colors.RESET} Recent Trade History:")
+                self._trade_display.display_recent()
+            except Exception:
+                # Fallback to display
+                print(f"{Colors.INFO}[Trades]{Colors.RESET} Recent Trade History:")
+                self._trade_display.display_recent()
             
         except Exception as e:
             print(f"{Colors.ERROR}[Error]{Colors.RESET} Failed to get trades: {e}")

@@ -1,9 +1,11 @@
 """Kraken exchange adapter implementation."""
 
 import asyncio
+import warnings
 from typing import Dict, Any, Optional, List
 from decimal import Decimal
 from datetime import datetime
+from contextlib import asynccontextmanager
 import ccxt.async_support as ccxt
 
 from godzillabot.core.value_objects import TradingPair, Price, Quantity, Money, Volume
@@ -46,24 +48,19 @@ class KrakenAssetMapper:
 
 
 class KrakenExchangeAdapter:
-    """Adapter for Kraken exchange using CCXT."""
+    """Adapter for Kraken exchange using CCXT with comprehensive resource management."""
     
     def __init__(self, api_key: str, api_secret: str):
         """Initialize Kraken adapter."""
         self._api_key = api_key
         self._api_secret = self._fix_base64_padding(api_secret)  # Fix padding
         self._logger = StructuredLogger(__name__)
+        self._exchange = None
+        self._initialized = False
+        self._closed = False
         
-        self._exchange = ccxt.kraken({
-            'apiKey': api_key,
-            'secret': self._api_secret,
-            'enableRateLimit': True,
-            'rateLimit': 1000,
-            'options': {
-                'adjustForTimeDifference': True,
-                'recvWindow': 10000
-            }
-        })
+        # Suppress Kraken close warnings during cleanup
+        self._suppress_warnings = True
     
     def _fix_base64_padding(self, secret: str) -> str:
         """Fix base64 padding for Kraken API secret.
@@ -86,21 +83,87 @@ class KrakenExchangeAdapter:
     
     async def initialize(self) -> None:
         """Initialize the exchange connection."""
+        if self._initialized:
+            return
+            
         try:
+            # Create exchange instance only when needed
+            self._exchange = ccxt.kraken({
+                'apiKey': self._api_key,
+                'secret': self._api_secret,
+                'enableRateLimit': True,
+                'rateLimit': 1000,
+                'options': {
+                    'adjustForTimeDifference': True,
+                    'recvWindow': 10000
+                }
+            })
+            
             await self._exchange.load_markets()
             await self._exchange.fetch_balance()
+            self._initialized = True
             self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Kraken connection established")
         except Exception as e:
             self._logger.error(f"{Colors.ERROR}[Exchange]{Colors.RESET} Failed to initialize Kraken: {e}")
+            # Clean up on failure
+            await self._cleanup_exchange()
             raise
     
+    async def _cleanup_exchange(self) -> None:
+        """Internal cleanup method with warning suppression."""
+        if self._exchange and not self._closed:
+            try:
+                # Suppress aiohttp warnings during cleanup
+                if self._suppress_warnings:
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", category=ResourceWarning, message=".*unclosed.*")
+                        warnings.filterwarnings("ignore", message=".*kraken requires to release.*")
+                        await self._exchange.close()
+                else:
+                    await self._exchange.close()
+                    
+            except Exception as e:
+                # Log cleanup errors but don't re-raise
+                self._logger.debug(f"Exchange cleanup error (non-critical): {e}")
+            finally:
+                self._exchange = None
+                self._closed = True
+                self._initialized = False
+    
     async def close(self) -> None:
-        """Close exchange connection."""
-        if self._exchange:
-            await self._exchange.close()
+        """Close exchange connection with proper resource management."""
+        if self._closed:
+            return
+            
+        try:
+            self._logger.debug("Closing Kraken exchange connection...")
+            await self._cleanup_exchange()
+            
+            # Give async operations time to complete
+            await asyncio.sleep(0.1)
+            
+        except Exception as e:
+            self._logger.warning(f"Exchange close error: {e}")
+        finally:
+            self._closed = True
+    
+    async def __aenter__(self):
+        """Async context manager entry."""
+        await self.initialize()
+        return self
+    
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Async context manager exit with guaranteed cleanup."""
+        await self.close()
+    
+    def _ensure_initialized(self):
+        """Ensure the exchange is initialized before operations."""
+        if not self._initialized or self._closed or not self._exchange:
+            raise RuntimeError("Kraken adapter not initialized or already closed. Call initialize() first.")
     
     async def get_balance(self, currency: Optional[str] = None) -> Dict[str, float]:
         """Get account balances."""
+        self._ensure_initialized()
         try:
             balances = await self._exchange.fetch_balance()
             result = {}
@@ -126,6 +189,7 @@ class KrakenExchangeAdapter:
     
     async def get_market_data(self, pair: TradingPair) -> MarketData:
         """Get current market data for a trading pair."""
+        self._ensure_initialized()
         try:
             symbol = f"{pair.base}/{pair.quote}"
             
@@ -183,6 +247,7 @@ class KrakenExchangeAdapter:
         params: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Create an order on the exchange."""
+        self._ensure_initialized()
         try:
             kraken_params = params or {}
             
@@ -220,6 +285,7 @@ class KrakenExchangeAdapter:
     
     async def cancel_order(self, order_id: str, symbol: Optional[str] = None) -> bool:
         """Cancel an order."""
+        self._ensure_initialized()
         try:
             await self._exchange.cancel_order(order_id, symbol)
             self._logger.info(f"{Colors.INFO}[Order]{Colors.RESET} Order {order_id} cancelled")
@@ -230,6 +296,7 @@ class KrakenExchangeAdapter:
     
     async def get_order_status(self, order_id: str, symbol: Optional[str] = None) -> Dict[str, Any]:
         """Get order status."""
+        self._ensure_initialized()
         try:
             order = await self._exchange.fetch_order(order_id, symbol)
             return order
@@ -239,6 +306,7 @@ class KrakenExchangeAdapter:
     
     async def get_open_orders(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get open orders."""
+        self._ensure_initialized()
         try:
             orders = await self._exchange.fetch_open_orders(symbol)
             return orders
@@ -248,6 +316,7 @@ class KrakenExchangeAdapter:
     
     async def get_trading_fees(self, symbol: Optional[str] = None) -> Dict[str, Any]:
         """Get trading fee structure."""
+        self._ensure_initialized()
         try:
             if symbol:
                 market = self._exchange.market(symbol)
@@ -261,3 +330,59 @@ class KrakenExchangeAdapter:
         except Exception as e:
             self._logger.error(f"Failed to fetch trading fees: {e}")
             raise
+
+
+@asynccontextmanager
+async def managed_kraken_adapter(api_key: str, api_secret: str, suppress_warnings: bool = True):
+    """
+    Centralized context manager for Kraken adapter with guaranteed resource cleanup.
+    
+    Args:
+        api_key: Kraken API key
+        api_secret: Kraken API secret
+        suppress_warnings: Whether to suppress aiohttp cleanup warnings
+        
+    Yields:
+        KrakenExchangeAdapter: Initialized and ready-to-use adapter
+        
+    Ensures:
+        - Proper initialization
+        - Guaranteed cleanup on exit
+        - Warning suppression during cleanup
+        - Exception handling
+    """
+    adapter = None
+    try:
+        # Suppress warnings during entire lifecycle if requested
+        if suppress_warnings:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=ResourceWarning, message=".*unclosed.*")
+                warnings.filterwarnings("ignore", message=".*kraken requires to release.*")
+                
+                adapter = KrakenExchangeAdapter(api_key, api_secret)
+                adapter._suppress_warnings = True
+                await adapter.initialize()
+                yield adapter
+        else:
+            adapter = KrakenExchangeAdapter(api_key, api_secret)
+            adapter._suppress_warnings = False
+            await adapter.initialize()
+            yield adapter
+            
+    except Exception as e:
+        # Log but don't re-raise initialization errors in cleanup context
+        import logging
+        logging.getLogger(__name__).warning(f"Kraken adapter error: {e}")
+        if adapter:
+            yield adapter  # Still yield if adapter was created
+        else:
+            raise  # Re-raise if we couldn't even create the adapter
+    finally:
+        if adapter:
+            try:
+                await adapter.close()
+                # Give more time for cleanup
+                await asyncio.sleep(0.2)
+            except Exception as cleanup_error:
+                import logging
+                logging.getLogger(__name__).debug(f"Kraken cleanup error: {cleanup_error}")
