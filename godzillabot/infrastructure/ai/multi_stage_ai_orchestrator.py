@@ -183,7 +183,7 @@ class MultiStageAIOrchestrator:
             
             # Make quick AI request
             start_time = datetime.now()
-            decision_raw = await self._ai_service._make_request(quick_prompt)
+            decision_raw = await self._ai_service._make_request(quick_prompt, quick_timeout)
             assessment_time = (datetime.now() - start_time).total_seconds()
             
             # Parse quick assessment result
@@ -236,7 +236,7 @@ class MultiStageAIOrchestrator:
                 deep_result = self._convert_to_deep_analysis(decision_raw)
             else:
                 # Use raw AI service
-                decision_raw = await self._ai_service._make_request(deep_prompt)
+                decision_raw = await self._ai_service._make_request(deep_prompt, deep_timeout)
                 deep_result = self._parse_deep_analysis(decision_raw)
             
             analysis_time = (datetime.now() - start_time).total_seconds()
