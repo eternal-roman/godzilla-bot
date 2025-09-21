@@ -8,6 +8,7 @@ import argparse
 
 from godzillabot.shared.config import ConfigLoader, Settings
 from godzillabot.shared.constants import Colors
+from godzillabot.shared.container import create_integrated_container
 from godzillabot.infrastructure.logging import setup_logging, StructuredLogger
 from godzillabot.application.orchestration import TradingCycleOrchestrator, TradingCycleConfig
 from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
@@ -77,78 +78,76 @@ class ConsoleApplication:
             position_repo = SQLitePositionRepository(database)
             market_repo = SQLiteMarketDataRepository(database)
             
-            # Initialize exchange service
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to exchange...")
+            # Initialize exchange service - ALL modes use real Kraken
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to Kraken...")
             
-            if self._mode == "backtest":
-                # Backtest mode: Use mock exchange for historical simulation
-                from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
-                exchange_service = MockExchangeAdapter()
-                self._logger.info(f"{Colors.INFO}[Exchange]{Colors.RESET} Using mock exchange for backtesting")
-            elif self._mode == "dry_run":
-                # Dry run mode: Live market data + simulated trading
-                from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
-                from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
-                import os
-                
-                api_key = os.getenv('KRAKEN_API_KEY', '')
-                api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
-                
-                if not api_key or not api_secret:
-                    raise ValueError("Kraken API credentials not found in environment. Please check your .env file.")
-                
-                # Create real Kraken adapter for live data
-                real_kraken = KrakenExchangeAdapter(api_key=api_key, api_secret=api_secret)
-                
-                # Wrap with paper trading for simulated execution
-                exchange_service = PaperTradingAdapter(real_kraken)
-                self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Data, Paper Trading)")
-            else:
-                # Live mode: Real Kraken trading
-                from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
-                import os
-                
-                api_key = os.getenv('KRAKEN_API_KEY', '')
-                api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
-                
-                if not api_key or not api_secret:
-                    raise ValueError("Kraken API credentials not found in environment. Please check your .env file.")
-                
-                exchange_service = KrakenExchangeAdapter(
-                    api_key=api_key,
-                    api_secret=api_secret
-                )
+            from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
+            from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
+            import os
+            
+            # Get API credentials - required for ALL modes
+            api_key = os.getenv('KRAKEN_API_KEY', '')
+            api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
+            
+            if not api_key or not api_secret:
+                raise ValueError("Kraken API credentials required for ALL modes. Please check your .env file.")
+            
+            # Create real Kraken adapter for ALL modes
+            real_kraken = KrakenExchangeAdapter(api_key=api_key, api_secret=api_secret)
+            
+            if self._mode == "live":
+                # Live mode: Real Kraken trading with real money
+                exchange_service = real_kraken
                 self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Trading)")
+            else:
+                # dry_run and backtest: Live data + simulated execution
+                exchange_service = PaperTradingAdapter(real_kraken)
+                mode_desc = "Paper Trading" if self._mode == "dry_run" else "Backtesting"
+                self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Data, {mode_desc})")
             await exchange_service.initialize()
             
-            # Initialize AI service
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to AI service...")
+            # Initialize AI service - ALL modes use real Grok AI
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to Grok AI...")
             
-            if self._mode == "backtest":
-                # Backtest mode: Use mock AI for historical simulation
-                from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
-                ai_service = MockAIAdapter()
-                self._logger.info(f"{Colors.INFO}[AI]{Colors.RESET} Using mock AI for backtesting")
-            else:
-                # Live and dry_run modes: Use real Grok AI for live decisions
-                from godzillabot.infrastructure.ai.grok_adapter import GrokAIAdapter
-                import os
-                
-                # Try XAI_API_KEY is the Grok AI Key set in .env file
-                grok_api_key = os.getenv('XAI_API_KEY', '')
-                if not grok_api_key:
-                    raise ValueError("xAI API key not found in environment. Please check your .env file.")
-                
-                ai_service = GrokAIAdapter(
-                    api_key=grok_api_key,
-                    model=self._settings.ai.model,
-                    temperature=self._settings.ai.temperature
-                )
-                
-                if self._mode == "dry_run":
-                    self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Decisions, Paper Trading)")
-                else:
-                    self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Trading)")
+            from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+            from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
+            from godzillabot.shared.trading_constants import TradingConstants
+            from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
+            import os
+            
+            # Get Grok API key - required for ALL modes
+            grok_api_key = os.getenv('XAI_API_KEY', '')
+            if not grok_api_key:
+                raise ValueError("xAI API key required for ALL modes. Please check your .env file.")
+            
+            # Create trading constants and decision tracker
+            trading_constants = TradingConstants(self._settings)
+            decision_tracker = AIDecisionTracker()
+            
+            # Create dual logger for AI
+            structured_logger = StructuredLogger("godzillabot.ai.structured")
+            console_logger = StructuredLogger("godzillabot.ai.console")
+            dual_logger = DualLoggingAdapter(structured_logger, console_logger)
+            
+            # Use adaptive Grok AI for ALL modes
+            ai_service = AdaptiveGrokAIAdapter(
+                api_key=grok_api_key,
+                trading_constants=trading_constants,
+                decision_tracker=decision_tracker,
+                model=self._settings.ai.model,
+                temperature=self._settings.ai.temperature,
+                max_tokens=self._settings.ai.max_tokens,
+                base_timeout=self._settings.ai.timeout,
+                dual_logger=dual_logger
+            )
+            
+            # Mode-specific logging
+            if self._mode == "live":
+                self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Trading)")
+            elif self._mode == "dry_run":
+                self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Decisions, Paper Trading)")
+            else:  # backtest
+                self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Decisions, Backtesting)")
             
             # Initialize technical analysis service
             from godzillabot.infrastructure.analysis.ta_service import TechnicalAnalysisService
@@ -231,13 +230,51 @@ class ConsoleApplication:
                 GetMarketAnalysisQueryHandler(analyze_market)
             )
             
+            # Create portfolio handler with cost basis
+            from godzillabot.application.queries.portfolio_cost_basis import (
+                GetPortfolioStatusWithCostBasisQueryHandler
+            )
+            
+            portfolio_handler = GetPortfolioStatusWithCostBasisQueryHandler(
+                position_repository=position_repo,
+                market_data_repository=market_repo,
+                cost_basis_calculator=cost_basis_calc,
+                portfolio_value_calculator=portfolio_calc,
+                fee_service=fee_service,
+                get_balance_func=exchange_service.get_balance
+            )
+            
             # Initialize orchestrator
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting trading orchestrator...")
+            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting trading orchestrator with enhanced AI...")
             
             cycle_config = TradingCycleConfig(
                 market_data_interval=self._settings.trading.data_fetch_interval,
                 ai_decision_interval=self._settings.trading.query_interval,
                 position_monitoring_interval=60
+            )
+            
+            # Create enhanced AI services
+            from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
+            from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
+            from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
+            
+            # Create dual logger for enhanced services
+            structured_logger = StructuredLogger("godzillabot.enhanced.structured")
+            console_logger = StructuredLogger("godzillabot.enhanced.console")
+            enhanced_dual_logger = DualLoggingAdapter(structured_logger, console_logger)
+            
+            # Create enhanced market data service
+            enhanced_data_service = EnhancedMarketDataService(
+                exchange_adapter=exchange_service,
+                logger=StructuredLogger("enhanced_data_service")
+            )
+            
+            # Create multi-stage AI orchestrator
+            multi_stage_ai = MultiStageAIOrchestrator(
+                ai_service=ai_service,
+                enhanced_data_service=enhanced_data_service,
+                dual_logger=enhanced_dual_logger,
+                logger=StructuredLogger("multi_stage_ai")
             )
             
             self._orchestrator = TradingCycleOrchestrator(
@@ -250,14 +287,18 @@ class ConsoleApplication:
                 ai_service=ai_service,
                 exchange_service=exchange_service,
                 market_data_repo=market_repo,
-                config=cycle_config
+                portfolio_handler=portfolio_handler,
+                config=cycle_config,
+                enhanced_data_service=enhanced_data_service,  # ✅ Enhanced services
+                multi_stage_ai=multi_stage_ai  # ✅ Enhanced services
             )
             
-            # Initialize command handler
+            # Initialize command handler with simple buses for console commands
+            # The orchestrator uses its own internal buses for trading operations
             self._command_handler = CommandHandler(
                 orchestrator=self._orchestrator,
-                query_bus=query_bus,
-                command_bus=command_bus,
+                query_bus=query_bus,  # Use simple bus for console queries
+                command_bus=command_bus,  # Use simple bus for console commands
                 portfolio_display=self._portfolio_display,
                 market_display=self._market_display,
                 trade_display=self._trade_display

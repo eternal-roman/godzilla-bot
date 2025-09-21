@@ -73,19 +73,19 @@ class TechnicalAnalysisService:
         spread = ask - bid
         spread_pct = (spread / current_price) * 100 if current_price > 0 else 0
         
-        # Generate realistic analysis based on spread and pair type
+        # Generate stable analysis based on spread and pair type (no random values)
         if spread_pct < 0.1:  # Tight spread = stable
-            base_rsi = random.uniform(45, 55)
+            base_rsi = 50.0  # Neutral RSI
             trend = 'sideways'
             volatility = 0.02
         elif spread_pct > 0.5:  # Wide spread = volatile
-            base_rsi = random.uniform(30, 70) 
+            base_rsi = 50.0  # Neutral RSI even for volatile
             trend = 'volatile'
             volatility = 0.08
         else:  # Normal spread
-            base_rsi = random.uniform(40, 65)
-            trend = random.choice(['uptrend', 'sideways', 'downtrend'])
-            volatility = random.uniform(0.03, 0.06)
+            base_rsi = 52.0  # Slightly bullish
+            trend = 'sideways'  # Stable trend
+            volatility = 0.04  # Moderate volatility
         
         # Set realistic price levels based on current price
         if pair.base == 'BTC':

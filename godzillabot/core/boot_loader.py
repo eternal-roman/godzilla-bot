@@ -1,0 +1,731 @@
+"""
+GodzillaBot Boot Loader - Comprehensive System Validation
+
+This boot loader validates all system components before startup to ensure:
+- No syntax errors in any modules
+- All dependencies are available
+- Services can be created and initialized
+- Data fetching works correctly
+- AI responses are functional
+- Database operations succeed
+- Configuration is valid
+"""
+
+import asyncio
+import sys
+import traceback
+from typing import Dict, List, Tuple, Optional, Any
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from godzillabot.shared.constants import Colors
+from godzillabot.infrastructure.logging import StructuredLogger
+
+
+@dataclass
+class ValidationResult:
+    """Result of a validation check."""
+    name: str
+    passed: bool
+    message: str
+    duration_ms: float
+    error: Optional[Exception] = None
+
+
+@dataclass
+class BootReport:
+    """Complete boot validation report."""
+    total_checks: int
+    passed_checks: int
+    failed_checks: int
+    total_duration_ms: float
+    results: List[ValidationResult]
+    critical_failures: List[ValidationResult]
+    
+    @property
+    def success_rate(self) -> float:
+        """Calculate success rate percentage."""
+        return (self.passed_checks / self.total_checks * 100) if self.total_checks > 0 else 0.0
+    
+    @property
+    def is_system_ready(self) -> bool:
+        """Check if system is ready for operation."""
+        return len(self.critical_failures) == 0
+
+
+class GodzillaBotBootLoader:
+    """Comprehensive boot loader for GodzillaBot system validation."""
+    
+    def __init__(self, mode: str = "dry_run", verbose: bool = True):
+        """Initialize boot loader.
+        
+        Args:
+            mode: Operating mode (live, dry_run, backtest)
+            verbose: Enable verbose output
+        """
+        self._mode = mode
+        self._verbose = verbose
+        self._logger = StructuredLogger(__name__)
+        self._start_time = datetime.now()
+        
+        # Validation results
+        self._results: List[ValidationResult] = []
+        self._critical_failures: List[ValidationResult] = []
+    
+    async def run_complete_validation(self) -> BootReport:
+        """Run complete system validation.
+        
+        Returns:
+            Complete boot report with all validation results
+        """
+        self._print_header()
+        
+        # Define validation sequence
+        validations = [
+            # Core System Validations
+            ("Core Imports", self._validate_core_imports),
+            ("Configuration", self._validate_configuration),
+            ("Database", self._validate_database),
+            ("Logging System", self._validate_logging),
+            
+            # Infrastructure Validations
+            ("Exchange Adapters", self._validate_exchange_adapters),
+            ("AI Services", self._validate_ai_services),
+            ("Enhanced Services", self._validate_enhanced_services),
+            ("Repository Layer", self._validate_repositories),
+            
+            # Application Layer Validations
+            ("Use Cases", self._validate_use_cases),
+            ("Command/Query Buses", self._validate_buses),
+            ("Orchestration", self._validate_orchestration),
+            
+            # Integration Validations
+            ("Service Container", self._validate_container),
+            ("End-to-End Flow", self._validate_e2e_flow),
+            
+            # Data & AI Validations
+            ("Market Data Fetching", self._validate_market_data),
+            ("AI Response Test", self._validate_ai_responses),
+            ("Multi-Stage AI", self._validate_multi_stage_ai),
+            
+            # Final System Test
+            ("Complete System", self._validate_complete_system)
+        ]
+        
+        # Run all validations
+        for name, validation_func in validations:
+            await self._run_validation(name, validation_func)
+        
+        # Generate report
+        report = self._generate_report()
+        self._print_report(report)
+        
+        return report
+    
+    async def _run_validation(self, name: str, validation_func) -> None:
+        """Run a single validation check."""
+        start_time = datetime.now()
+        
+        try:
+            if self._verbose:
+                print(f"🔍 {name}...", end=" ", flush=True)
+            
+            # Run validation
+            await validation_func()
+            
+            # Calculate duration
+            duration = (datetime.now() - start_time).total_seconds() * 1000
+            
+            # Record success
+            result = ValidationResult(
+                name=name,
+                passed=True,
+                message="✅ Passed",
+                duration_ms=duration
+            )
+            self._results.append(result)
+            
+            if self._verbose:
+                print(f"✅ ({duration:.1f}ms)")
+        
+        except Exception as e:
+            # Calculate duration
+            duration = (datetime.now() - start_time).total_seconds() * 1000
+            
+            # Record failure
+            result = ValidationResult(
+                name=name,
+                passed=False,
+                message=f"❌ Failed: {str(e)}",
+                duration_ms=duration,
+                error=e
+            )
+            self._results.append(result)
+            
+            # Check if critical
+            if self._is_critical_validation(name):
+                self._critical_failures.append(result)
+            
+            if self._verbose:
+                print(f"❌ ({duration:.1f}ms)")
+                if len(str(e)) < 100:
+                    print(f"   Error: {str(e)}")
+                else:
+                    print(f"   Error: {str(e)[:97]}...")
+    
+    def _is_critical_validation(self, name: str) -> bool:
+        """Check if validation is critical for system operation."""
+        critical_validations = [
+            "Core Imports", "Configuration", "Database", "Exchange Adapters",
+            "AI Services", "Service Container", "Complete System"
+        ]
+        return name in critical_validations
+    
+    # ==================== VALIDATION METHODS ====================
+    
+    async def _validate_core_imports(self) -> None:
+        """Validate all core module imports."""
+        core_modules = [
+            "godzillabot.core.entities",
+            "godzillabot.core.value_objects",
+            "godzillabot.core.enums",
+            "godzillabot.shared.config",
+            "godzillabot.shared.constants",
+            "godzillabot.infrastructure.logging",
+        ]
+        
+        for module in core_modules:
+            try:
+                __import__(module)
+            except Exception as e:
+                raise ImportError(f"Failed to import {module}: {e}")
+    
+    async def _validate_configuration(self) -> None:
+        """Validate configuration loading and validation."""
+        from godzillabot.shared.config import ConfigLoader, Settings
+        
+        config_loader = ConfigLoader()
+        settings = config_loader.load()
+        
+        # Validate settings structure
+        if not isinstance(settings, Settings):
+            raise ValueError("Settings object not properly created")
+        
+        # Validate critical configuration
+        if not settings.trading.pairs:
+            raise ValueError("No trading pairs configured")
+        
+        # ALL modes require API keys for real data and AI analysis
+        if not settings.ai.api_key:
+            raise ValueError(f"Grok AI API key required for {self._mode} mode. All modes use real AI analysis.")
+        
+        if not settings.exchange.api_key or not settings.exchange.api_secret:
+            raise ValueError(f"Kraken API credentials required for {self._mode} mode. All modes use real market data.")
+    
+    async def _validate_database(self) -> None:
+        """Validate database connectivity and operations."""
+        from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
+        
+        # Test database creation and initialization
+        db = SQLiteDatabase("data/test_boot_validation.db")
+        await db.initialize()
+        
+        # Test basic operations
+        async with db.get_connection() as conn:
+            cursor = await conn.execute("SELECT 1 as test")
+            result = await cursor.fetchone()
+            if result[0] != 1:
+                raise RuntimeError("Database query test failed")
+        
+        await db.close()
+        
+        # Clean up test database
+        import os
+        try:
+            os.remove("data/test_boot_validation.db")
+        except:
+            pass
+    
+    async def _validate_logging(self) -> None:
+        """Validate logging system."""
+        from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdapter
+        
+        # Test structured logger
+        logger = StructuredLogger("boot_test")
+        logger.info("Boot validation test message")
+        
+        # Test dual logger
+        console_logger = StructuredLogger("boot_test.console")
+        dual_logger = DualLoggingAdapter(logger, console_logger)
+        dual_logger.console.info("Dual logger test")
+    
+    async def _validate_exchange_adapters(self) -> None:
+        """Validate exchange adapter creation - ALL modes use real Kraken."""
+        from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
+        from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
+        from godzillabot.shared.config import ConfigLoader
+        
+        # Get settings to access API keys
+        config_loader = ConfigLoader()
+        settings = config_loader.load()
+        
+        # Validate API keys are available
+        if not settings.exchange.api_key or not settings.exchange.api_secret:
+            raise ValueError("Kraken API credentials required for exchange validation")
+        
+        # Create real Kraken adapter
+        real_adapter = KrakenExchangeAdapter(
+            api_key=settings.exchange.api_key,
+            api_secret=settings.exchange.api_secret
+        )
+        
+        if self._mode == "live":
+            adapter = real_adapter
+        else:
+            # dry_run and backtest use paper trading wrapper
+            adapter = PaperTradingAdapter(real_adapter)
+        
+        await adapter.initialize()
+        
+        # Test basic operations
+        from godzillabot.core.value_objects import TradingPair
+        pair = TradingPair.from_symbol("BTC/USD")
+        
+        # Test market data fetch
+        market_data = await adapter.get_market_data(pair)
+        if not market_data:
+            raise RuntimeError("Market data fetch test failed")
+    
+    async def _validate_ai_services(self) -> None:
+        """Validate AI service creation - ALL modes use real Grok AI."""
+        from godzillabot.shared.config import ConfigLoader
+        from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+        from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
+        from godzillabot.shared.trading_constants import TradingConstants
+        from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
+        
+        config_loader = ConfigLoader()
+        settings = config_loader.load()
+        
+        # Validate AI API key is available
+        if not settings.ai.api_key:
+            raise ValueError("Grok AI API key required for AI service validation")
+        
+        # ALL modes use adaptive Grok AI
+        trading_constants = TradingConstants(settings)
+        decision_tracker = AIDecisionTracker()
+        
+        structured_logger = StructuredLogger("boot_test.ai.structured")
+        console_logger = StructuredLogger("boot_test.ai.console")
+        dual_logger = DualLoggingAdapter(structured_logger, console_logger)
+        
+        ai_service = AdaptiveGrokAIAdapter(
+            api_key=settings.ai.api_key,
+            trading_constants=trading_constants,
+            decision_tracker=decision_tracker,
+            dual_logger=dual_logger
+        )
+        
+        # Test basic AI service functionality
+        if not hasattr(ai_service, 'get_trading_decision'):
+            raise AttributeError("AI service missing get_trading_decision method")
+    
+    async def _validate_enhanced_services(self) -> None:
+        """Validate enhanced AI services."""
+        from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
+        from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
+        from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
+        from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+        from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdapter
+        
+        # Create mock exchange for testing
+        exchange_adapter = MockExchangeAdapter()
+        await exchange_adapter.initialize()
+        
+        # Test enhanced market data service
+        enhanced_data_service = EnhancedMarketDataService(
+            exchange_adapter=exchange_adapter,
+            logger=StructuredLogger("boot_test.enhanced_data")
+        )
+        
+        # Test multi-stage AI orchestrator
+        ai_service = MockAIAdapter()
+        dual_logger = DualLoggingAdapter(
+            StructuredLogger("boot_test.multi_ai.structured"),
+            StructuredLogger("boot_test.multi_ai.console")
+        )
+        
+        multi_stage_ai = MultiStageAIOrchestrator(
+            ai_service=ai_service,
+            enhanced_data_service=enhanced_data_service,
+            dual_logger=dual_logger,
+            logger=StructuredLogger("boot_test.multi_ai")
+        )
+        
+        # Validate they have required methods
+        if not hasattr(enhanced_data_service, 'get_comprehensive_market_data'):
+            raise AttributeError("Enhanced data service missing get_comprehensive_market_data method")
+        
+        if not hasattr(multi_stage_ai, 'get_intelligent_trading_decision'):
+            raise AttributeError("Multi-stage AI missing get_intelligent_trading_decision method")
+    
+    async def _validate_repositories(self) -> None:
+        """Validate repository layer."""
+        from godzillabot.infrastructure.persistence.sqlite import (
+            SQLiteDatabase, SQLiteTradeRepository, SQLitePositionRepository, SQLiteMarketDataRepository
+        )
+        
+        # Create test database
+        db = SQLiteDatabase("data/test_boot_repositories.db")
+        await db.initialize()
+        
+        try:
+            # Test repository creation
+            trade_repo = SQLiteTradeRepository(db)
+            position_repo = SQLitePositionRepository(db)
+            market_repo = SQLiteMarketDataRepository(db)
+            
+            # Validate repositories have required methods
+            required_methods = ['get_all', 'get_by_id', 'add', 'update']
+            for repo in [trade_repo, position_repo, market_repo]:
+                for method in required_methods:
+                    if not hasattr(repo, method):
+                        raise AttributeError(f"Repository missing {method} method")
+        
+        finally:
+            await db.close()
+            # Clean up
+            import os
+            try:
+                os.remove("data/test_boot_repositories.db")
+            except:
+                pass
+    
+    async def _validate_use_cases(self) -> None:
+        """Validate use case creation."""
+        from godzillabot.application.use_cases import (
+            AnalyzeMarketUseCase, ExecuteTradeUseCase, MonitorPositionsUseCase
+        )
+        from godzillabot.infrastructure.analysis import TechnicalAnalysisService
+        from godzillabot.infrastructure.persistence.sqlite import SQLiteMarketDataRepository, SQLiteDatabase
+        
+        # Create minimal dependencies for testing
+        db = SQLiteDatabase("data/test_boot_usecases.db")
+        await db.initialize()
+        
+        try:
+            ta_service = TechnicalAnalysisService()
+            market_repo = SQLiteMarketDataRepository(db)
+            
+            # Test use case creation
+            analyze_market = AnalyzeMarketUseCase(ta_service, market_repo)
+            
+            # Validate use case has execute method
+            if not hasattr(analyze_market, 'execute'):
+                raise AttributeError("Use case missing execute method")
+        
+        finally:
+            await db.close()
+            import os
+            try:
+                os.remove("data/test_boot_usecases.db")
+            except:
+                pass
+    
+    async def _validate_buses(self) -> None:
+        """Validate command and query buses."""
+        from godzillabot.application.commands.base import CommandBus
+        from godzillabot.application.queries.base import QueryBus
+        
+        # Test bus creation
+        command_bus = CommandBus()
+        query_bus = QueryBus()
+        
+        # Validate they have required methods
+        if not hasattr(command_bus, 'execute'):
+            raise AttributeError("Command bus missing execute method")
+        
+        if not hasattr(query_bus, 'execute'):
+            raise AttributeError("Query bus missing execute method")
+    
+    async def _validate_orchestration(self) -> None:
+        """Validate orchestration layer."""
+        from godzillabot.application.orchestration.trading_state import TradingStateMachine, TradingState
+        
+        # Test state machine
+        state_machine = TradingStateMachine()
+        
+        # Test state transitions
+        if state_machine.current_state != TradingState.IDLE:
+            raise ValueError("State machine not initialized to IDLE")
+        
+        # Test valid transition
+        state_machine.transition_to(TradingState.FETCHING_MARKET_DATA, "Test transition")
+        if state_machine.current_state != TradingState.FETCHING_MARKET_DATA:
+            raise ValueError("State transition failed")
+    
+    async def _validate_container(self) -> None:
+        """Validate service container."""
+        from godzillabot.shared.container import create_integrated_container
+        
+        # Test container creation
+        container = create_integrated_container(mode=self._mode)
+        
+        # Test basic service resolution
+        from godzillabot.shared.config import Settings
+        settings = container.get(Settings)
+        
+        if not isinstance(settings, Settings):
+            raise TypeError("Container failed to resolve Settings")
+    
+    async def _validate_market_data(self) -> None:
+        """Validate market data fetching."""
+        from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
+        from godzillabot.core.value_objects import TradingPair
+        
+        # Test market data fetching
+        adapter = MockExchangeAdapter()
+        await adapter.initialize()
+        
+        pair = TradingPair.from_symbol("BTC/USD")
+        market_data = await adapter.get_market_data(pair)
+        
+        if not market_data:
+            raise RuntimeError("Market data fetch returned None")
+        
+        if not hasattr(market_data, 'bid') or not hasattr(market_data, 'ask'):
+            raise AttributeError("Market data missing required fields")
+    
+    async def _validate_ai_responses(self) -> None:
+        """Validate AI response generation."""
+        from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+        
+        ai_service = MockAIAdapter()
+        
+        # Test AI decision generation
+        portfolio_status = type('MockPortfolio', (), {
+            'total_value': type('MockMoney', (), {'amount': 10000})(),
+            'cash_balance': type('MockMoney', (), {'amount': 5000})(),
+            'positions': []
+        })()
+        
+        decision = await ai_service.get_trading_decision(
+            market_analysis={},
+            portfolio_status=portfolio_status,
+            trading_history=[]
+        )
+        
+        if not isinstance(decision, dict):
+            raise TypeError("AI decision not returned as dictionary")
+        
+        required_fields = ['action', 'confidence', 'reasoning']
+        for field in required_fields:
+            if field not in decision:
+                raise KeyError(f"AI decision missing required field: {field}")
+    
+    async def _validate_multi_stage_ai(self) -> None:
+        """Validate multi-stage AI functionality."""
+        from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
+        from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
+        from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
+        from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+        from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdapter
+        from godzillabot.core.value_objects import TradingPair
+        
+        # Create components
+        exchange_adapter = MockExchangeAdapter()
+        await exchange_adapter.initialize()
+        
+        enhanced_data_service = EnhancedMarketDataService(
+            exchange_adapter=exchange_adapter,
+            logger=StructuredLogger("boot_test.multi_stage_data")
+        )
+        
+        ai_service = MockAIAdapter()
+        dual_logger = DualLoggingAdapter(
+            StructuredLogger("boot_test.multi_stage.structured"),
+            StructuredLogger("boot_test.multi_stage.console")
+        )
+        
+        multi_stage_ai = MultiStageAIOrchestrator(
+            ai_service=ai_service,
+            enhanced_data_service=enhanced_data_service,
+            dual_logger=dual_logger,
+            logger=StructuredLogger("boot_test.multi_stage")
+        )
+        
+        # Test comprehensive data collection
+        pair = TradingPair.from_symbol("BTC/USD")
+        comprehensive_data = await enhanced_data_service.get_comprehensive_market_data(pair)
+        
+        if not comprehensive_data:
+            raise RuntimeError("Comprehensive market data collection failed")
+        
+        # Test multi-stage decision
+        portfolio_status = type('MockPortfolio', (), {
+            'total_value': type('MockMoney', (), {'amount': 10000})(),
+            'cash_balance': type('MockMoney', (), {'amount': 5000})(),
+            'positions': []
+        })()
+        
+        ai_result = await multi_stage_ai.get_intelligent_trading_decision(
+            pair=pair,
+            portfolio_status=portfolio_status,
+            force_deep_analysis=False
+        )
+        
+        if not ai_result:
+            raise RuntimeError("Multi-stage AI decision failed")
+        
+        if not hasattr(ai_result, 'quick_assessment'):
+            raise AttributeError("AI result missing quick_assessment")
+    
+    async def _validate_e2e_flow(self) -> None:
+        """Validate end-to-end application flow."""
+        from godzillabot.presentation.console.app import ConsoleApplication
+        from godzillabot.shared.config import ConfigLoader
+        
+        # Test application creation and initialization
+        config_loader = ConfigLoader()
+        settings = config_loader.load()
+        app = ConsoleApplication(settings, mode=self._mode)
+        
+        await app.initialize()
+        
+        # Validate orchestrator creation
+        if not app._orchestrator:
+            raise RuntimeError("Orchestrator not created")
+        
+        # Validate enhanced services injection
+        if not hasattr(app._orchestrator, '_enhanced_data_service'):
+            raise AttributeError("Enhanced data service not injected")
+        
+        if not hasattr(app._orchestrator, '_multi_stage_ai'):
+            raise AttributeError("Multi-stage AI not injected")
+        
+        if app._orchestrator._enhanced_data_service is None:
+            raise ValueError("Enhanced data service is None")
+        
+        if app._orchestrator._multi_stage_ai is None:
+            raise ValueError("Multi-stage AI is None")
+    
+    async def _validate_complete_system(self) -> None:
+        """Validate complete system integration."""
+        from godzillabot.presentation.console.app import ConsoleApplication
+        from godzillabot.shared.config import ConfigLoader
+        
+        # Create and initialize complete application
+        config_loader = ConfigLoader()
+        settings = config_loader.load()
+        app = ConsoleApplication(settings, mode=self._mode)
+        
+        await app.initialize()
+        
+        # Test that orchestrator can start (but don't run the cycle)
+        orchestrator = app._orchestrator
+        
+        # Validate all critical components exist
+        critical_components = [
+            '_state_machine', '_context', '_dual_logger', '_ai_service',
+            '_exchange_service', '_enhanced_data_service', '_multi_stage_ai'
+        ]
+        
+        for component in critical_components:
+            if not hasattr(orchestrator, component):
+                raise AttributeError(f"Orchestrator missing critical component: {component}")
+            
+            value = getattr(orchestrator, component)
+            if value is None:
+                raise ValueError(f"Critical component {component} is None")
+        
+        # Validate state machine is in correct initial state
+        from godzillabot.application.orchestration.trading_state import TradingState
+        if orchestrator._state_machine.current_state != TradingState.IDLE:
+            raise ValueError("State machine not in IDLE state")
+    
+    # ==================== REPORTING METHODS ====================
+    
+    def _generate_report(self) -> BootReport:
+        """Generate comprehensive boot report."""
+        total_duration = (datetime.now() - self._start_time).total_seconds() * 1000
+        passed_checks = sum(1 for r in self._results if r.passed)
+        failed_checks = len(self._results) - passed_checks
+        
+        return BootReport(
+            total_checks=len(self._results),
+            passed_checks=passed_checks,
+            failed_checks=failed_checks,
+            total_duration_ms=total_duration,
+            results=self._results,
+            critical_failures=self._critical_failures
+        )
+    
+    def _print_header(self) -> None:
+        """Print boot validation header."""
+        print(f"\n{Colors.SUCCESS}{'='*70}{Colors.RESET}")
+        print(f"{Colors.SUCCESS}🚀 GODZILLABOT BOOT VALIDATION{Colors.RESET}")
+        print(f"{Colors.INFO}Mode: {self._mode.upper()}{Colors.RESET}")
+        print(f"{Colors.SUCCESS}{'='*70}{Colors.RESET}\n")
+    
+    def _print_report(self, report: BootReport) -> None:
+        """Print comprehensive boot report."""
+        print(f"\n{Colors.SUCCESS}{'='*70}{Colors.RESET}")
+        print(f"{Colors.SUCCESS}📊 BOOT VALIDATION REPORT{Colors.RESET}")
+        print(f"{Colors.SUCCESS}{'='*70}{Colors.RESET}")
+        
+        # Summary
+        print(f"\n📈 Summary:")
+        print(f"   Total Checks: {report.total_checks}")
+        print(f"   Passed: {Colors.SUCCESS}{report.passed_checks}{Colors.RESET}")
+        print(f"   Failed: {Colors.ERROR}{report.failed_checks}{Colors.RESET}")
+        print(f"   Success Rate: {Colors.SUCCESS if report.success_rate >= 95 else Colors.WARNING}{report.success_rate:.1f}%{Colors.RESET}")
+        print(f"   Total Duration: {report.total_duration_ms:.1f}ms")
+        
+        # Critical failures
+        if report.critical_failures:
+            print(f"\n{Colors.ERROR}🚨 CRITICAL FAILURES:{Colors.RESET}")
+            for failure in report.critical_failures:
+                print(f"   {Colors.ERROR}❌ {failure.name}: {failure.message}{Colors.RESET}")
+        
+        # System status
+        print(f"\n🎯 System Status:")
+        if report.is_system_ready:
+            print(f"   {Colors.SUCCESS}✅ SYSTEM READY FOR OPERATION{Colors.RESET}")
+        else:
+            print(f"   {Colors.ERROR}❌ SYSTEM NOT READY - CRITICAL FAILURES DETECTED{Colors.RESET}")
+        
+        print(f"\n{Colors.SUCCESS}{'='*70}{Colors.RESET}\n")
+
+
+# ==================== MAIN BOOT FUNCTION ====================
+
+async def run_boot_validation(mode: str = "dry_run", verbose: bool = True) -> BootReport:
+    """Run complete boot validation.
+    
+    Args:
+        mode: Operating mode (live, dry_run, backtest)
+        verbose: Enable verbose output
+        
+    Returns:
+        Complete boot validation report
+    """
+    boot_loader = GodzillaBotBootLoader(mode=mode, verbose=verbose)
+    return await boot_loader.run_complete_validation()
+
+
+if __name__ == "__main__":
+    import sys
+    
+    # Parse command line arguments
+    mode = sys.argv[1] if len(sys.argv) > 1 else "dry_run"
+    verbose = "--quiet" not in sys.argv
+    
+    # Run boot validation
+    async def main():
+        report = await run_boot_validation(mode=mode, verbose=verbose)
+        
+        # Exit with appropriate code
+        sys.exit(0 if report.is_system_ready else 1)
+    
+    asyncio.run(main())

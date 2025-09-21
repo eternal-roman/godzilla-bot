@@ -79,21 +79,19 @@ class GrokAIAdapter:
                 # Parse and validate response
                 parsed_decision = self._parse_decision(decision)
                 
-                # Enhanced logging if dual logger is available
-                if hasattr(self, '_dual_logger') and self._dual_logger:
-                    self._dual_logger.log_ai_decision(
-                        action=parsed_decision.get('action', 'HOLD'),
-                        confidence=parsed_decision.get('confidence', 0),
-                        pair=parsed_decision.get('pair'),
-                        reasoning=parsed_decision.get('reasoning')
-                    )
-                else:
-                    # Fallback to standard logging
-                    self._logger.info(
-                        f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} "
-                        f"Action: {parsed_decision.get('action', 'HOLD')} | "
-                        f"Confidence: {parsed_decision.get('confidence', 0):.1%}"
-                    )
+                # Log AI decision (basic format since this adapter doesn't have dual logger)
+                self._logger.info(
+                    f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} "
+                    f"Action: {parsed_decision.get('action', 'HOLD')} | "
+                    f"Confidence: {parsed_decision.get('confidence', 0):.1%}"
+                )
+                
+                # Also log reasoning if available
+                reasoning = parsed_decision.get('reasoning')
+                if reasoning:
+                    # Truncate reasoning for basic logger
+                    short_reasoning = reasoning[:100] + "..." if len(reasoning) > 100 else reasoning
+                    self._logger.info(f"  • Reasoning: {short_reasoning}")
                 
                 return parsed_decision
                 

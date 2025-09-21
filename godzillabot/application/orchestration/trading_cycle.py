@@ -14,6 +14,10 @@ from godzillabot.application.use_cases.analyze_market import (
     MarketAnalysisResult,
     TechnicalSignal
 )
+from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
+from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import (
+    MultiStageAIOrchestrator, AnalysisStage, QuickDecision
+)
 from godzillabot.application.use_cases.monitor_positions import (
     MonitorPositionsUseCase,
     PositionMonitoringRequest
@@ -58,6 +62,7 @@ class TradingContext:
     last_market_analysis: Optional[datetime] = None
     market_analysis: Optional[Dict[str, MarketAnalysisResult]] = None
     ai_decision: Optional[Dict[str, Any]] = None
+    ai_analysis_result: Optional[Any] = None  # Store complete AI analysis result
     consecutive_errors: int = 0
 
 
@@ -76,7 +81,9 @@ class TradingCycleOrchestrator:
         exchange_service,  # Exchange service for market data  
         market_data_repo,  # Market data repository
         portfolio_handler: Optional[GetPortfolioStatusWithCostBasisQueryHandler] = None,
-        config: Optional[TradingCycleConfig] = None
+        config: Optional[TradingCycleConfig] = None,
+        enhanced_data_service: Optional[EnhancedMarketDataService] = None,
+        multi_stage_ai: Optional[MultiStageAIOrchestrator] = None
     ):
         """Initialize orchestrator.
         
@@ -104,6 +111,10 @@ class TradingCycleOrchestrator:
         self._market_data_repo = market_data_repo
         self._portfolio_handler = portfolio_handler
         self._config = config or TradingCycleConfig()
+        
+        # Enhanced AI-driven services
+        self._enhanced_data_service = enhanced_data_service
+        self._multi_stage_ai = multi_stage_ai
         
         self._state_machine = TradingStateMachine()
         self._context = TradingContext(cycle_number=0, start_time=datetime.now())
@@ -201,6 +212,12 @@ class TradingCycleOrchestrator:
                             self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Market analysis complete, requesting AI decision")
                             await self._request_ai_decision()
                             await self._evaluate_and_execute()
+                        else:
+                            # Log when AI decision is skipped due to timing
+                            time_since_last = datetime.now() - self._context.last_ai_decision if self._context.last_ai_decision else None
+                            if time_since_last:
+                                remaining_time = self._config.ai_decision_interval - time_since_last.total_seconds()
+                                self._dual_logger.console.info(f"[AI Decision] Skipping AI call - {remaining_time:.0f} seconds remaining until next decision window")
                         
                         # Visual partition before position monitoring
                         self._dual_logger.console.info("")
@@ -311,7 +328,7 @@ class TradingCycleOrchestrator:
             self._state_machine.transition_to(TradingState.ERROR, f"Market analysis error: {str(e)}")
     
     async def _request_ai_decision(self) -> None:
-        """AI decision request with clean formatting."""
+        """Sophisticated multi-stage AI decision request."""
         try:
             if not self._context.market_analysis:
                 self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No market analysis available, monitoring positions")
@@ -320,15 +337,61 @@ class TradingCycleOrchestrator:
             # Get portfolio status for AI context
             portfolio_status = await self._get_portfolio_status()
             
-            # Get trading decision from AI (AI service handles its own logging)
-            decision = await self._ai_service.get_trading_decision(
-                market_analysis=self._context.market_analysis,
-                portfolio_status=portfolio_status,
-                trading_history=[]  # Could fetch recent trades here
-            )
+            # Use sophisticated multi-stage AI if available
+            if self._multi_stage_ai and self._enhanced_data_service:
+                # Get the primary trading pair for analysis
+                primary_pair = TradingPair.from_symbol(self._settings.trading.pairs[0])
+                
+                # Perform intelligent multi-stage analysis
+                ai_result = await self._multi_stage_ai.get_intelligent_trading_decision(
+                    pair=primary_pair,
+                    portfolio_status=portfolio_status,
+                    force_deep_analysis=False
+                )
+                
+                # Convert to standard decision format
+                if ai_result.deep_analysis:
+                    decision = {
+                        'action': ai_result.deep_analysis.action,
+                        'confidence': ai_result.deep_analysis.confidence,
+                        'reasoning': ai_result.deep_analysis.reasoning,
+                        'pair': str(primary_pair),
+                        'strategy': ai_result.deep_analysis.strategy,
+                        'risk_assessment': ai_result.deep_analysis.risk_assessment,
+                        'position_sizing': ai_result.deep_analysis.position_sizing,
+                        'entry_exit_levels': ai_result.deep_analysis.entry_exit_levels
+                    }
+                elif ai_result.quick_assessment and ai_result.quick_assessment.immediate_action:
+                    immediate = ai_result.quick_assessment.immediate_action
+                    decision = {
+                        'action': immediate['action'],
+                        'confidence': immediate.get('quick_confidence', ai_result.quick_assessment.confidence),
+                        'reasoning': ai_result.quick_assessment.reasoning,
+                        'pair': str(primary_pair),
+                        'urgency': immediate.get('urgency', 'medium')
+                    }
+                else:
+                    decision = {
+                        'action': 'HOLD',
+                        'confidence': ai_result.quick_assessment.confidence if ai_result.quick_assessment else 0.5,
+                        'reasoning': ai_result.quick_assessment.reasoning if ai_result.quick_assessment else 'Quick assessment recommends holding',
+                        'pair': str(primary_pair)
+                    }
+                
+                # Store comprehensive AI result
+                self._context.ai_analysis_result = ai_result
+                
+            else:
+                # Fallback to legacy AI service
+                decision = await self._ai_service.get_trading_decision(
+                    market_analysis=self._context.market_analysis,
+                    portfolio_status=portfolio_status,
+                    trading_history=[]
+                )
             
-            # Store decision for evaluation
+            # Store decision for evaluation and update timestamp
             self._context.ai_decision = decision
+            self._context.last_ai_decision = datetime.now()  # CRITICAL: Update timestamp to prevent concurrent calls
             # State transition to EVALUATING_DECISION handled by _evaluate_and_execute
             
         except Exception as e:
@@ -403,7 +466,7 @@ class TradingCycleOrchestrator:
                 quantity=quantity_float,
                 order_type='market',
                 confidence=decision.get('confidence', 0.0),
-                reasoning=decision.get('reasoning', '')
+                notes=decision.get('reasoning', '')  # Use 'notes' field for reasoning
             )
             
             result = await self._command_bus.execute(command)
@@ -534,9 +597,9 @@ class TradingCycleOrchestrator:
     
     async def _wait_for_next_cycle(self) -> None:
         """Wait before next cycle with appropriate interval."""
-        base_interval = min(
-            self._config.market_data_interval,
-            self._config.position_monitoring_interval
-        )
+        # Use position monitoring interval as base (60 seconds)
+        # This allows regular position monitoring while respecting AI decision intervals
+        base_interval = self._config.position_monitoring_interval
         
+        self._dual_logger.console.info(f"\n[Wait] Next cycle in {base_interval} seconds...")
         await asyncio.sleep(base_interval)

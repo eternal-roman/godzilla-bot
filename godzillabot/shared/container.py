@@ -62,6 +62,8 @@ from godzillabot.shared.trading_constants import TradingConstants
 
 # Orchestration
 from godzillabot.application.orchestration.trading_cycle import TradingCycleOrchestrator
+from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
+from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
 
 
 T = TypeVar('T')
@@ -148,7 +150,8 @@ class DIContainer:
         try:
             return self._create_instance(interface)
         except Exception as e:
-            raise ValueError(f"Service not registered: {interface.__name__}: {e}")
+            interface_name = getattr(interface, '__name__', str(interface))
+            raise ValueError(f"Service not registered: {interface_name}: {e}")
     
     def _create_instance(self, cls: Type[T]) -> T:
         """Create instance with dependency injection."""
@@ -207,7 +210,7 @@ class DIContainer:
         pass
 
 
-def create_integrated_container(config_file: str = "config.json") -> DIContainer:
+def create_integrated_container(config_file: str = "config.json", mode: str = "dry_run") -> DIContainer:
     """Create fully integrated container with all GodzillaBot features.
     
     Args:
@@ -235,10 +238,15 @@ def create_integrated_container(config_file: str = "config.json") -> DIContainer
     
     # Register infrastructure
     container.register_singleton(AsyncEventBus)
-    container.register_singleton(
-        SQLiteDatabase,
-        factory=lambda: SQLiteDatabase("data/godzillabot.db")
-    )
+    
+    # Create and initialize database
+    def create_database():
+        import asyncio
+        db = SQLiteDatabase("data/godzillabot.db")
+        # Note: Database will be initialized when first used
+        return db
+    
+    container.register_singleton(SQLiteDatabase, factory=create_database)
     
     # Register logging infrastructure
     def create_dual_logger():
@@ -279,41 +287,49 @@ def create_integrated_container(config_file: str = "config.json") -> DIContainer
     container.register_singleton(AIDecisionTracker)
     
     def create_ai_service():
-        if settings.trading.mode == "backtest":
-            return MockAIAdapter()
-        else:
-            # Use adaptive AI with learning
-            decision_tracker = container.get(AIDecisionTracker)
-            dual_logger = container.get(DualLoggingAdapter)
-            
-            return AdaptiveGrokAIAdapter(
-                api_key=settings.ai.api_key,
-                trading_constants=trading_constants,
-                decision_tracker=decision_tracker,
-                model=settings.ai.model,
-                temperature=settings.ai.temperature,
-                base_timeout=settings.ai.timeout,
-                dual_logger=dual_logger
-            )
+        # ALL modes use real Grok AI - validate API key
+        if not settings.ai.api_key:
+            raise ValueError(f"Grok AI API key required for {mode} mode. All modes use real AI analysis.")
+        
+        # Always use adaptive AI with learning for ALL modes
+        decision_tracker = container.get(AIDecisionTracker)
+        dual_logger = container.get(DualLoggingAdapter)
+        
+        return AdaptiveGrokAIAdapter(
+            api_key=settings.ai.api_key,
+            trading_constants=trading_constants,
+            decision_tracker=decision_tracker,
+            model=settings.ai.model,
+            temperature=settings.ai.temperature,
+            base_timeout=settings.ai.timeout,
+            dual_logger=dual_logger
+        )
     
     container.register_singleton('AIService', factory=create_ai_service)
     
-    # Register exchange service based on mode
+    # Register exchange service - ALL modes use real Kraken with API keys
     def create_exchange_service():
-        if settings.trading.mode == "live":
-            return KrakenExchangeAdapter(
-                api_key=settings.exchange.api_key,
-                api_secret=settings.exchange.api_secret
-            )
-        elif settings.trading.mode == "dry_run":
-            # Paper trading with live data
-            real_exchange = KrakenExchangeAdapter(
-                api_key=settings.exchange.api_key,
-                api_secret=settings.exchange.api_secret
-            )
+        # Validate API keys are available for ALL modes
+        api_key = settings.exchange.api_key
+        api_secret = settings.exchange.api_secret
+        
+        if not api_key or not api_secret:
+            raise ValueError(f"Kraken API credentials required for {mode} mode. All modes use real market data.")
+        
+        # Create real Kraken adapter
+        real_exchange = KrakenExchangeAdapter(api_key, api_secret)
+        
+        if mode == "live":
+            # Live trading with real money
+            return real_exchange
+        elif mode == "dry_run":
+            # Paper trading with live data (simulated execution)
             return PaperTradingAdapter(real_exchange)
-        else:  # backtest
-            return MockExchangeAdapter()
+        elif mode == "backtest":
+            # Backtesting with live data (simulated execution + historical context)
+            return PaperTradingAdapter(real_exchange)
+        else:
+            raise ValueError(f"Invalid trading mode: {mode}")
     
     container.register_singleton('ExchangeService', factory=create_exchange_service)
     
@@ -369,6 +385,31 @@ def create_integrated_container(config_file: str = "config.json") -> DIContainer
     container.register_transient(ExecuteTradeUseCase)
     container.register_transient(MonitorPositionsUseCase)
     
+    # Register enhanced AI-driven services
+    def create_enhanced_data_service():
+        """Create enhanced market data service."""
+        exchange_service = container.get('ExchangeService')
+        return EnhancedMarketDataService(
+            exchange_adapter=exchange_service,
+            logger=StructuredLogger("enhanced_data_service")
+        )
+    
+    def create_multi_stage_ai():
+        """Create multi-stage AI orchestrator."""
+        ai_service = container.get('AIService')
+        enhanced_data_service = container.get(EnhancedMarketDataService)
+        dual_logger = container.get(DualLoggingAdapter)
+        
+        return MultiStageAIOrchestrator(
+            ai_service=ai_service,
+            enhanced_data_service=enhanced_data_service,
+            dual_logger=dual_logger,
+            logger=StructuredLogger("multi_stage_ai")
+        )
+    
+    container.register_singleton(EnhancedMarketDataService, factory=create_enhanced_data_service)
+    container.register_singleton(MultiStageAIOrchestrator, factory=create_multi_stage_ai)
+    
     # Register trading cycle orchestrator with all features
     def create_trading_orchestrator():
         from godzillabot.application.commands.base import CommandBus
@@ -397,7 +438,9 @@ def create_integrated_container(config_file: str = "config.json") -> DIContainer
                 market_data_interval=trading_constants.market_data_interval_sec,
                 ai_decision_interval=trading_constants.ai_decision_interval_sec,
                 position_monitoring_interval=trading_constants.position_monitoring_interval_sec
-            )
+            ),
+            enhanced_data_service=container.get(EnhancedMarketDataService),
+            multi_stage_ai=container.get(MultiStageAIOrchestrator)
         )
     
     container.register_singleton(TradingCycleOrchestrator, factory=create_trading_orchestrator)
