@@ -105,8 +105,9 @@ class Quantity:
     
     def __str__(self) -> str:
         """Return string representation."""
-        # Use 9 decimal places for crypto quantities (ADA/BTC requires high precision)
-        return str(self.value.quantize(Decimal('0.000000001'), rounding=ROUND_HALF_UP))
+        # Use 8 decimal places for crypto quantities, removing trailing zeros
+        quantized = self.value.quantize(Decimal('0.00000001'), rounding=ROUND_HALF_UP)
+        return str(quantized).rstrip('0').rstrip('.')
     
     def __repr__(self) -> str:
         """Return detailed representation."""
@@ -117,6 +118,22 @@ class Quantity:
         if not isinstance(other, Quantity):
             return NotImplemented
         return self.value == other.value
+    
+    def __lt__(self, other: 'Quantity') -> bool:
+        """Less than comparison."""
+        return self.value < other.value
+    
+    def __le__(self, other: 'Quantity') -> bool:
+        """Less than or equal comparison."""
+        return self.value <= other.value
+    
+    def __gt__(self, other: 'Quantity') -> bool:
+        """Greater than comparison."""
+        return self.value > other.value
+    
+    def __ge__(self, other: 'Quantity') -> bool:
+        """Greater than or equal comparison."""
+        return self.value >= other.value
     
     def __add__(self, other: 'Quantity') -> 'Quantity':
         """Add two quantities."""
@@ -364,3 +381,63 @@ class TradeId:
         if not isinstance(other, TradeId):
             return NotImplemented
         return self.value == other.value
+
+
+@dataclass(frozen=True)
+class ConfidenceScore:
+    """Represents an AI confidence score (0.0 to 1.0)."""
+    
+    value: Decimal
+    
+    def __init__(self, value: Union[str, int, float, Decimal]) -> None:
+        """Initialize a ConfidenceScore.
+        
+        Args:
+            value: The confidence value (0.0 to 1.0)
+            
+        Raises:
+            InvalidValueError: If value is not between 0.0 and 1.0
+        """
+        decimal_value = Decimal(str(value))
+        if not (Decimal('0') <= decimal_value <= Decimal('1')):
+            raise InvalidValueError("Confidence score must be between 0.0 and 1.0")
+        object.__setattr__(self, 'value', decimal_value)
+    
+    @classmethod
+    def from_percentage(cls, percentage: Union[float, int, Decimal]) -> 'ConfidenceScore':
+        """Create from percentage (e.g., 75% -> 0.75)."""
+        return cls(Decimal(str(percentage)) / 100)
+    
+    def to_percentage(self) -> Decimal:
+        """Convert to percentage (e.g., 0.75 -> 75)."""
+        return self.value * 100
+    
+    def __str__(self) -> str:
+        """Return string representation as percentage."""
+        return f"{self.to_percentage():.1f}%"
+    
+    def __repr__(self) -> str:
+        """Return detailed representation."""
+        return f"ConfidenceScore({self.value})"
+    
+    def __eq__(self, other: object) -> bool:
+        """Check equality."""
+        if not isinstance(other, ConfidenceScore):
+            return NotImplemented
+        return self.value == other.value
+    
+    def __lt__(self, other: 'ConfidenceScore') -> bool:
+        """Less than comparison."""
+        return self.value < other.value
+    
+    def __le__(self, other: 'ConfidenceScore') -> bool:
+        """Less than or equal comparison."""
+        return self.value <= other.value
+    
+    def __gt__(self, other: 'ConfidenceScore') -> bool:
+        """Greater than comparison."""
+        return self.value > other.value
+    
+    def __ge__(self, other: 'ConfidenceScore') -> bool:
+        """Greater than or equal comparison."""
+        return self.value >= other.value

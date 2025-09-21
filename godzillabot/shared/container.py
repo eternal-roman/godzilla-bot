@@ -2,6 +2,8 @@
 
 from typing import Dict, Any, Type, TypeVar, Optional, Callable
 from decimal import Decimal
+from enum import Enum
+from dataclasses import dataclass
 
 # Core services
 from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
@@ -63,6 +65,23 @@ from godzillabot.application.orchestration.trading_cycle import TradingCycleOrch
 
 
 T = TypeVar('T')
+
+
+class ServiceLifetime(Enum):
+    """Service lifetime management."""
+    SINGLETON = "singleton"
+    TRANSIENT = "transient"
+    SCOPED = "scoped"
+
+
+@dataclass
+class ServiceDescriptor:
+    """Describes a service registration."""
+    interface: Type
+    implementation: Optional[Type] = None
+    factory: Optional[Callable] = None
+    lifetime: ServiceLifetime = ServiceLifetime.TRANSIENT
+    instance: Optional[Any] = None
 
 
 class DIContainer:
@@ -129,7 +148,7 @@ class DIContainer:
         try:
             return self._create_instance(interface)
         except Exception as e:
-            raise ValueError(f"Cannot resolve dependency: {interface.__name__}: {e}")
+            raise ValueError(f"Service not registered: {interface.__name__}: {e}")
     
     def _create_instance(self, cls: Type[T]) -> T:
         """Create instance with dependency injection."""
@@ -157,6 +176,35 @@ class DIContainer:
         except Exception as e:
             # Fallback to no-args constructor
             return cls()
+    
+    def resolve(self, interface: Type[T]) -> T:
+        """Alias for get method for backward compatibility."""
+        return self.get(interface)
+    
+    def is_registered(self, interface: Type[T]) -> bool:
+        """Check if service is registered."""
+        return (interface in self._instances or 
+                interface in self._factories or 
+                interface in self._singletons or 
+                interface in self._transients)
+    
+    def register_scoped(self, interface: Type[T], implementation: Optional[Type[T]] = None) -> None:
+        """Register a scoped service (treated as singleton for now)."""
+        self.register_singleton(interface, implementation)
+    
+    def create_scope(self) -> 'DIContainer':
+        """Create a new scoped container."""
+        # For simplicity, return a new container with same registrations
+        new_container = DIContainer()
+        new_container._singletons = self._singletons.copy()
+        new_container._factories = self._factories.copy()
+        new_container._transients = self._transients.copy()
+        return new_container
+    
+    def clear_scoped(self) -> None:
+        """Clear scoped instances (no-op for this simple implementation)."""
+        # In a full implementation, this would clear scoped instances
+        pass
 
 
 def create_integrated_container(config_file: str = "config.json") -> DIContainer:

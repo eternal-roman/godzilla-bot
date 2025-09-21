@@ -250,14 +250,14 @@ class TradingCycleOrchestrator:
                         f"(Spread: {data.calculate_spread_percentage().value:.3f}%)"
                     )
                 
-                self._state_machine.transition_to(TradingState.ANALYZING_MARKET)
+                self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Market data fetched successfully")
             else:
                 self._dual_logger.log_market_data_fetch([], False)
-                self._state_machine.transition_to(TradingState.ERROR)
+                self._state_machine.transition_to(TradingState.ERROR, "Market data fetch failed")
                 
         except Exception as e:
             self._dual_logger.log_error("market_data_fetch", str(e), "market_data")
-            self._state_machine.transition_to(TradingState.ERROR)
+            self._state_machine.transition_to(TradingState.ERROR, f"Market data fetch error: {str(e)}")
             raise
     
     async def _analyze_markets(self) -> None:
@@ -294,19 +294,19 @@ class TradingCycleOrchestrator:
             if analysis_results:
                 # Store analysis results for AI decision
                 self._context.market_analysis = analysis_results
-                self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION)
+                self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Market analysis complete, requesting AI decision")
             else:
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No significant market signals, monitoring positions")
                 
         except Exception as e:
             self._dual_logger.log_error("market_analysis", str(e), "analysis")
-            self._state_machine.transition_to(TradingState.ERROR)
+            self._state_machine.transition_to(TradingState.ERROR, f"Market analysis error: {str(e)}")
     
     async def _request_ai_decision(self) -> None:
         """AI decision request with clean formatting."""
         try:
             if not self._context.market_analysis:
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No market analysis available, monitoring positions")
                 return
             
             # Get portfolio status for AI context
@@ -332,17 +332,17 @@ class TradingCycleOrchestrator:
             
             # Store decision for evaluation
             self._context.ai_decision = decision
-            self._state_machine.transition_to(TradingState.EVALUATING_DECISION)
+            self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "AI decision received, evaluating trade")
             
         except Exception as e:
             self._dual_logger.log_error("ai_decision", str(e), "ai_service")
-            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, f"AI decision error: {str(e)}, monitoring positions")
     
     async def _evaluate_and_execute(self) -> None:
         """Trade evaluation and execution."""
         try:
             if not self._context.ai_decision:
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No AI decision available, monitoring positions")
                 return
             
             decision = self._context.ai_decision
@@ -355,18 +355,18 @@ class TradingCycleOrchestrator:
                     f"{Colors.WARNING}[Decision]{Colors.RESET} "
                     f"Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
                 )
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Confidence below threshold, monitoring positions")
                 return
             
             # Execute trade if action is BUY or SELL
             if action in ['BUY', 'SELL']:
                 await self._execute_trade(decision)
             
-            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Trade evaluation complete, monitoring positions")
             
         except Exception as e:
             self._dual_logger.log_error("trade_execution", str(e), "trading")
-            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, f"Trade execution error: {str(e)}, monitoring positions")
     
     async def _execute_trade(self, decision: Dict[str, Any]) -> None:
         """Trade execution with visual feedback."""
@@ -441,11 +441,11 @@ class TradingCycleOrchestrator:
                 if portfolio_status.positions:
                     self._display_portfolio(portfolio_status)
             
-            self._state_machine.transition_to(TradingState.IDLE)
+            self._state_machine.transition_to(TradingState.IDLE, "Position monitoring complete, returning to idle")
             
         except Exception as e:
             self._dual_logger.log_error("position_monitoring", str(e), "monitoring")
-            self._state_machine.transition_to(TradingState.IDLE)
+            self._state_machine.transition_to(TradingState.IDLE, f"Position monitoring error: {str(e)}, returning to idle")
     
     def _display_portfolio(self, portfolio_status) -> None:
         """Display portfolio with professional formatting."""
@@ -495,7 +495,7 @@ class TradingCycleOrchestrator:
             await asyncio.sleep(self._config.error_cooldown_seconds)
             self._context.consecutive_errors = 0
         
-        self._state_machine.transition_to(TradingState.IDLE)
+        self._state_machine.transition_to(TradingState.IDLE, "Error handled, returning to idle")
     
     def _should_analyze_market(self) -> bool:
         """Check if market analysis should be performed."""

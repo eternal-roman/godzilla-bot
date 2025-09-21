@@ -4,7 +4,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from decimal import Decimal
 from dataclasses import dataclass
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator, ConfigDict
 
 from godzillabot.core.value_objects import TradingPair, Price, Quantity
 from godzillabot.core.enums import OrderType, OrderSide, TimeInForce, OrderPriority
@@ -49,12 +49,13 @@ class AdvancedOrderConfig(BaseModel):
     tags: Dict[str, str] = Field(default_factory=dict, description="Order tags for tracking")
     notes: Optional[str] = Field(None, description="Order notes")
     
-    class Config:
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True)
     
-    @validator('price2')
-    def validate_price2(cls, v, values):
+    @field_validator('price2')
+    @classmethod
+    def validate_price2(cls, v, info):
         """Validate price2 based on order type and side."""
+        values = info.data if hasattr(info, 'data') else {}
         if 'order_type' in values and 'price' in values and v is not None:
             order_type = values['order_type']
             price = values['price']
@@ -74,9 +75,11 @@ class AdvancedOrderConfig(BaseModel):
         
         return v
     
-    @validator('stop_loss')
-    def validate_stop_loss(cls, v, values):
+    @field_validator('stop_loss')
+    @classmethod
+    def validate_stop_loss(cls, v, info):
         """Validate stop loss price."""
+        values = info.data if hasattr(info, 'data') else {}
         if v is not None and 'price' in values and values['price']:
             side = values.get('side')
             price = values['price']
@@ -88,9 +91,11 @@ class AdvancedOrderConfig(BaseModel):
         
         return v
     
-    @validator('take_profit')
-    def validate_take_profit(cls, v, values):
+    @field_validator('take_profit')
+    @classmethod
+    def validate_take_profit(cls, v, info):
         """Validate take profit price."""
+        values = info.data if hasattr(info, 'data') else {}
         if v is not None and 'price' in values and values['price']:
             side = values.get('side')
             price = values['price']
