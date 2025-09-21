@@ -213,23 +213,33 @@ class ConfigLoader:
             "logging": {}
         }
         
-        # Parse environment variables
+        # Parse environment variables with GODZILLABOT_ prefix
         for key, value in os.environ.items():
-            if not key.startswith(self.ENV_PREFIX):
-                continue
-            
-            # Remove prefix and split by underscore
-            parts = key[len(self.ENV_PREFIX):].lower().split('_')
-            
-            if len(parts) < 2:
-                continue
-            
-            section = parts[0]
-            field_name = '_'.join(parts[1:])
-            
-            if section in data:
-                # Convert value to appropriate type
-                data[section][field_name] = self._parse_env_value(value)
+            if key.startswith(self.ENV_PREFIX):
+                # Remove prefix and split by underscore
+                parts = key[len(self.ENV_PREFIX):].lower().split('_')
+                
+                if len(parts) < 2:
+                    continue
+                
+                section = parts[0]
+                field_name = '_'.join(parts[1:])
+                
+                if section in data:
+                    # Convert value to appropriate type
+                    data[section][field_name] = self._parse_env_value(value)
+        
+        # Support legacy environment variable names for compatibility
+        legacy_mappings = {
+            'KRAKEN_API_KEY': ('exchange', 'api_key'),
+            'KRAKEN_SECRET_KEY': ('exchange', 'api_secret'),
+            'XAI_API_KEY': ('ai', 'api_key'),
+            'GROK_API_KEY': ('ai', 'api_key'),  # Alternative name
+        }
+        
+        for env_key, (section, field_name) in legacy_mappings.items():
+            if env_key in os.environ and not data[section].get(field_name):
+                data[section][field_name] = self._parse_env_value(os.environ[env_key])
         
         # Remove empty sections
         data = {k: v for k, v in data.items() if v}
