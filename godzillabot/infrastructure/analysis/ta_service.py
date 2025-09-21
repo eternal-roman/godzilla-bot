@@ -107,31 +107,30 @@ class TechnicalAnalysisService:
             'trend': trend,
             'support': support,
             'resistance': resistance,
-            'volume_trend': random.choice(['increasing', 'stable', 'decreasing']),
+            'volume_trend': 'stable',  # Consistent volume trend instead of random
             'volatility': volatility,
-            'adx': random.uniform(20, 40),
+            'adx': 25.0,  # Stable trend strength instead of random
             'current_price': current_price,
             'spread_percentage': spread_pct
         }
     
     def _generate_mock_analysis(self, pair: TradingPair, timeframes: List[str]) -> Dict[str, Any]:
-        """Generate mock technical analysis when no market data available."""
-        import random
+        """Generate stable mock technical analysis (non-random for consistency)."""
         
-        # Generate realistic mock data based on pair
+        # Generate stable mock data based on pair (no random flip-flopping)
         if pair.base == 'BTC':
-            base_rsi = random.uniform(45, 65)
-            base_trend = random.choice(['uptrend', 'sideways', 'downtrend'])
+            base_rsi = 55.0  # Neutral-bullish
+            base_trend = 'sideways'  # Stable trend
             support = 115000.0
             resistance = 120000.0
         elif pair.base == 'ADA' and pair.quote == 'USD':
-            base_rsi = random.uniform(40, 70)
-            base_trend = random.choice(['uptrend', 'sideways', 'volatile'])
+            base_rsi = 52.0  # Slightly bullish
+            base_trend = 'sideways'  # Stable trend
             support = 0.85
             resistance = 0.95
         elif pair.base == 'ADA' and pair.quote == 'BTC':
-            base_rsi = random.uniform(35, 75)
-            base_trend = random.choice(['uptrend', 'sideways', 'volatile'])
+            base_rsi = 50.0  # Neutral
+            base_trend = 'sideways'  # Stable trend
             support = 0.000007
             resistance = 0.000008
         else:
@@ -142,13 +141,13 @@ class TechnicalAnalysisService:
         
         return {
             'rsi': base_rsi,
-            'macd_signal': 'bullish' if base_rsi > 50 else 'bearish',
+            'macd_signal': 'neutral',  # Consistent neutral signal
             'trend': base_trend,
             'support': support,
             'resistance': resistance,
-            'volume_trend': random.choice(['increasing', 'stable', 'decreasing']),
-            'volatility': random.uniform(0.02, 0.08),
-            'adx': random.uniform(20, 40)
+            'volume_trend': 'stable',  # Consistent volume trend
+            'volatility': 0.03,  # Low, stable volatility
+            'adx': 25.0  # Moderate trend strength
         }
     
     def _get_safe_defaults(self) -> Dict[str, Any]:

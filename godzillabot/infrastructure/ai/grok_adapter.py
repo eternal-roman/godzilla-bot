@@ -25,7 +25,7 @@ class GrokAIAdapter:
         model: str = DEFAULT_MODEL,
         temperature: float = 0.0,
         max_tokens: int = 8192,
-        timeout: int = 30
+        timeout: int = 160
     ):
         """Initialize Grok AI adapter.
         
@@ -79,11 +79,21 @@ class GrokAIAdapter:
                 # Parse and validate response
                 parsed_decision = self._parse_decision(decision)
                 
-                self._logger.info(
-                    f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} "
-                    f"Action: {parsed_decision.get('action', 'HOLD')} | "
-                    f"Confidence: {parsed_decision.get('confidence', 0):.1%}"
-                )
+                # Enhanced logging if dual logger is available
+                if hasattr(self, '_dual_logger') and self._dual_logger:
+                    self._dual_logger.log_ai_decision(
+                        action=parsed_decision.get('action', 'HOLD'),
+                        confidence=parsed_decision.get('confidence', 0),
+                        pair=parsed_decision.get('pair'),
+                        reasoning=parsed_decision.get('reasoning')
+                    )
+                else:
+                    # Fallback to standard logging
+                    self._logger.info(
+                        f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} "
+                        f"Action: {parsed_decision.get('action', 'HOLD')} | "
+                        f"Confidence: {parsed_decision.get('confidence', 0):.1%}"
+                    )
                 
                 return parsed_decision
                 
@@ -168,7 +178,7 @@ class GrokAIAdapter:
                     f"Result: {trade['result']}"
                 )
         
-        # Add decision request
+        # Add decision request with reasoning requirements
         prompt_parts.extend([
             "",
             "Based on this analysis, provide a trading decision in the following JSON format:",
@@ -177,15 +187,24 @@ class GrokAIAdapter:
             '  "pair": "BTC/USD" (if action is BUY/SELL)',
             '  "confidence": 0.0 to 1.0,',
             '  "quantity": amount to trade (if BUY/SELL),',
-            '  "reasoning": "Detailed explanation of the decision",',
+            '  "reasoning": "Professional multi-line explanation with specific analysis points",',
             '  "risk_assessment": "low", "medium", or "high"',
             "}",
             "",
-            "Consider:",
+            "REASONING REQUIREMENTS (Critical for Authenticity):",
+            "- Start with primary market condition assessment",
+            "- Reference specific technical indicators and their signals",
+            "- Explain how current portfolio position influences the decision",
+            "- Mention risk factors and mitigation strategies",
+            "- Use professional trading terminology",
+            "- Provide concrete data points that support the decision",
+            "- Format as clear, structured analysis (use line breaks for readability)",
+            "",
+            "DECISION CRITERIA:",
             "- Risk management (don't over-allocate to single positions)",
-            "- Market momentum and trend strength",
-            "- Current portfolio composition",
-            "- Technical indicators alignment",
+            "- Market momentum and trend strength alignment",
+            "- Current portfolio composition and diversification",
+            "- Technical indicators convergence/divergence",
             "- Only suggest trades with high confidence (>0.7)",
             "",
             "Respond only with the JSON object, no additional text."

@@ -89,7 +89,7 @@ class AIConfig:
     api_key: Optional[str] = None
     temperature: float = 0.0
     max_tokens: int = 8192
-    timeout: float = 30.0
+    timeout: float = 160.0
     base_url: Optional[str] = None
     
     def __post_init__(self):

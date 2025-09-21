@@ -325,7 +325,7 @@ class TradingConstants:
     
     def get_ai_timeout(self) -> int:
         """Get AI request timeout."""
-        return getattr(self._settings.ai, 'timeout', 30)
+        return getattr(self._settings.ai, 'timeout', 160)
     
     def get_summary(self) -> Dict[str, Any]:
         """Get comprehensive configuration summary."""

@@ -95,7 +95,7 @@ class TradingCycleOrchestrator:
         """
         self._settings = settings
         self._analyze_market = analyze_market_use_case
-        self._monitor_positions = monitor_positions_use_case
+        self._monitor_positions_use_case = monitor_positions_use_case
         self._command_bus = command_bus
         self._query_bus = query_bus
         self._event_bus = event_bus
@@ -183,25 +183,32 @@ class TradingCycleOrchestrator:
                     # Cycle start with visual formatting
                     self._dual_logger.log_cycle_start(self._context.cycle_number)
                     
-                    # Execute cycle steps
+                    # Execute cycle steps - start with fetching market data
+                    self._state_machine.transition_to(TradingState.FETCHING_MARKET_DATA, "Starting market data fetch")
                     await self._fetch_market_data()
                     
                     # Visual partition between activities
                     self._dual_logger.console.info("")
                     
                     if self._should_analyze_market():
+                        self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Starting market analysis")
                         await self._analyze_markets()
                         
                         # Another visual partition
                         self._dual_logger.console.info("")
                         
                         if self._should_request_ai_decision():
+                            self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Market analysis complete, requesting AI decision")
                             await self._request_ai_decision()
                             await self._evaluate_and_execute()
                         
                         # Visual partition before position monitoring
                         self._dual_logger.console.info("")
                         
+                    # State transition to MONITORING_POSITIONS handled by _evaluate_and_execute or error handlers
+                    # Only transition if not already in MONITORING_POSITIONS state
+                    if self._state_machine.current_state != TradingState.MONITORING_POSITIONS:
+                        self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Starting position monitoring")
                     await self._monitor_positions()
                     
                     # Cycle completion
@@ -250,7 +257,7 @@ class TradingCycleOrchestrator:
                         f"(Spread: {data.calculate_spread_percentage().value:.3f}%)"
                     )
                 
-                self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Market data fetched successfully")
+                # Market data fetched successfully - state transition handled by main cycle
             else:
                 self._dual_logger.log_market_data_fetch([], False)
                 self._state_machine.transition_to(TradingState.ERROR, "Market data fetch failed")
@@ -294,9 +301,10 @@ class TradingCycleOrchestrator:
             if analysis_results:
                 # Store analysis results for AI decision
                 self._context.market_analysis = analysis_results
-                self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Market analysis complete, requesting AI decision")
+                # State transition handled by main cycle
             else:
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No significant market signals, monitoring positions")
+                # No significant signals - will skip AI decision step
+                pass
                 
         except Exception as e:
             self._dual_logger.log_error("market_analysis", str(e), "analysis")
@@ -312,27 +320,16 @@ class TradingCycleOrchestrator:
             # Get portfolio status for AI context
             portfolio_status = await self._get_portfolio_status()
             
-            # AI decision logging (start)
-            self._dual_logger.log_ai_decision("REQUESTING", 0.0, reasoning="Analyzing market conditions")
-            
-            # Get trading decision from AI
+            # Get trading decision from AI (AI service handles its own logging)
             decision = await self._ai_service.get_trading_decision(
                 market_analysis=self._context.market_analysis,
                 portfolio_status=portfolio_status,
                 trading_history=[]  # Could fetch recent trades here
             )
             
-            # AI decision logging (result)
-            self._dual_logger.log_ai_decision(
-                decision.get('action', 'HOLD'),
-                decision.get('confidence', 0.0),
-                decision.get('pair'),
-                decision.get('reasoning')
-            )
-            
             # Store decision for evaluation
             self._context.ai_decision = decision
-            self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "AI decision received, evaluating trade")
+            # State transition to EVALUATING_DECISION handled by _evaluate_and_execute
             
         except Exception as e:
             self._dual_logger.log_error("ai_decision", str(e), "ai_service")
@@ -341,6 +338,9 @@ class TradingCycleOrchestrator:
     async def _evaluate_and_execute(self) -> None:
         """Trade evaluation and execution."""
         try:
+            # Transition to evaluation state
+            self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "Evaluating AI decision")
+            
             if not self._context.ai_decision:
                 self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No AI decision available, monitoring positions")
                 return
@@ -388,11 +388,19 @@ class TradingCycleOrchestrator:
                     price = float(market_data.last.value)
                     quantity = position_value / price
             
+            # Convert quantity to float properly
+            if hasattr(quantity, 'value'):
+                # It's a Quantity object
+                quantity_float = float(quantity.value)
+            else:
+                # It's already a number
+                quantity_float = float(quantity) if quantity else 0.01
+            
             # Create and execute trade command
             command = PlaceTradeCommand(
                 pair=TradingPair.from_symbol(pair_str),
                 side=OrderSide.BUY if action == 'BUY' else OrderSide.SELL,
-                quantity=float(quantity) if quantity else 0.01,
+                quantity=quantity_float,
                 order_type='market',
                 confidence=decision.get('confidence', 0.0),
                 reasoning=decision.get('reasoning', '')
@@ -405,7 +413,7 @@ class TradingCycleOrchestrator:
                 self._dual_logger.log_trade_execution(
                     side=action,
                     pair=pair_str,
-                    volume=float(quantity) if quantity else 0.01,
+                    volume=quantity_float,
                     price=float(result.executed_price.value) if hasattr(result, 'executed_price') and result.executed_price else 0.0,
                     order_type='MARKET',
                     status='executed'
@@ -414,7 +422,7 @@ class TradingCycleOrchestrator:
                 self._dual_logger.log_trade_execution(
                     side=action,
                     pair=pair_str,
-                    volume=float(quantity) if quantity else 0.01,
+                    volume=quantity_float,
                     price=0.0,
                     order_type='MARKET',
                     status='failed'
@@ -440,6 +448,17 @@ class TradingCycleOrchestrator:
                 # Display detailed portfolio if there are positions
                 if portfolio_status.positions:
                     self._display_portfolio(portfolio_status)
+                    
+                    # Call the position monitoring use case for alerts
+                    from godzillabot.application.use_cases.monitor_positions import PositionMonitoringRequest
+                    request = PositionMonitoringRequest(
+                        assets=[pos.asset for pos in portfolio_status.positions]
+                    )
+                    alerts = await self._monitor_positions_use_case.execute(request)
+                    
+                    # Handle any alerts
+                    for alert in alerts:
+                        self._dual_logger.console.warning(f"Position Alert: {alert.message}")
             
             self._state_machine.transition_to(TradingState.IDLE, "Position monitoring complete, returning to idle")
             

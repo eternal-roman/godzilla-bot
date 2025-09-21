@@ -124,9 +124,12 @@ class DualLoggingAdapter:
         # Console: User-friendly decision display
         self.console.info(f"{Colors.INFO}[AI Decision]{Colors.RESET} Requesting trading decision...")
         
-        # After decision
+        # Decision display with action color coding
+        action_color = self._get_action_color(action)
+        decision_tag = f"[{action.upper()}]"
+        
         self.console.info(
-            f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} "
+            f"{action_color}{decision_tag}{Colors.RESET} "
             f"Action: {action} | Confidence: {confidence:.1%}"
         )
         
@@ -134,18 +137,69 @@ class DualLoggingAdapter:
             self.console.info(f"  • Target: {pair}")
         
         if reasoning:
-            # Show shortened reasoning for console
-            short_reasoning = reasoning[:80] + "..." if len(reasoning) > 80 else reasoning
-            self.console.info(f"  • Reasoning: {short_reasoning}")
+            # Enhanced reasoning display with professional formatting
+            self._display_reasoning(reasoning)
         
-        # Background: Complete structured data
-        self._log_structured("ai_decision", {
-            "action": action,
-            "confidence": confidence,
-            "pair": pair,
-            "reasoning": reasoning,
-            "timestamp": datetime.now().isoformat()
-        })
+        # Background: Complete structured data  
+        try:
+            self._log_structured("ai_decision", {
+                "action": action,
+                "confidence": confidence,
+                "pair": pair,
+                "reasoning": reasoning,
+                "timestamp": datetime.now().isoformat()
+            })
+        except Exception as e:
+            # Fallback logging if structured logging fails
+            self.console.error(f"[Error] Structured AI decision logging failed: {e}")
+            self.structured.error(f"AI decision logging error: {e}")
+    
+    def _get_action_color(self, action: str) -> str:
+        """Get color for action based on type (CryptoBotProject pattern)."""
+        action_upper = action.upper()
+        if action_upper == 'BUY':
+            return Colors.SUCCESS
+        elif action_upper == 'SELL':
+            return Colors.ERROR
+        else:  # HOLD or other
+            return Colors.WARNING
+    
+    def _display_reasoning(self, reasoning: str) -> None:
+        """Display AI reasoning with professional formatting."""
+        if len(reasoning) <= 150:
+            # Short reasoning - display in full
+            self.console.info(f"  • Reasoning: {reasoning}")
+        else:
+            # Long reasoning - display with better formatting
+            lines = reasoning.split('\n')
+            first_line = lines[0]
+            
+            if len(first_line) > 120:
+                # For very long single lines, show more content
+                preview = first_line[:117] + "..."
+                self.console.info(f"  • Reasoning: {preview}")
+            else:
+                # Show first line
+                self.console.info(f"  • Reasoning: {first_line}")
+                
+                # For multi-line reasoning, show second line too if reasonable length
+                if len(lines) > 1:
+                    second_line = lines[1].strip()
+                    if second_line and len(second_line) <= 100:
+                        self.console.info(f"    └─ {second_line}")
+                        if len(lines) > 2:
+                            self.console.info(f"    └─ (Analysis continues with {len(lines)-2} additional points...)")
+                    else:
+                        # Second line too long, just indicate continuation
+                        self.console.info(f"    └─ (Analysis continues with {len(lines)-1} additional points...)")
+                        
+                # For single long line, show more preview
+                elif len(reasoning) > len(first_line) + 20:
+                    remaining_text = reasoning[len(first_line):].strip()
+                    if remaining_text:
+                        # Show a meaningful chunk of the continuation
+                        preview_chunk = remaining_text[:80] + "..." if len(remaining_text) > 80 else remaining_text
+                        self.console.info(f"    └─ {preview_chunk}")
     
     def log_portfolio_update(self, total_value: float, pnl: float, positions: int) -> None:
         """Log portfolio updates with clean formatting."""

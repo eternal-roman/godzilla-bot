@@ -9,6 +9,18 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
+# Fix Windows console encoding for Unicode characters
+if sys.platform == "win32":
+    try:
+        import locale
+        import codecs
+        # Set UTF-8 encoding for Windows console
+        sys.stdout = codecs.getwriter('utf-8')(sys.stdout.detach())
+        sys.stderr = codecs.getwriter('utf-8')(sys.stderr.detach())
+    except:
+        # Fallback to simple banner if Unicode fails
+        os.environ['GODZILLABOT_SIMPLE_BANNER'] = '1'
+
 # Add the project root to Python path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 

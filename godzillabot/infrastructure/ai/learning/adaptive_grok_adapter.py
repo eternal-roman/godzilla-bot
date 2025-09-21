@@ -29,7 +29,7 @@ class AdaptiveGrokAIAdapter:
         model: str = DEFAULT_MODEL,
         temperature: float = 0.0,
         max_tokens: int = 8192,
-        base_timeout: int = 30,
+        base_timeout: int = 160,
         dual_logger: Optional[DualLoggingAdapter] = None
     ):
         """Initialize adaptive Grok AI adapter.
@@ -112,11 +112,13 @@ class AdaptiveGrokAIAdapter:
                     market_context, portfolio_context, len(market_analysis)
                 )
                 
-                # Log decision request
+                # Log decision request with timeout info
                 if self._dual_logger:
                     self._dual_logger.log_ai_decision(
-                        "REQUESTING", 0.0, reasoning="Analyzing market conditions with adaptive AI"
+                        "REQUESTING", 0.0, reasoning=f"Analyzing market conditions with adaptive AI (timeout: {timeout}s)"
                     )
+                else:
+                    self._logger.info(f"AI decision timeout: {timeout} seconds")
                 
                 # Make API request with retry logic
                 decision = await self._make_request_with_retry(prompt, timeout)
@@ -355,8 +357,8 @@ class AdaptiveGrokAIAdapter:
         # Apply complexity adjustment
         adaptive_timeout = int(timeout * complexity_score)
         
-        # Ensure reasonable bounds
-        return max(15, min(120, adaptive_timeout))  # 15 seconds to 2 minutes
+        # Ensure reasonable bounds (increased for enhanced prompts)
+        return max(60, min(300, adaptive_timeout))  # 1 minute to 5 minutes
     
     async def _make_request_with_retry(
         self,
