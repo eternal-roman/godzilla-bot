@@ -227,7 +227,7 @@ class GodzillaBotBootLoader:
         
         # ALL modes require API keys for real data and AI analysis
         if not settings.ai.api_key:
-            raise ValueError(f"Grok AI API key required for {self._mode} mode. All modes use real AI analysis.")
+            raise ValueError(f"xAI API key required for {self._mode} mode. All modes use real AI analysis.")
         
         if not settings.exchange.api_key or not settings.exchange.api_secret:
             raise ValueError(f"Kraken API credentials required for {self._mode} mode. All modes use real market data.")
@@ -322,7 +322,7 @@ class GodzillaBotBootLoader:
         
         # Validate AI API key is available
         if not settings.ai.api_key:
-            raise ValueError("Grok AI API key required for AI service validation")
+            raise ValueError("xAI API key required for AI service validation")
         
         # ALL modes use adaptive Grok AI
         trading_constants = TradingConstants(settings)
@@ -374,15 +374,15 @@ class GodzillaBotBootLoader:
             )
             
             # Test multi-stage AI orchestrator with real AI
-            grok_api_key = os.getenv('XAI_API_KEY', '')
-            if not grok_api_key:
+            xai_api_key = os.getenv('XAI_API_KEY', '')
+            if not xai_api_key:
                 raise ValueError("xAI API key required for enhanced services validation")
                 
             trading_constants = TradingConstants(self._settings)
             decision_tracker = AIDecisionTracker()
             
             ai_service = AdaptiveGrokAIAdapter(
-                api_key=grok_api_key,
+                api_key=xai_api_key,
                 trading_constants=trading_constants,
                 decision_tracker=decision_tracker,
                 model=self._settings.ai.model,
@@ -562,15 +562,15 @@ class GodzillaBotBootLoader:
             raise RuntimeError("Settings not loaded. Configuration validation must run first.")
         
         # Use real AI service for validation
-        grok_api_key = os.getenv('XAI_API_KEY', '')
-        if not grok_api_key:
+        xai_api_key = os.getenv('XAI_API_KEY', '')
+        if not xai_api_key:
             raise ValueError("xAI API key required for AI response validation")
             
         trading_constants = TradingConstants(self._settings)
         decision_tracker = AIDecisionTracker()
         
         ai_service = AdaptiveGrokAIAdapter(
-            api_key=grok_api_key,
+            api_key=xai_api_key,
             trading_constants=trading_constants,
             decision_tracker=decision_tracker,
             model=self._settings.ai.model,
@@ -668,11 +668,11 @@ class GodzillaBotBootLoader:
         # Create real components
         api_key = os.getenv('KRAKEN_API_KEY', '')
         api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
-        grok_api_key = os.getenv('XAI_API_KEY', '')
+        xai_api_key = os.getenv('XAI_API_KEY', '')
         
         if not api_key or not api_secret:
             raise ValueError("Kraken API credentials required for multi-stage AI validation")
-        if not grok_api_key:
+        if not xai_api_key:
             raise ValueError("xAI API key required for multi-stage AI validation")
             
         # Use context manager for proper Kraken adapter lifecycle
@@ -686,7 +686,7 @@ class GodzillaBotBootLoader:
             decision_tracker = AIDecisionTracker()
             
             ai_service = AdaptiveGrokAIAdapter(
-                api_key=grok_api_key,
+                api_key=xai_api_key,
                 trading_constants=trading_constants,
                 decision_tracker=decision_tracker,
                 model=self._settings.ai.model,

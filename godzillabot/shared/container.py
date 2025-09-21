@@ -286,9 +286,9 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     container.register_singleton(AIDecisionTracker)
     
     def create_ai_service():
-        # ALL modes use real Grok AI - validate API key
+        # ALL modes use real xAI - validate API key
         if not settings.ai.api_key:
-            raise ValueError(f"Grok AI API key required for {mode} mode. All modes use real AI analysis.")
+            raise ValueError(f"xAI API key required for {mode} mode. All modes use real AI analysis.")
         
         # Always use adaptive AI with learning for ALL modes
         decision_tracker = container.get(AIDecisionTracker)

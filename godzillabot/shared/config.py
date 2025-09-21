@@ -234,7 +234,6 @@ class ConfigLoader:
             'KRAKEN_API_KEY': ('exchange', 'api_key'),
             'KRAKEN_SECRET_KEY': ('exchange', 'api_secret'),
             'XAI_API_KEY': ('ai', 'api_key'),
-            'GROK_API_KEY': ('ai', 'api_key'),  # Alternative name
         }
         
         for env_key, (section, field_name) in legacy_mappings.items():

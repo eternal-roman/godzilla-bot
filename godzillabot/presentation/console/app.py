@@ -117,9 +117,9 @@ class ConsoleApplication:
             from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
             import os
             
-            # Get Grok API key - required for ALL modes
-            grok_api_key = os.getenv('XAI_API_KEY', '')
-            if not grok_api_key:
+            # Get xAI API key - required for ALL modes
+            xai_api_key = os.getenv('XAI_API_KEY', '')
+            if not xai_api_key:
                 raise ValueError("xAI API key required for ALL modes. Please check your .env file.")
             
             # Create trading constants and decision tracker
@@ -133,7 +133,7 @@ class ConsoleApplication:
             
             # Use adaptive Grok AI for ALL modes
             ai_service = AdaptiveGrokAIAdapter(
-                api_key=grok_api_key,
+                api_key=xai_api_key,
                 trading_constants=trading_constants,
                 decision_tracker=decision_tracker,
                 model=self._settings.ai.model,

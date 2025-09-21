@@ -392,6 +392,23 @@ class TradingCycleOrchestrator:
             # Store decision for evaluation and update timestamp
             self._context.ai_decision = decision
             self._context.last_ai_decision = datetime.now()  # CRITICAL: Update timestamp to prevent concurrent calls
+            
+            # Log AI decision for visibility
+            action = decision.get('action', 'HOLD')
+            confidence = decision.get('confidence', 0.0)
+            reasoning = decision.get('reasoning', 'No reasoning provided')
+            
+            self._dual_logger.console.info(
+                f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} "
+                f"Action: {action} | Confidence: {confidence:.1%}"
+            )
+            self._dual_logger.console.info(
+                f"  • Target: {decision.get('pair', 'N/A')}"
+            )
+            self._dual_logger.console.info(
+                f"  • Reasoning: {reasoning[:100]}{'...' if len(reasoning) > 100 else ''}"
+            )
+            
             # State transition to EVALUATING_DECISION handled by _evaluate_and_execute
             
         except Exception as e:
