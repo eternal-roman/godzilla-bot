@@ -29,7 +29,6 @@ from godzillabot.infrastructure.validation.calculation_validator import Calculat
 from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
 from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
 from godzillabot.infrastructure.ai.grok_adapter import GrokAIAdapter
-from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
 
 # Repositories
 from godzillabot.infrastructure.persistence.sqlite import (

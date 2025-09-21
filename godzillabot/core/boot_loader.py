@@ -335,12 +335,21 @@ class GodzillaBotBootLoader:
         """Validate enhanced AI services."""
         from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
         from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
-        from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
-        from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+        from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
+        from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+        from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
         from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdapter
+        from godzillabot.shared.trading_constants import TradingConstants
+        import os
         
-        # Create mock exchange for testing
-        exchange_adapter = MockExchangeAdapter()
+        # Create real Kraken exchange adapter
+        api_key = os.getenv('KRAKEN_API_KEY', '')
+        api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
+        
+        if not api_key or not api_secret:
+            raise ValueError("Kraken API credentials required for enhanced services validation")
+            
+        exchange_adapter = KrakenExchangeAdapter(api_key=api_key, api_secret=api_secret)
         await exchange_adapter.initialize()
         
         # Test enhanced market data service
@@ -349,8 +358,27 @@ class GodzillaBotBootLoader:
             logger=StructuredLogger("boot_test.enhanced_data")
         )
         
-        # Test multi-stage AI orchestrator
-        ai_service = MockAIAdapter()
+        # Test multi-stage AI orchestrator with real AI
+        grok_api_key = os.getenv('XAI_API_KEY', '')
+        if not grok_api_key:
+            raise ValueError("xAI API key required for enhanced services validation")
+            
+        trading_constants = TradingConstants(self._settings)
+        decision_tracker = AIDecisionTracker()
+        
+        ai_service = AdaptiveGrokAIAdapter(
+            api_key=grok_api_key,
+            trading_constants=trading_constants,
+            decision_tracker=decision_tracker,
+            model=self._settings.ai.model,
+            temperature=self._settings.ai.temperature,
+            base_timeout=self._settings.ai.timeout,
+            dual_logger=DualLoggingAdapter(
+                StructuredLogger("boot_test.multi_ai.structured"),
+                StructuredLogger("boot_test.multi_ai.console")
+            )
+        )
+        
         dual_logger = DualLoggingAdapter(
             StructuredLogger("boot_test.multi_ai.structured"),
             StructuredLogger("boot_test.multi_ai.console")
@@ -499,9 +527,32 @@ class GodzillaBotBootLoader:
     
     async def _validate_ai_responses(self) -> None:
         """Validate AI response generation."""
-        from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+        from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+        from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
+        from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdapter
+        from godzillabot.shared.trading_constants import TradingConstants
+        import os
         
-        ai_service = MockAIAdapter()
+        # Use real AI service for validation
+        grok_api_key = os.getenv('XAI_API_KEY', '')
+        if not grok_api_key:
+            raise ValueError("xAI API key required for AI response validation")
+            
+        trading_constants = TradingConstants(self._settings)
+        decision_tracker = AIDecisionTracker()
+        
+        ai_service = AdaptiveGrokAIAdapter(
+            api_key=grok_api_key,
+            trading_constants=trading_constants,
+            decision_tracker=decision_tracker,
+            model=self._settings.ai.model,
+            temperature=self._settings.ai.temperature,
+            base_timeout=self._settings.ai.timeout,
+            dual_logger=DualLoggingAdapter(
+                StructuredLogger("boot_test.ai_validation.structured"),
+                StructuredLogger("boot_test.ai_validation.console")
+            )
+        )
         
         # Test AI decision generation
         portfolio_status = type('MockPortfolio', (), {
@@ -528,13 +579,25 @@ class GodzillaBotBootLoader:
         """Validate multi-stage AI functionality."""
         from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
         from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
-        from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
-        from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+        from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
+        from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+        from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
         from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdapter
+        from godzillabot.shared.trading_constants import TradingConstants
         from godzillabot.core.value_objects import TradingPair
+        import os
         
-        # Create components
-        exchange_adapter = MockExchangeAdapter()
+        # Create real components
+        api_key = os.getenv('KRAKEN_API_KEY', '')
+        api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
+        grok_api_key = os.getenv('XAI_API_KEY', '')
+        
+        if not api_key or not api_secret:
+            raise ValueError("Kraken API credentials required for multi-stage AI validation")
+        if not grok_api_key:
+            raise ValueError("xAI API key required for multi-stage AI validation")
+            
+        exchange_adapter = KrakenExchangeAdapter(api_key=api_key, api_secret=api_secret)
         await exchange_adapter.initialize()
         
         enhanced_data_service = EnhancedMarketDataService(
@@ -542,7 +605,21 @@ class GodzillaBotBootLoader:
             logger=StructuredLogger("boot_test.multi_stage_data")
         )
         
-        ai_service = MockAIAdapter()
+        trading_constants = TradingConstants(self._settings)
+        decision_tracker = AIDecisionTracker()
+        
+        ai_service = AdaptiveGrokAIAdapter(
+            api_key=grok_api_key,
+            trading_constants=trading_constants,
+            decision_tracker=decision_tracker,
+            model=self._settings.ai.model,
+            temperature=self._settings.ai.temperature,
+            base_timeout=self._settings.ai.timeout,
+            dual_logger=DualLoggingAdapter(
+                StructuredLogger("boot_test.multi_stage_validation.structured"),
+                StructuredLogger("boot_test.multi_stage_validation.console")
+            )
+        )
         dual_logger = DualLoggingAdapter(
             StructuredLogger("boot_test.multi_stage.structured"),
             StructuredLogger("boot_test.multi_stage.console")

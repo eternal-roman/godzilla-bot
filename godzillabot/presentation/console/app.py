@@ -230,19 +230,40 @@ class ConsoleApplication:
                 GetMarketAnalysisQueryHandler(analyze_market)
             )
             
-            # Create portfolio handler with cost basis
-            from godzillabot.application.queries.portfolio_cost_basis import (
-                GetPortfolioStatusWithCostBasisQueryHandler
-            )
-            
-            portfolio_handler = GetPortfolioStatusWithCostBasisQueryHandler(
-                position_repository=position_repo,
-                market_data_repository=market_repo,
-                cost_basis_calculator=cost_basis_calc,
-                portfolio_value_calculator=portfolio_calc,
-                fee_service=fee_service,
-                get_balance_func=exchange_service.get_balance
-            )
+            # Use basic portfolio handler (cost basis handler may not exist)
+            portfolio_handler = None
+            try:
+                from godzillabot.application.queries.portfolio_cost_basis import (
+                    GetPortfolioStatusWithCostBasisQueryHandler
+                )
+                from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
+                from godzillabot.core.services.portfolio_calculator import PortfolioValueCalculator
+                from godzillabot.core.services.fee_calculator import KrakenFeeService
+                from godzillabot.shared.trading_constants import TradingConstants
+                
+                # Create required services for portfolio handler
+                trading_constants = TradingConstants(self._settings)
+                cost_basis_calc = CostBasisCalculator()
+                portfolio_calc = PortfolioValueCalculator(cost_basis_calc)
+                fee_service = KrakenFeeService()
+                
+                portfolio_handler = GetPortfolioStatusWithCostBasisQueryHandler(
+                    position_repo=position_repo,
+                    market_data_repo=market_repo,
+                    cost_basis_calculator=cost_basis_calc,
+                    get_balance_fn=exchange_service.get_balance
+                )
+            except ImportError:
+                # Fall back to basic portfolio handler
+                query_bus.register(
+                    GetPortfolioStatusQuery,
+                    GetPortfolioStatusQueryHandler(
+                        position_repo,
+                        market_repo,
+                        exchange_service.get_balance
+                    )
+                )
+                portfolio_handler = query_bus
             
             # Initialize orchestrator
             self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting trading orchestrator with enhanced AI...")
