@@ -4,11 +4,15 @@ from enum import Enum
 
 
 class OrderType(Enum):
-    """Order type enumeration."""
+    """Order type enumeration with advanced types."""
     MARKET = "MARKET"
     LIMIT = "LIMIT"
-    STOP_LOSS = "STOP_LOSS"
-    TAKE_PROFIT = "TAKE_PROFIT"
+    STOP_LOSS = "STOP-LOSS"
+    TAKE_PROFIT = "TAKE-PROFIT"
+    STOP_LOSS_LIMIT = "STOP-LOSS-LIMIT"
+    TAKE_PROFIT_LIMIT = "TAKE-PROFIT-LIMIT"
+    TRAILING_STOP = "TRAILING-STOP"
+    ICEBERG = "ICEBERG"
 
 
 class OrderSide(Enum):
@@ -84,3 +88,19 @@ class AIConfidenceLevel(Enum):
     LOW = "LOW"
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"
+
+
+class TimeInForce(Enum):
+    """Time in force for orders."""
+    GTC = "GTC"  # Good Till Cancelled
+    IOC = "IOC"  # Immediate or Cancel
+    FOK = "FOK"  # Fill or Kill
+    GTD = "GTD"  # Good Till Date
+
+
+class OrderPriority(Enum):
+    """Order priority levels."""
+    LOW = "LOW"
+    NORMAL = "NORMAL"
+    HIGH = "HIGH"
+    URGENT = "URGENT"

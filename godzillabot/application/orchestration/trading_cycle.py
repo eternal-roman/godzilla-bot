@@ -1,8 +1,8 @@
-"""Trading cycle orchestrator implementation."""
+"""Trading cycle orchestrator with visual console interface."""
 
 import asyncio
 from datetime import datetime, timedelta
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Callable
 from dataclasses import dataclass
 
 from godzillabot.core.value_objects import TradingPair
@@ -22,9 +22,18 @@ from godzillabot.application.commands.place_trade import PlaceTradeCommand
 from godzillabot.application.commands.close_position import ClosePositionCommand
 from godzillabot.application.commands.base import CommandBus
 from godzillabot.application.queries.portfolio_status import GetPortfolioStatusQuery
+from godzillabot.application.queries.portfolio_cost_basis import (
+    GetPortfolioStatusWithCostBasisQuery,
+    GetPortfolioStatusWithCostBasisQueryHandler
+)
 from godzillabot.application.queries.base import QueryBus
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
-from godzillabot.infrastructure.logging import StructuredLogger, LogContext
+from godzillabot.infrastructure.logging import (
+    StructuredLogger, 
+    LogContext, 
+    DualLoggingAdapter, 
+    ConsoleLogger
+)
 from godzillabot.shared.constants import Colors
 from .trading_state import TradingState, TradingStateMachine
 
@@ -46,37 +55,14 @@ class TradingContext:
     start_time: datetime
     last_market_fetch: Optional[datetime] = None
     last_ai_decision: Optional[datetime] = None
-    last_analysis: Optional[Dict[str, MarketAnalysisResult]] = None
+    last_market_analysis: Optional[datetime] = None
+    market_analysis: Optional[Dict[str, MarketAnalysisResult]] = None
+    ai_decision: Optional[Dict[str, Any]] = None
     consecutive_errors: int = 0
-    ai_decision_pending: bool = False
-
-
-class AIService:
-    """Interface for AI service."""
-    
-    async def get_trading_decision(
-        self,
-        market_analysis: Dict[str, MarketAnalysisResult],
-        portfolio_status: Any
-    ) -> Dict[str, Any]:
-        """Get trading decision from AI."""
-        raise NotImplementedError
-
-
-class ExchangeService:
-    """Interface for exchange service."""
-    
-    async def get_market_data(self, pair: TradingPair) -> Dict[str, Any]:
-        """Get market data for a trading pair."""
-        raise NotImplementedError
-    
-    async def get_balance(self, currency: str = None) -> Dict[str, float]:
-        """Get account balance."""
-        raise NotImplementedError
 
 
 class TradingCycleOrchestrator:
-    """Orchestrates the trading cycle workflow."""
+    """Trading cycle orchestrator with professional console interface and dual logging."""
     
     def __init__(
         self,
@@ -86,9 +72,10 @@ class TradingCycleOrchestrator:
         command_bus: CommandBus,
         query_bus: QueryBus,
         event_bus: AsyncEventBus,
-        ai_service: AIService,
-        exchange_service: ExchangeService,
-        market_data_repo,  # Add market data repository
+        ai_service,  # AI service for trading decisions
+        exchange_service,  # Exchange service for market data  
+        market_data_repo,  # Market data repository
+        portfolio_handler: Optional[GetPortfolioStatusWithCostBasisQueryHandler] = None,
         config: Optional[TradingCycleConfig] = None
     ):
         """Initialize orchestrator.
@@ -102,7 +89,8 @@ class TradingCycleOrchestrator:
             event_bus: Event bus for publishing events
             ai_service: AI service for trading decisions
             exchange_service: Exchange service for market data
-            market_data_repo: Market data repository for persistence
+            market_data_repo: Market data repository
+            portfolio_handler: Portfolio query handler with cost basis support
             config: Trading cycle configuration
         """
         self._settings = settings
@@ -114,76 +102,110 @@ class TradingCycleOrchestrator:
         self._ai_service = ai_service
         self._exchange_service = exchange_service
         self._market_data_repo = market_data_repo
+        self._portfolio_handler = portfolio_handler
         self._config = config or TradingCycleConfig()
         
         self._state_machine = TradingStateMachine()
         self._context = TradingContext(cycle_number=0, start_time=datetime.now())
+        
+        # Dual logging setup for professional interface
+        self._structured_logger = StructuredLogger(__name__ + ".structured")
+        self._console_logger = StructuredLogger(__name__ + ".console")
+        self._dual_logger = DualLoggingAdapter(
+            structured_logger=self._structured_logger,
+            console_logger=self._console_logger
+        )
+        self._console_logger_helper = ConsoleLogger(self._dual_logger)
+        
+        # Standard logger for system messages
         self._logger = StructuredLogger(__name__)
         
         self._running = False
         self._cycle_task: Optional[asyncio.Task] = None
     
     async def start(self) -> None:
-        """Start the trading cycle."""
+        """Start the trading cycle with visual excellence."""
         if self._running:
-            self._logger.warning("Trading cycle already running")
             return
         
         self._running = True
-        self._logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Starting trading cycle orchestrator")
+        
+        # Startup message with visual formatting
+        self._dual_logger.log_system_event(
+            "trading_cycle_startup",
+            "Trading Cycle starting with professional interface"
+        )
         
         # Start the main cycle
         self._cycle_task = asyncio.create_task(self._run_cycle())
+        
+        try:
+            await self._cycle_task
+        except asyncio.CancelledError:
+            self._logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Trading cycle stopped")
+        except Exception as e:
+            self._logger.error(f"{Colors.ERROR}[Error]{Colors.RESET} Trading cycle failed: {e}")
+            raise
     
     async def stop(self) -> None:
-        """Stop the trading cycle immediately."""
+        """Stop the trading cycle gracefully."""
         if not self._running:
             return
         
-        self._logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Stopping trading cycle orchestrator")
         self._running = False
         
-        # Transition to shutdown
-        self._state_machine.transition_to(
-            TradingState.SHUTDOWN,
-            reason="Stop requested"
+        # Shutdown message
+        self._dual_logger.log_system_event(
+            "trading_cycle_shutdown",
+            "Shutting down trading cycle"
         )
         
-        # Cancel cycle task immediately to prevent hanging
         if self._cycle_task and not self._cycle_task.done():
             self._cycle_task.cancel()
             try:
-                await asyncio.wait_for(self._cycle_task, timeout=1.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(self._cycle_task, timeout=5.0)
+            except asyncio.TimeoutError:
+                self._logger.warning("Trading cycle did not stop gracefully")
+            except asyncio.CancelledError:
                 pass  # Expected
+        
+        # Flush any pending logs
+        self._dual_logger.flush()
     
     async def _run_cycle(self) -> None:
-        """Main trading cycle loop."""
+        """Trading cycle with professional visual interface."""
         while self._running and not self._state_machine.is_terminal():
             try:
-                # Start new cycle
+                # Start new cycle with visual partitioning
                 self._context.cycle_number += 1
                 
                 with LogContext(cycle=self._context.cycle_number):
-                    self._logger.info(
-                        f"\n{Colors.INFO}[Cycle {self._context.cycle_number}]{Colors.RESET} Starting trading cycle"
-                    )
+                    # Cycle start with visual formatting
+                    self._dual_logger.log_cycle_start(self._context.cycle_number)
                     
                     # Execute cycle steps
                     await self._fetch_market_data()
                     
+                    # Visual partition between activities
+                    self._dual_logger.console.info("")
+                    
                     if self._should_analyze_market():
                         await self._analyze_markets()
                         
-                        # Handle subsequent steps based on current state
-                        if self._state_machine.current_state == TradingState.REQUESTING_AI_DECISION:
+                        # Another visual partition
+                        self._dual_logger.console.info("")
+                        
+                        if self._should_request_ai_decision():
                             await self._request_ai_decision()
                             await self._evaluate_and_execute()
-                        elif self._state_machine.current_state == TradingState.MONITORING_POSITIONS:
-                            await self._monitor_positions()
-                    else:
-                        # If no analysis needed, just monitor positions
-                        await self._monitor_positions()
+                        
+                        # Visual partition before position monitoring
+                        self._dual_logger.console.info("")
+                        
+                    await self._monitor_positions()
+                    
+                    # Cycle completion
+                    self._dual_logger.log_cycle_complete(self._context.cycle_number)
                     
                     # Reset error count on successful cycle
                     self._context.consecutive_errors = 0
@@ -195,341 +217,307 @@ class TradingCycleOrchestrator:
                 await self._handle_cycle_error(e)
     
     async def _fetch_market_data(self) -> None:
-        """Fetch latest market data."""
-        if not self._state_machine.transition_to(
-            TradingState.FETCHING_MARKET_DATA,
-            reason="Time to fetch market data"
-        ):
-            return
-        
+        """Market data fetch with professional formatting."""
         try:
-            self._logger.info(f"{Colors.INFO}[Market Data]{Colors.RESET} Fetching latest prices...")
+            # Get trading pairs from settings
+            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
             
-            # Fetch data for all configured pairs
-            for pair_str in self._settings.trading.pairs:
-                pair = TradingPair.from_string(pair_str)
-                market_data = await self._exchange_service.get_market_data(pair)
-                # Save market data to repository so analysis can access it
-                await self._market_data_repo.save(market_data)
-            
-            self._context.last_market_fetch = datetime.now()
-            
-            # Don't transition to IDLE here - let analysis happen next
-            self._state_machine.transition_to(
-                TradingState.ANALYZING_MARKET,
-                reason="Market data fetched, starting analysis"
+            # Logging - start
+            self._dual_logger.console.info(
+                f"{Colors.INFO}[Market Data]{Colors.RESET} Fetching latest prices..."
             )
             
+            # Fetch market data for each pair
+            market_data = {}
+            for pair in pairs:
+                try:
+                    data = await self._exchange_service.get_market_data(pair)
+                    if data:
+                        # Store in repository
+                        await self._market_data_repo.save(data)
+                        market_data[str(pair)] = data
+                except Exception as e:
+                    self._logger.warning(f"Failed to fetch data for {pair}: {e}")
+            
+            if market_data:
+                # Success logging with details
+                self._dual_logger.log_market_data_fetch(list(market_data.keys()), True)
+                
+                # Show price summary
+                for pair_str, data in market_data.items():
+                    self._dual_logger.console.info(
+                        f"  • {pair_str}: ${data.last.value:,.8f} "
+                        f"(Spread: {data.calculate_spread_percentage().value:.3f}%)"
+                    )
+                
+                self._state_machine.transition_to(TradingState.ANALYZING_MARKET)
+            else:
+                self._dual_logger.log_market_data_fetch([], False)
+                self._state_machine.transition_to(TradingState.ERROR)
+                
         except Exception as e:
-            self._logger.error(f"{Colors.ERROR}[Error]{Colors.RESET} Failed to fetch market data: {e}")
-            self._state_machine.transition_to(
-                TradingState.ERROR,
-                reason=f"Market data fetch failed: {e}"
-            )
+            self._dual_logger.log_error("market_data_fetch", str(e), "market_data")
+            self._state_machine.transition_to(TradingState.ERROR)
             raise
     
-    def _should_analyze_market(self) -> bool:
-        """Check if market analysis is due."""
-        if not self._context.last_market_fetch:
-            return False
-        
-        time_since_fetch = (datetime.now() - self._context.last_market_fetch).seconds
-        return time_since_fetch < 30  # Analyze shortly after fetching
-    
     async def _analyze_markets(self) -> None:
-        """Analyze markets for all trading pairs."""
-        # Only transition if not already in ANALYZING_MARKET state
-        if self._state_machine.current_state != TradingState.ANALYZING_MARKET:
-            if not self._state_machine.transition_to(
-                TradingState.ANALYZING_MARKET,
-                reason="Analyzing market conditions"
-            ):
-                return
-        
+        """Market analysis with clean visual display."""
         try:
-            self._logger.info(f"{Colors.INFO}[Analysis]{Colors.RESET} Analyzing market conditions...")
+            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+            analysis_results = {}
             
-            analyses = {}
-            for pair_str in self._settings.trading.pairs:
-                pair = TradingPair.from_string(pair_str)
+            for pair in pairs:
+                # Analysis start logging
+                self._dual_logger.log_analysis_start(str(pair))
                 
                 request = MarketAnalysisRequest(
                     pair=pair,
                     timeframes=self._settings.trading.intervals
                 )
                 
-                result = await self._analyze_market.execute(request)
-                analyses[pair_str] = result
-                
-                # Log summary
-                self._logger.info(
-                    f"  • {pair}: {result.condition.value} | "
-                    f"Signal: {result.signal.value} | "
-                    f"Confidence: {result.confidence:.1%}"
-                )
+                try:
+                    result = await self._analyze_market.execute(request)
+                    analysis_results[str(pair)] = result
+                    
+                    # Analysis completion logging
+                    self._dual_logger.log_analysis_complete(
+                        str(pair),
+                        result.condition.value,
+                        result.signal.value,
+                        result.confidence
+                    )
+                    
+                except Exception as e:
+                    self._logger.error(f"Analysis failed for {pair}: {e}")
+                    continue
             
-            self._context.last_analysis = analyses
-            
-            # Check if AI decision is needed
-            if self._should_request_ai_decision():
-                self._state_machine.transition_to(
-                    TradingState.REQUESTING_AI_DECISION,
-                    reason="Market analysis completed, requesting AI decision"
-                )
+            if analysis_results:
+                # Store analysis results for AI decision
+                self._context.market_analysis = analysis_results
+                self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION)
             else:
-                self._state_machine.transition_to(
-                    TradingState.MONITORING_POSITIONS,
-                    reason="Market analysis completed, proceeding to monitoring"
-                )
-            
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+                
         except Exception as e:
-            self._logger.error(f"{Colors.ERROR}[Error]{Colors.RESET} Market analysis failed: {e}")
-            self._state_machine.transition_to(
-                TradingState.ERROR,
-                reason=f"Analysis failed: {e}"
-            )
-            raise
-    
-    def _should_request_ai_decision(self) -> bool:
-        """Check if AI decision is due."""
-        if not self._context.last_analysis:
-            return False
-        
-        if self._context.ai_decision_pending:
-            return False
-        
-        if not self._context.last_ai_decision:
-            return True
-        
-        time_since_decision = (datetime.now() - self._context.last_ai_decision).seconds
-        return time_since_decision >= self._config.ai_decision_interval
+            self._dual_logger.log_error("market_analysis", str(e), "analysis")
+            self._state_machine.transition_to(TradingState.ERROR)
     
     async def _request_ai_decision(self) -> None:
-        """Request trading decision from AI."""
-        # Verify we're in the correct state (should already be set by caller)
-        if self._state_machine.current_state != TradingState.REQUESTING_AI_DECISION:
-            self._logger.warning(f"AI decision requested from incorrect state: {self._state_machine.current_state}")
-            if not self._state_machine.transition_to(
-                TradingState.REQUESTING_AI_DECISION,
-                reason="Correcting state for AI decision"
-            ):
-                return
-        
+        """AI decision request with clean formatting."""
         try:
-            self._logger.info(f"{Colors.INFO}[AI Decision]{Colors.RESET} Requesting trading decision...")
+            if not self._context.market_analysis:
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+                return
             
-            # Get current portfolio status
-            portfolio_query = GetPortfolioStatusQuery()
-            portfolio_status = await self._query_bus.execute(portfolio_query)
+            # Get portfolio status for AI context
+            portfolio_status = await self._get_portfolio_status()
             
-            # Request AI decision
-            self._context.ai_decision_pending = True
-            ai_decision = await self._ai_service.get_trading_decision(
-                self._context.last_analysis,
-                portfolio_status
+            # AI decision logging (start)
+            self._dual_logger.log_ai_decision("REQUESTING", 0.0, reasoning="Analyzing market conditions")
+            
+            # Get trading decision from AI
+            decision = await self._ai_service.get_trading_decision(
+                market_analysis=self._context.market_analysis,
+                portfolio_status=portfolio_status,
+                trading_history=[]  # Could fetch recent trades here
             )
             
-            self._context.last_ai_decision = datetime.now()
-            
-            # Store decision in context
-            self._context.ai_decision = ai_decision
-            
-            self._logger.info(
-                f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} Received: "
-                f"{ai_decision.get('action', 'HOLD')} "
-                f"(Confidence: {ai_decision.get('confidence', 0):.1%})"
+            # AI decision logging (result)
+            self._dual_logger.log_ai_decision(
+                decision.get('action', 'HOLD'),
+                decision.get('confidence', 0.0),
+                decision.get('pair'),
+                decision.get('reasoning')
             )
             
-            self._state_machine.transition_to(
-                TradingState.EVALUATING_DECISION,
-                reason="AI decision received"
-            )
+            # Store decision for evaluation
+            self._context.ai_decision = decision
+            self._state_machine.transition_to(TradingState.EVALUATING_DECISION)
             
         except Exception as e:
-            self._logger.error(f"{Colors.ERROR}[Error]{Colors.RESET} AI decision request failed: {e}")
-            self._context.ai_decision_pending = False
-            self._state_machine.transition_to(
-                TradingState.ERROR,
-                reason=f"AI decision failed: {e}"
-            )
-            raise
+            self._dual_logger.log_error("ai_decision", str(e), "ai_service")
+            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
     
     async def _evaluate_and_execute(self) -> None:
-        """Evaluate AI decision and execute if appropriate."""
-        if self._state_machine.current_state != TradingState.EVALUATING_DECISION:
-            return
-        
+        """Trade evaluation and execution."""
         try:
-            ai_decision = getattr(self._context, 'ai_decision', None)
-            if not ai_decision:
-                self._logger.warning("No AI decision to evaluate")
-                self._state_machine.transition_to(TradingState.IDLE, reason="No decision")
+            if not self._context.ai_decision:
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
                 return
             
-            action = ai_decision.get('action', 'HOLD')
-            confidence = ai_decision.get('confidence', 0)
-            pair_str = ai_decision.get('pair')
+            decision = self._context.ai_decision
+            action = decision.get('action', 'HOLD')
+            confidence = decision.get('confidence', 0.0)
             
             # Check confidence threshold
             if confidence < self._settings.trading.confidence_threshold:
-                self._logger.info(
-                    f"{Colors.WARNING}[Skip]{Colors.RESET} Confidence below threshold: "
-                    f"{confidence:.1%} < {self._settings.trading.confidence_threshold:.1%}"
+                self._dual_logger.console.info(
+                    f"{Colors.WARNING}[Decision]{Colors.RESET} "
+                    f"Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
                 )
-                self._state_machine.transition_to(
-                    TradingState.IDLE,
-                    reason="Confidence below threshold"
-                )
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
                 return
             
             # Execute trade if action is BUY or SELL
-            if action in ['BUY', 'SELL'] and pair_str:
-                self._state_machine.transition_to(
-                    TradingState.EXECUTING_TRADE,
-                    reason=f"Executing {action} trade"
+            if action in ['BUY', 'SELL']:
+                await self._execute_trade(decision)
+            
+            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+            
+        except Exception as e:
+            self._dual_logger.log_error("trade_execution", str(e), "trading")
+            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS)
+    
+    async def _execute_trade(self, decision: Dict[str, Any]) -> None:
+        """Trade execution with visual feedback."""
+        try:
+            action = decision.get('action')
+            pair_str = decision.get('pair', self._settings.trading.pairs[0])
+            quantity = decision.get('quantity')
+            
+            if not quantity:
+                # Calculate position size based on portfolio
+                portfolio_status = await self._get_portfolio_status()
+                available_cash = float(portfolio_status.cash_balance.amount)
+                position_value = available_cash * 0.1  # 10% position size
+                
+                # Get current price for quantity calculation
+                pair = TradingPair.from_symbol(pair_str)
+                market_data = await self._market_data_repo.get_latest(pair)
+                if market_data:
+                    price = float(market_data.last.value)
+                    quantity = position_value / price
+            
+            # Create and execute trade command
+            command = PlaceTradeCommand(
+                pair=TradingPair.from_symbol(pair_str),
+                side=OrderSide.BUY if action == 'BUY' else OrderSide.SELL,
+                quantity=float(quantity) if quantity else 0.01,
+                order_type='market',
+                confidence=decision.get('confidence', 0.0),
+                reasoning=decision.get('reasoning', '')
+            )
+            
+            result = await self._command_bus.execute(command)
+            
+            # Trade execution logging
+            if result and hasattr(result, 'success') and result.success:
+                self._dual_logger.log_trade_execution(
+                    side=action,
+                    pair=pair_str,
+                    volume=float(quantity) if quantity else 0.01,
+                    price=float(result.executed_price.value) if hasattr(result, 'executed_price') and result.executed_price else 0.0,
+                    order_type='MARKET',
+                    status='executed'
+                )
+            else:
+                self._dual_logger.log_trade_execution(
+                    side=action,
+                    pair=pair_str,
+                    volume=float(quantity) if quantity else 0.01,
+                    price=0.0,
+                    order_type='MARKET',
+                    status='failed'
                 )
                 
-                pair = TradingPair.from_string(pair_str)
-                analysis = self._context.last_analysis.get(pair_str)
-                
-                if analysis:
-                    command = PlaceTradeCommand(
-                        pair=pair,
-                        side=OrderSide.BUY if action == 'BUY' else OrderSide.SELL,
-                        quantity=ai_decision.get('quantity'),
-                        order_type=ai_decision.get('order_type', 'MARKET'),
-                        limit_price=analysis.suggested_entry,
-                        stop_loss=analysis.suggested_stop_loss,
-                        take_profit=analysis.suggested_take_profit,
-                        confidence=confidence,
-                        strategy_id="ai_strategy",
-                        notes=ai_decision.get('reasoning', '')
-                    )
-                    
-                    result = await self._command_bus.execute(command)
-                    
-                    if result.status.value == "SUCCESS":
-                        self._logger.success(
-                            f"{Colors.SUCCESS}[Trade Executed]{Colors.RESET} "
-                            f"{action} {pair} @ {result.executed_price}"
-                        )
-                    else:
-                        self._logger.warning(
-                            f"{Colors.WARNING}[Trade Failed]{Colors.RESET} {result.message}"
-                        )
-            
-            self._context.ai_decision_pending = False
-            self._state_machine.transition_to(
-                TradingState.IDLE,
-                reason="Decision evaluation complete"
-            )
-            
         except Exception as e:
-            self._logger.error(f"{Colors.ERROR}[Error]{Colors.RESET} Trade execution failed: {e}")
-            self._context.ai_decision_pending = False
-            self._state_machine.transition_to(
-                TradingState.ERROR,
-                reason=f"Execution failed: {e}"
-            )
-            raise
+            self._dual_logger.log_error("trade_execution", str(e), "trading")
     
     async def _monitor_positions(self) -> None:
-        """Monitor open positions."""
-        # Only transition if not already in MONITORING_POSITIONS state
-        if self._state_machine.current_state != TradingState.MONITORING_POSITIONS:
-            if not self._state_machine.transition_to(
-                TradingState.MONITORING_POSITIONS,
-                reason="Monitoring positions"
-            ):
-                return
-        
+        """Position monitoring with visual display."""
         try:
-            request = PositionMonitoringRequest()
-            alerts = await self._monitor_positions.execute(request)
+            # Get portfolio status
+            portfolio_status = await self._get_portfolio_status()
             
-            # Handle critical alerts
-            for alert in alerts:
-                if alert.alert_type == "STOP_LOSS_APPROACHING":
-                    self._logger.warning(
-                        f"{Colors.WARNING}[Alert]{Colors.RESET} "
-                        f"Stop loss approaching for {alert.asset}: {alert.message}"
-                    )
-                elif alert.alert_type == "PROFIT_TARGET_REACHED":
-                    self._logger.success(
-                        f"{Colors.SUCCESS}[Alert]{Colors.RESET} "
-                        f"Profit target reached for {alert.asset}: {alert.message}"
-                    )
-                    
-                    # Consider closing position
-                    if alert.recommended_action == "CLOSE":
-                        command = ClosePositionCommand(
-                            asset=alert.asset,
-                            reason="profit_target_reached"
-                        )
-                        await self._command_bus.execute(command)
+            if portfolio_status:
+                # Portfolio logging
+                self._dual_logger.log_portfolio_update(
+                    total_value=float(portfolio_status.total_value.amount),
+                    pnl=float(portfolio_status.total_unrealized_pnl.amount),
+                    positions=len(portfolio_status.positions)
+                )
+                
+                # Display detailed portfolio if there are positions
+                if portfolio_status.positions:
+                    self._display_portfolio(portfolio_status)
             
-            self._state_machine.transition_to(
-                TradingState.IDLE,
-                reason="Position monitoring complete"
-            )
+            self._state_machine.transition_to(TradingState.IDLE)
             
         except Exception as e:
-            self._logger.error(f"{Colors.ERROR}[Error]{Colors.RESET} Position monitoring failed: {e}")
-            self._state_machine.transition_to(
-                TradingState.ERROR,
-                reason=f"Monitoring failed: {e}"
+            self._dual_logger.log_error("position_monitoring", str(e), "monitoring")
+            self._state_machine.transition_to(TradingState.IDLE)
+    
+    def _display_portfolio(self, portfolio_status) -> None:
+        """Display portfolio with professional formatting."""
+        # Use the portfolio display formatting
+        formatted_display = portfolio_status.format_for_display()
+        
+        # Display with visual partitioning
+        self._dual_logger.console.info("")
+        self._console_logger_helper.display_section_header("CURRENT PORTFOLIO")
+        self._dual_logger.console.info(formatted_display)
+        self._console_logger_helper.display_separator()
+        self._dual_logger.console.info("")
+    
+    async def _get_portfolio_status(self):
+        """Get portfolio status with accurate cost basis."""
+        if self._portfolio_handler:
+            query = GetPortfolioStatusWithCostBasisQuery(
+                include_closed_positions=False,
+                base_currency="USD"
             )
-            raise
+            return await self._portfolio_handler.handle(query)
+        else:
+            # Fallback to regular portfolio status
+            query = GetPortfolioStatusQuery(
+                include_closed_positions=False,
+                base_currency="USD"
+            )
+            return await self._query_bus.execute(query)
     
     async def _handle_cycle_error(self, error: Exception) -> None:
-        """Handle errors during cycle execution."""
+        """Error handling with visual feedback."""
         self._context.consecutive_errors += 1
         
+        # Error logging
+        self._dual_logger.log_error(
+            error_type=type(error).__name__,
+            message=str(error),
+            service="trading_cycle"
+        )
+        
         if self._context.consecutive_errors >= self._config.max_consecutive_errors:
-            self._logger.error(
-                f"{Colors.ERROR}[Critical]{Colors.RESET} "
-                f"Max consecutive errors reached ({self._config.max_consecutive_errors}). "
-                "Shutting down..."
-            )
-            self._running = False
-            self._state_machine.transition_to(
-                TradingState.SHUTDOWN,
-                reason="Max errors exceeded"
-            )
-        else:
-            # Use shorter cooldown in dry-run mode
-            cooldown = 10 if self._settings.trading.mode == "dry_run" else self._config.error_cooldown_seconds
-            
-            self._logger.warning(
-                f"{Colors.WARNING}[Error Recovery]{Colors.RESET} "
-                f"Error {self._context.consecutive_errors}/{self._config.max_consecutive_errors}. "
-                f"Waiting {cooldown}s before retry..."
+            self._dual_logger.log_system_event(
+                "max_errors_reached",
+                f"Maximum consecutive errors ({self._config.max_consecutive_errors}) reached. Entering cooldown."
             )
             
-            # Reset to idle and wait (use shorter cooldown to prevent hanging)
-            self._state_machine.transition_to(
-                TradingState.IDLE,
-                reason="Error recovery - ready for next cycle"
-            )
-            
-            self._logger.info(f"{Colors.INFO}[Wait]{Colors.RESET} Pausing {cooldown}s for error recovery...")
-            await asyncio.sleep(cooldown)
-            self._logger.info(f"{Colors.SUCCESS}[Recovery]{Colors.RESET} Error recovery complete, resuming trading cycle")
+            await asyncio.sleep(self._config.error_cooldown_seconds)
+            self._context.consecutive_errors = 0
+        
+        self._state_machine.transition_to(TradingState.IDLE)
+    
+    def _should_analyze_market(self) -> bool:
+        """Check if market analysis should be performed."""
+        if not self._context.last_market_analysis:
+            return True
+        
+        time_since_analysis = datetime.now() - self._context.last_market_analysis
+        return time_since_analysis.total_seconds() >= self._config.market_data_interval
+    
+    def _should_request_ai_decision(self) -> bool:
+        """Check if AI decision should be requested."""
+        if not self._context.last_ai_decision:
+            return True
+        
+        time_since_decision = datetime.now() - self._context.last_ai_decision  
+        return time_since_decision.total_seconds() >= self._config.ai_decision_interval
     
     async def _wait_for_next_cycle(self) -> None:
-        """Wait for next cycle based on intervals."""
-        # Determine wait time
-        wait_time = self._config.position_monitoring_interval
+        """Wait before next cycle with appropriate interval."""
+        base_interval = min(
+            self._config.market_data_interval,
+            self._config.position_monitoring_interval
+        )
         
-        # Check if market data fetch is due sooner
-        if self._context.last_market_fetch:
-            time_since_fetch = (datetime.now() - self._context.last_market_fetch).seconds
-            time_until_fetch = max(0, self._config.market_data_interval - time_since_fetch)
-            wait_time = min(wait_time, time_until_fetch)
-        
-        if wait_time > 0:
-            self._logger.info(
-                f"{Colors.INFO}[Cycle Complete]{Colors.RESET} "
-                f"Waiting {wait_time}s until next cycle (State: IDLE = Ready for next action)..."
-            )
-            await asyncio.sleep(wait_time)
+        await asyncio.sleep(base_interval)

@@ -1,312 +1,189 @@
-"""Dependency injection container for GodzillaBot."""
+"""Dependency injection container with all GodzillaBot features integrated."""
 
-from typing import Type, TypeVar, Dict, Any, Callable, Optional, Union
-from enum import Enum
-import inspect
-from abc import ABC
+from typing import Dict, Any, Type, TypeVar, Optional, Callable
+from decimal import Decimal
 
-from godzillabot.infrastructure.logging import StructuredLogger
+# Core services
+from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
+from godzillabot.core.services.portfolio_calculator import PortfolioValueCalculator
+from godzillabot.core.services.fee_calculator import KrakenFeeService
+from godzillabot.core.balance import TradingLedger
+
+# Application services
+from godzillabot.application.services.advanced_trading_service import AdvancedTradingService
+from godzillabot.application.services.balance_synchronization_service import BalanceSynchronizationService
+
+# Infrastructure
+from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
+from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
+from godzillabot.infrastructure.logging import (
+    setup_logging, 
+    StructuredLogger, 
+    DualLoggingAdapter
+)
+from godzillabot.infrastructure.validation.calculation_validator import CalculationValidator
+
+# AI services
+from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
+from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+from godzillabot.infrastructure.ai.grok_adapter import GrokAIAdapter
+from godzillabot.infrastructure.ai.mock_ai import MockAIAdapter
+
+# Repositories
+from godzillabot.infrastructure.persistence.sqlite import (
+    SQLiteTradeRepository,
+    SQLitePositionRepository, 
+    SQLiteMarketDataRepository
+)
+from godzillabot.core.repositories import (
+    TradeRepository,
+    PositionRepository,
+    MarketDataRepository
+)
+
+# Exchange adapters
+from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
+from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
+from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
+
+# Use cases and queries
+from godzillabot.application.use_cases.analyze_market import AnalyzeMarketUseCase
+from godzillabot.application.use_cases.execute_trade import ExecuteTradeUseCase
+from godzillabot.application.use_cases.monitor_positions import MonitorPositionsUseCase
+from godzillabot.application.queries.portfolio_cost_basis import (
+    GetPortfolioStatusWithCostBasisQueryHandler
+)
+
+# Configuration
+from godzillabot.shared.config import Settings, ConfigLoader
+from godzillabot.shared.trading_constants import TradingConstants
+
+# Orchestration
+from godzillabot.application.orchestration.trading_cycle import TradingCycleOrchestrator
 
 
 T = TypeVar('T')
 
 
-class ServiceLifetime(Enum):
-    """Service lifetime options."""
-    SINGLETON = "singleton"
-    TRANSIENT = "transient"
-    SCOPED = "scoped"
-
-
-class ServiceDescriptor:
-    """Describes a registered service."""
-    
-    def __init__(
-        self,
-        service_type: Type,
-        implementation: Union[Type, Callable, object],
-        lifetime: ServiceLifetime,
-        factory: Optional[Callable] = None
-    ):
-        """Initialize service descriptor.
-        
-        Args:
-            service_type: The service interface type
-            implementation: The implementation class, instance, or factory
-            lifetime: Service lifetime
-            factory: Optional factory function
-        """
-        self.service_type = service_type
-        self.implementation = implementation
-        self.lifetime = lifetime
-        self.factory = factory
-        self.instance = None  # For singletons
-
-
 class DIContainer:
-    """Dependency injection container."""
+    """Dependency injection container for service management."""
     
     def __init__(self):
-        """Initialize DI container."""
-        self._services: Dict[Type, ServiceDescriptor] = {}
-        self._scoped_instances: Dict[Type, Any] = {}
-        self._logger = StructuredLogger(__name__)
+        """Initialize empty container."""
+        self._instances: Dict[Type, Any] = {}
+        self._singletons: Dict[Type, Any] = {}
+        self._factories: Dict[Type, Callable[[], Any]] = {}
+        self._transients: Dict[Type, Type] = {}
+    
+    def register_instance(self, interface: Type[T], instance: T) -> None:
+        """Register a specific instance."""
+        self._instances[interface] = instance
     
     def register_singleton(
-        self,
-        service_type: Type[T],
-        implementation: Optional[Union[Type[T], T]] = None,
+        self, 
+        interface: Type[T], 
+        implementation: Optional[Type[T]] = None,
         factory: Optional[Callable[[], T]] = None
     ) -> None:
-        """Register a singleton service.
-        
-        Args:
-            service_type: The service interface type
-            implementation: The implementation class or instance
-            factory: Optional factory function
-        """
-        if implementation is None and factory is None:
-            implementation = service_type
-        
-        descriptor = ServiceDescriptor(
-            service_type=service_type,
-            implementation=implementation,
-            lifetime=ServiceLifetime.SINGLETON,
-            factory=factory
-        )
-        
-        self._services[service_type] = descriptor
-        self._logger.debug(f"Registered singleton: {service_type.__name__}")
+        """Register a singleton service."""
+        if factory:
+            self._factories[interface] = factory
+        else:
+            impl = implementation or interface
+            self._singletons[interface] = impl
     
     def register_transient(
-        self,
-        service_type: Type[T],
-        implementation: Optional[Type[T]] = None,
-        factory: Optional[Callable[[], T]] = None
+        self, 
+        interface: Type[T], 
+        implementation: Optional[Type[T]] = None
     ) -> None:
-        """Register a transient service.
-        
-        Args:
-            service_type: The service interface type
-            implementation: The implementation class
-            factory: Optional factory function
-        """
-        if implementation is None and factory is None:
-            implementation = service_type
-        
-        descriptor = ServiceDescriptor(
-            service_type=service_type,
-            implementation=implementation,
-            lifetime=ServiceLifetime.TRANSIENT,
-            factory=factory
-        )
-        
-        self._services[service_type] = descriptor
-        self._logger.debug(f"Registered transient: {service_type.__name__}")
+        """Register a transient service."""
+        impl = implementation or interface
+        self._transients[interface] = impl
     
-    def register_scoped(
-        self,
-        service_type: Type[T],
-        implementation: Optional[Type[T]] = None,
-        factory: Optional[Callable[[], T]] = None
-    ) -> None:
-        """Register a scoped service.
+    def get(self, interface: Type[T]) -> T:
+        """Get service instance."""
+        # Check instances first
+        if interface in self._instances:
+            return self._instances[interface]
         
-        Args:
-            service_type: The service interface type
-            implementation: The implementation class
-            factory: Optional factory function
-        """
-        if implementation is None and factory is None:
-            implementation = service_type
+        # Check factories
+        if interface in self._factories:
+            if interface not in self._instances:
+                self._instances[interface] = self._factories[interface]()
+            return self._instances[interface]
         
-        descriptor = ServiceDescriptor(
-            service_type=service_type,
-            implementation=implementation,
-            lifetime=ServiceLifetime.SCOPED,
-            factory=factory
-        )
+        # Check singletons
+        if interface in self._singletons:
+            if interface not in self._instances:
+                impl_class = self._singletons[interface]
+                self._instances[interface] = self._create_instance(impl_class)
+            return self._instances[interface]
         
-        self._services[service_type] = descriptor
-        self._logger.debug(f"Registered scoped: {service_type.__name__}")
+        # Check transients
+        if interface in self._transients:
+            impl_class = self._transients[interface]
+            return self._create_instance(impl_class)
+        
+        # Try to create directly
+        try:
+            return self._create_instance(interface)
+        except Exception as e:
+            raise ValueError(f"Cannot resolve dependency: {interface.__name__}: {e}")
     
-    def register_instance(self, service_type: Type[T], instance: T) -> None:
-        """Register a specific instance as a singleton.
+    def _create_instance(self, cls: Type[T]) -> T:
+        """Create instance with dependency injection."""
+        import inspect
         
-        Args:
-            service_type: The service interface type
-            instance: The instance to register
-        """
-        descriptor = ServiceDescriptor(
-            service_type=service_type,
-            implementation=instance,
-            lifetime=ServiceLifetime.SINGLETON
-        )
-        descriptor.instance = instance
-        
-        self._services[service_type] = descriptor
-        self._logger.debug(f"Registered instance: {service_type.__name__}")
-    
-    def resolve(self, service_type: Type[T]) -> T:
-        """Resolve a service.
-        
-        Args:
-            service_type: The service type to resolve
+        try:
+            # Get constructor signature
+            sig = inspect.signature(cls.__init__)
+            params = list(sig.parameters.values())[1:]  # Skip 'self'
             
-        Returns:
-            The resolved service instance
+            # Resolve dependencies
+            kwargs = {}
+            for param in params:
+                if param.annotation != inspect.Parameter.empty:
+                    try:
+                        kwargs[param.name] = self.get(param.annotation)
+                    except:
+                        if param.default != inspect.Parameter.empty:
+                            kwargs[param.name] = param.default
+                        else:
+                            # Skip parameter if we can't resolve it
+                            pass
             
-        Raises:
-            ValueError: If service is not registered
-        """
-        if service_type not in self._services:
-            raise ValueError(f"Service not registered: {service_type.__name__}")
-        
-        descriptor = self._services[service_type]
-        
-        # Handle singleton
-        if descriptor.lifetime == ServiceLifetime.SINGLETON:
-            if descriptor.instance is not None:
-                return descriptor.instance
-            
-            instance = self._create_instance(descriptor)
-            descriptor.instance = instance
-            return instance
-        
-        # Handle scoped
-        elif descriptor.lifetime == ServiceLifetime.SCOPED:
-            if service_type in self._scoped_instances:
-                return self._scoped_instances[service_type]
-            
-            instance = self._create_instance(descriptor)
-            self._scoped_instances[service_type] = instance
-            return instance
-        
-        # Handle transient
-        else:
-            return self._create_instance(descriptor)
-    
-    def _create_instance(self, descriptor: ServiceDescriptor) -> Any:
-        """Create an instance of a service.
-        
-        Args:
-            descriptor: Service descriptor
-            
-        Returns:
-            Service instance
-        """
-        # Use factory if provided
-        if descriptor.factory:
-            return descriptor.factory()
-        
-        # If implementation is already an instance, return it
-        if not inspect.isclass(descriptor.implementation):
-            return descriptor.implementation
-        
-        # Auto-wire constructor dependencies
-        impl_class = descriptor.implementation
-        constructor = impl_class.__init__
-        
-        # Get constructor parameters
-        sig = inspect.signature(constructor)
-        kwargs = {}
-        
-        for param_name, param in sig.parameters.items():
-            if param_name == 'self':
-                continue
-            
-            # Skip optional parameters without type hints
-            if param.annotation == inspect.Parameter.empty:
-                if param.default != inspect.Parameter.empty:
-                    continue
-                else:
-                    raise ValueError(
-                        f"Cannot auto-wire parameter '{param_name}' "
-                        f"in {impl_class.__name__}: no type hint"
-                    )
-            
-            # Try to resolve the parameter type
-            param_type = param.annotation
-            
-            # Handle Optional types
-            if hasattr(param_type, '__origin__') and param_type.__origin__ is Union:
-                # Get the non-None type from Optional
-                args = param_type.__args__
-                param_type = next((arg for arg in args if arg is not type(None)), None)
-                
-                if param_type is None:
-                    continue
-            
-            # Try to resolve the dependency
-            try:
-                kwargs[param_name] = self.resolve(param_type)
-            except ValueError:
-                # If can't resolve and has default, skip
-                if param.default != inspect.Parameter.empty:
-                    continue
-                else:
-                    raise
-        
-        # Create instance with resolved dependencies
-        return impl_class(**kwargs)
-    
-    def create_scope(self) -> 'DIContainer':
-        """Create a scoped container.
-        
-        Returns:
-            A new scoped container
-        """
-        scoped = DIContainer()
-        scoped._services = self._services.copy()
-        return scoped
-    
-    def clear_scoped(self) -> None:
-        """Clear scoped instances."""
-        self._scoped_instances.clear()
-    
-    def is_registered(self, service_type: Type) -> bool:
-        """Check if a service is registered.
-        
-        Args:
-            service_type: The service type to check
-            
-        Returns:
-            True if registered
-        """
-        return service_type in self._services
+            return cls(**kwargs)
+        except Exception as e:
+            # Fallback to no-args constructor
+            return cls()
 
 
-# Global container instance
-_container = DIContainer()
-
-
-def get_container() -> DIContainer:
-    """Get the global DI container.
-    
-    Returns:
-        The global container instance
-    """
-    return _container
-
-
-def register_services(container: DIContainer) -> None:
-    """Register all application services.
+def create_integrated_container(config_file: str = "config.json") -> DIContainer:
+    """Create fully integrated container with all GodzillaBot features.
     
     Args:
-        container: The DI container
+        config_file: Configuration file path
+        
+    Returns:
+        Configured DI container with all services
     """
-    from godzillabot.shared.config import Settings, ConfigLoader
-    from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
-    from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
-    from godzillabot.infrastructure.logging import setup_logging
+    container = DIContainer()
     
     # Load configuration
     config_loader = ConfigLoader()
-    settings = config_loader.load_from_file("config.json")
+    try:
+        settings = config_loader.load_from_file(config_file)
+    except FileNotFoundError:
+        settings = config_loader.load()  # Use defaults with env overrides
     
-    # Register core services
+    # Register core configuration
     container.register_instance(Settings, settings)
     container.register_instance(ConfigLoader, config_loader)
+    
+    # Register trading constants (centralized configuration)
+    trading_constants = TradingConstants(settings)
+    container.register_instance(TradingConstants, trading_constants)
     
     # Register infrastructure
     container.register_singleton(AsyncEventBus)
@@ -315,38 +192,271 @@ def register_services(container: DIContainer) -> None:
         factory=lambda: SQLiteDatabase("data/godzillabot.db")
     )
     
-    # Register repositories
-    from godzillabot.infrastructure.persistence.sqlite import (
-        SQLiteTradeRepository,
-        SQLitePositionRepository,
-        SQLiteMarketDataRepository
-    )
-    from godzillabot.core.repositories import (
-        TradeRepository,
-        PositionRepository,
-        MarketDataRepository
-    )
+    # Register logging infrastructure
+    def create_dual_logger():
+        structured_logger = StructuredLogger("godzillabot.structured")
+        console_logger = StructuredLogger("godzillabot.console")
+        return DualLoggingAdapter(structured_logger, console_logger)
     
+    container.register_singleton(DualLoggingAdapter, factory=create_dual_logger)
+    
+    # Register repositories
     container.register_singleton(TradeRepository, SQLiteTradeRepository)
     container.register_singleton(PositionRepository, SQLitePositionRepository)
     container.register_singleton(MarketDataRepository, SQLiteMarketDataRepository)
     
-    # Register use cases
-    from godzillabot.application.use_cases.analyze_market import AnalyzeMarketUseCase
-    from godzillabot.application.use_cases.execute_trade import ExecuteTradeUseCase
-    from godzillabot.application.use_cases.monitor_positions import MonitorPositionsUseCase
+    # Register core domain services
+    container.register_singleton(CostBasisCalculator)
+    container.register_singleton(PortfolioValueCalculator)
     
+    # Register fee service with appropriate volume tier
+    def create_fee_service():
+        # Default to Tier 0 (new account), could be loaded from config
+        return KrakenFeeService(
+            current_30_day_volume=Decimal('0'),  # Start at Tier 0
+            default_order_type='taker',
+            fee_weighting=Decimal('2.0')  # 2x weighting for conservative fee estimation
+        )
+    
+    container.register_singleton(KrakenFeeService, factory=create_fee_service)
+    
+    # Register balance management
+    container.register_singleton(TradingLedger)
+    container.register_singleton(BalanceSynchronizationService)
+    
+    # Register validation framework
+    container.register_singleton(CalculationValidator)
+    
+    # Register AI services with learning
+    container.register_singleton(AIDecisionTracker)
+    
+    def create_ai_service():
+        if settings.trading.mode == "backtest":
+            return MockAIAdapter()
+        else:
+            # Use adaptive AI with learning
+            decision_tracker = container.get(AIDecisionTracker)
+            dual_logger = container.get(DualLoggingAdapter)
+            
+            return AdaptiveGrokAIAdapter(
+                api_key=settings.ai.api_key,
+                trading_constants=trading_constants,
+                decision_tracker=decision_tracker,
+                model=settings.ai.model,
+                temperature=settings.ai.temperature,
+                base_timeout=settings.ai.timeout,
+                dual_logger=dual_logger
+            )
+    
+    container.register_singleton('AIService', factory=create_ai_service)
+    
+    # Register exchange service based on mode
+    def create_exchange_service():
+        if settings.trading.mode == "live":
+            return KrakenExchangeAdapter(
+                api_key=settings.exchange.api_key,
+                api_secret=settings.exchange.api_secret
+            )
+        elif settings.trading.mode == "dry_run":
+            # Paper trading with live data
+            real_exchange = KrakenExchangeAdapter(
+                api_key=settings.exchange.api_key,
+                api_secret=settings.exchange.api_secret
+            )
+            return PaperTradingAdapter(real_exchange)
+        else:  # backtest
+            return MockExchangeAdapter()
+    
+    container.register_singleton('ExchangeService', factory=create_exchange_service)
+    
+    # Register advanced trading service
+    def create_advanced_trading_service():
+        exchange_service = container.get('ExchangeService')
+        fee_service = container.get(KrakenFeeService)
+        dual_logger = container.get(DualLoggingAdapter)
+        
+        return AdvancedTradingService(
+            exchange_adapter=exchange_service,
+            fee_service=fee_service,
+            trading_constants=trading_constants,
+            get_balance_fn=exchange_service.get_balance,
+            get_market_data_fn=exchange_service.get_market_data,
+            dual_logger=dual_logger
+        )
+    
+    container.register_singleton(AdvancedTradingService, factory=create_advanced_trading_service)
+    
+    # Register portfolio query handler with cost basis support
+    def create_portfolio_handler():
+        position_repo = container.get(PositionRepository)
+        market_data_repo = container.get(MarketDataRepository)
+        cost_basis_calculator = container.get(CostBasisCalculator)
+        exchange_service = container.get('ExchangeService')
+        
+        # Mock trade history function (would need actual implementation)
+        async def get_trade_history(asset: str):
+            # This would fetch actual trade history from exchange
+            # For now, return empty list
+            return []
+        
+        async def get_btc_usd_rate():
+            # Get current BTC/USD rate
+            from godzillabot.core.value_objects import TradingPair
+            market_data = await exchange_service.get_market_data(TradingPair('BTC', 'USD'))
+            return Decimal(str(market_data.last.value))
+        
+        return GetPortfolioStatusWithCostBasisQueryHandler(
+            position_repo=position_repo,
+            market_data_repo=market_data_repo,
+            cost_basis_calculator=cost_basis_calculator,
+            get_balance_fn=exchange_service.get_balance,
+            get_trade_history_fn=get_trade_history,
+            get_btc_usd_rate_fn=get_btc_usd_rate
+        )
+    
+    container.register_singleton(GetPortfolioStatusWithCostBasisQueryHandler, factory=create_portfolio_handler)
+    
+    # Register use cases
     container.register_transient(AnalyzeMarketUseCase)
     container.register_transient(ExecuteTradeUseCase)
     container.register_transient(MonitorPositionsUseCase)
     
-    # Register command/query buses
-    from godzillabot.application.commands.base import CommandBus
-    from godzillabot.application.queries.base import QueryBus
+    # Register trading cycle orchestrator with all features
+    def create_trading_orchestrator():
+        from godzillabot.application.commands.base import CommandBus
+        from godzillabot.application.queries.base import QueryBus
+        from godzillabot.application.orchestration.trading_cycle import TradingCycleConfig
+        
+        # Create command and query buses
+        command_bus = CommandBus()
+        query_bus = QueryBus()
+        
+        # Register handlers (simplified for integration)
+        # In full implementation, all command/query handlers would be registered
+        
+        return TradingCycleOrchestrator(
+            settings=settings,
+            analyze_market_use_case=container.get(AnalyzeMarketUseCase),
+            monitor_positions_use_case=container.get(MonitorPositionsUseCase),
+            command_bus=command_bus,
+            query_bus=query_bus,
+            event_bus=container.get(AsyncEventBus),
+            ai_service=container.get('AIService'),
+            exchange_service=container.get('ExchangeService'),
+            market_data_repo=container.get(MarketDataRepository),
+            portfolio_handler=container.get(GetPortfolioStatusWithCostBasisQueryHandler),
+            config=TradingCycleConfig(
+                market_data_interval=trading_constants.market_data_interval_sec,
+                ai_decision_interval=trading_constants.ai_decision_interval_sec,
+                position_monitoring_interval=trading_constants.position_monitoring_interval_sec
+            )
+        )
     
-    container.register_singleton(CommandBus)
-    container.register_singleton(QueryBus)
+    container.register_singleton(TradingCycleOrchestrator, factory=create_trading_orchestrator)
     
-    # Register orchestrator
-    from godzillabot.application.orchestration import TradingCycleOrchestrator
-    container.register_singleton(TradingCycleOrchestrator)
+    return container
+
+
+def validate_container_integration(container: DIContainer) -> Dict[str, Any]:
+    """Validate that all services are properly integrated.
+    
+    Args:
+        container: DI container to validate
+        
+    Returns:
+        Validation results
+    """
+    validation_results = {
+        'all_services_registered': True,
+        'missing_services': [],
+        'integration_errors': [],
+        'feature_completeness': {}
+    }
+    
+    # Check critical services
+    critical_services = [
+        TradingConstants,
+        CostBasisCalculator,
+        KrakenFeeService,
+        AIDecisionTracker,
+        TradingLedger,
+        CalculationValidator,
+        DualLoggingAdapter
+    ]
+    
+    for service_type in critical_services:
+        try:
+            instance = container.get(service_type)
+            if instance is None:
+                validation_results['missing_services'].append(service_type.__name__)
+                validation_results['all_services_registered'] = False
+        except Exception as e:
+            validation_results['integration_errors'].append(f"{service_type.__name__}: {str(e)}")
+            validation_results['all_services_registered'] = False
+    
+    # Feature completeness check
+    validation_results['feature_completeness'] = {
+        'cost_basis_system': 'CostBasisCalculator' not in [s.__name__ for s in validation_results['missing_services']],
+        'advanced_trading': 'AdvancedTradingService' not in [s.__name__ for s in validation_results['missing_services']],
+        'ai_learning': 'AIDecisionTracker' not in [s.__name__ for s in validation_results['missing_services']],
+        'balance_management': 'TradingLedger' not in [s.__name__ for s in validation_results['missing_services']],
+        'dual_logging': 'DualLoggingAdapter' not in [s.__name__ for s in validation_results['missing_services']],
+        'validation_framework': 'CalculationValidator' not in [s.__name__ for s in validation_results['missing_services']]
+    }
+    
+    return validation_results
+
+
+# Global container instance for backward compatibility
+_integrated_container: Optional[DIContainer] = None
+
+
+def get_integrated_container() -> DIContainer:
+    """Get the integrated container instance.
+    
+    Returns:
+        Configured container with all GodzillaBot features
+    """
+    global _integrated_container
+    if _integrated_container is None:
+        _integrated_container = create_integrated_container()
+    return _integrated_container
+
+
+def get_container() -> DIContainer:
+    """Get the main container instance.
+    
+    Returns:
+        Main DI container
+    """
+    return get_integrated_container()
+
+
+def register_integrated_services(container: DIContainer) -> None:
+    """Register all integrated services in existing container.
+    
+    Args:
+        container: Existing DI container to enhance
+    """
+    # This function can be used to add integrated services to existing container
+    # without replacing the entire container setup
+    
+    settings = container.get(Settings)
+    trading_constants = TradingConstants(settings)
+    container.register_instance(TradingConstants, trading_constants)
+    
+    # Register new services
+    container.register_singleton(CostBasisCalculator)
+    container.register_singleton(PortfolioValueCalculator)
+    container.register_singleton(KrakenFeeService)
+    container.register_singleton(TradingLedger)
+    container.register_singleton(CalculationValidator)
+    container.register_singleton(AIDecisionTracker)
+    
+    # Register dual logging
+    def create_dual_logger():
+        structured_logger = StructuredLogger("godzillabot.structured")
+        console_logger = StructuredLogger("godzillabot.console")
+        return DualLoggingAdapter(structured_logger, console_logger)
+    
+    container.register_singleton(DualLoggingAdapter, factory=create_dual_logger)

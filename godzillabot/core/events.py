@@ -133,3 +133,36 @@ class MarketDataFetchedEvent(DomainEvent):
     ask: Price
     volume: Quantity
     timestamp: datetime
+
+
+@dataclass  
+class BalanceUpdatedEvent(DomainEvent):
+    """Event raised when a balance is updated."""
+    
+    currency: str
+    old_balance: "Money"
+    new_balance: "Money"
+    transaction_id: str
+    transaction_type: str
+
+
+@dataclass
+class TransactionCreatedEvent(DomainEvent):
+    """Event raised when a transaction is created."""
+    
+    transaction_id: str
+    currency: str
+    amount: "Money"
+    transaction_type: str
+    timestamp: datetime
+
+
+@dataclass
+class BalanceDriftDetectedEvent(DomainEvent):
+    """Event raised when balance drift is detected."""
+    
+    currency: str
+    domain_balance: "Money"
+    exchange_balance: "Money" 
+    drift_percentage: float
+    requires_correction: bool

@@ -1,0 +1,275 @@
+"""Portfolio status query with accurate cost basis calculation."""
+
+from dataclasses import dataclass
+from typing import List, Dict, Optional, Callable, Awaitable, Any
+from decimal import Decimal
+
+from godzillabot.application.queries.base import Query, QueryHandler
+from godzillabot.core.value_objects import Money, Percentage, Price, Quantity
+from godzillabot.core.repositories import PositionRepository, MarketDataRepository
+from godzillabot.core.entities import Position
+from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
+from godzillabot.core.services.portfolio_calculator import PortfolioValueCalculator, PortfolioValue
+from godzillabot.infrastructure.logging import StructuredLogger
+
+
+@dataclass
+class PositionInfo:
+    """Position information with accurate cost basis."""
+    asset: str
+    quantity: Quantity
+    entry_price: Price  # Fee-inclusive cost basis
+    current_price: Price
+    current_value: Money
+    cost_basis: Money  # Total actual amount invested (fee-inclusive)
+    unrealized_pnl: Money
+    unrealized_pnl_percentage: Percentage
+    is_profitable: bool
+    confidence_score: float
+    cost_basis_method: str
+
+
+@dataclass
+class PortfolioSummary:
+    """Portfolio summary with accurate calculations."""
+    total_value: Money
+    cash_balance: Money
+    invested_value: Money  # Total actual amount invested
+    total_unrealized_pnl: Money
+    total_unrealized_pnl_percentage: Percentage
+    positions: List[PositionInfo]
+    holdings_breakdown: Dict[str, float]
+    accuracy_score: float
+    calculation_warnings: List[str]
+    
+    def format_for_display(self) -> str:
+        """Format portfolio for console display - EXACT user preferred format."""
+        lines = []
+        
+        # Header - EXACT format
+        total_value = self.total_value.amount
+        cash = self.cash_balance.amount
+        lines.append(f"PORTFOLIO VALUE: ${total_value:,.2f} (${cash:,.2f} cash)")
+        
+        if self.positions:
+            lines.append("")
+            lines.append("HOLDINGS BREAKDOWN:")
+            
+            for pos in self.positions:
+                # Main position line - EXACT user format
+                lines.append(
+                    f"• {pos.asset}: {pos.quantity.value:.6f} "
+                    f"(${pos.current_value.amount:,.4f} USD @ ${pos.current_price.value:.4f})"
+                )
+                
+                # Cost basis line - CRITICAL: Uses actual invested amount (fee-inclusive)
+                lines.append(
+                    f"  └─ Cost Basis: ${pos.entry_price.value:.4f} | "
+                    f"Total Invested: ${pos.cost_basis.amount:.2f}"
+                )
+                
+                # P&L line with accurate calculation and status
+                pnl_sign = "+" if pos.unrealized_pnl.amount >= 0 else ""
+                status = "📈 PROFITABLE" if pos.is_profitable else "⚠️ BELOW COST BASIS"
+                
+                lines.append(
+                    f"  └─ Current Value: ${pos.current_value.amount:.2f} | "
+                    f"P&L: {pnl_sign}{pos.unrealized_pnl_percentage.value:.1f}% "
+                    f"(${pnl_sign}{pos.unrealized_pnl.amount:.2f}) {status}"
+                )
+        
+        # Total unrealized P&L - EXACT user format
+        lines.append("")
+        total_pnl = self.total_unrealized_pnl.amount
+        pnl_sign = "+" if total_pnl >= 0 else ""
+        status = "📈 PROFITABLE" if total_pnl >= 0 else "⚠️ AT LOSS"
+        
+        lines.append(f"UNREALIZED P&L: ${pnl_sign}{total_pnl:.2f} {status}")
+        
+        return "\n".join(lines)
+
+
+@dataclass
+class GetPortfolioStatusWithCostBasisQuery(Query):
+    """Query to get portfolio status with accurate cost basis."""
+    include_closed_positions: bool = False
+    base_currency: str = "USD"
+    require_trade_history: bool = True  # Whether to fetch trade history for accuracy
+
+
+class GetPortfolioStatusWithCostBasisQueryHandler(QueryHandler[GetPortfolioStatusWithCostBasisQuery, PortfolioSummary]):
+    """Handler for portfolio status with accurate cost basis calculation."""
+    
+    def __init__(
+        self,
+        position_repo: PositionRepository,
+        market_data_repo: MarketDataRepository,
+        cost_basis_calculator: CostBasisCalculator,
+        get_balance_fn: Optional[Callable[[], Awaitable[Dict[str, float]]]] = None,
+        get_trade_history_fn: Optional[Callable[[str], Awaitable[List[Dict[str, Any]]]]] = None,
+        get_btc_usd_rate_fn: Optional[Callable[[], Awaitable[Decimal]]] = None,
+        logger: Optional[StructuredLogger] = None
+    ):
+        """Initialize handler.
+        
+        Args:
+            position_repo: Position repository
+            market_data_repo: Market data repository  
+            cost_basis_calculator: Cost basis calculator service
+            get_balance_fn: Function to get exchange balance
+            get_trade_history_fn: Function to get trade history by asset
+            get_btc_usd_rate_fn: Function to get current BTC/USD rate
+            logger: Optional logger
+        """
+        self._position_repo = position_repo
+        self._market_data_repo = market_data_repo
+        self._cost_basis_calculator = cost_basis_calculator
+        self._get_balance_fn = get_balance_fn
+        self._get_trade_history_fn = get_trade_history_fn
+        self._get_btc_usd_rate_fn = get_btc_usd_rate_fn
+        self._logger = logger or StructuredLogger(__name__)
+        
+        # Initialize portfolio calculator
+        self._portfolio_calculator = PortfolioValueCalculator(
+            cost_basis_calculator=cost_basis_calculator,
+            get_trade_history_fn=get_trade_history_fn,
+            logger=logger
+        )
+    
+    async def handle(self, query: GetPortfolioStatusWithCostBasisQuery) -> PortfolioSummary:
+        """Handle portfolio status query with accurate calculations."""
+        try:
+            # Get open positions
+            open_positions = await self._position_repo.find_open_positions()
+            
+            # Get cash balance
+            cash_balance = await self._get_cash_balance(query.base_currency)
+            
+            # Get current market prices
+            market_prices = await self._get_market_prices(open_positions, query.base_currency)
+            
+            # Get BTC/USD rate for cross-currency conversion
+            btc_usd_rate = None
+            if self._get_btc_usd_rate_fn:
+                try:
+                    btc_usd_rate = await self._get_btc_usd_rate_fn()
+                except Exception as e:
+                    self._logger.warning(f"Failed to get BTC/USD rate: {e}")
+            
+            # Calculate accurate portfolio value
+            portfolio_value = await self._portfolio_calculator.calculate_portfolio_value(
+                positions=open_positions,
+                market_prices=market_prices,
+                cash_balance=Money(cash_balance, query.base_currency),
+                btc_usd_rate=btc_usd_rate
+            )
+            
+            # Convert to position info format
+            positions_with_cost_basis = []
+            for detail in portfolio_value.position_details:
+                pos_info = PositionInfo(
+                    asset=detail.asset,
+                    quantity=Quantity(detail.amount),
+                    entry_price=detail.cost_basis,
+                    current_price=detail.current_price,
+                    current_value=detail.current_value,
+                    cost_basis=detail.total_invested,
+                    unrealized_pnl=detail.pnl_usd,
+                    unrealized_pnl_percentage=Percentage(float(detail.pnl_percentage)),
+                    is_profitable=detail.pnl_usd.amount >= 0,
+                    confidence_score=detail.confidence_score,
+                    cost_basis_method=detail.cost_basis_method
+                )
+                positions_with_cost_basis.append(pos_info)
+            
+            # Calculate holdings breakdown
+            holdings_breakdown = {}
+            if portfolio_value.total_value.amount > 0:
+                for pos in positions_with_cost_basis:
+                    holdings_breakdown[pos.asset] = (
+                        float(pos.current_value.amount) / float(portfolio_value.total_value.amount) * 100
+                    )
+                holdings_breakdown[query.base_currency] = (
+                    cash_balance / float(portfolio_value.total_value.amount) * 100
+                )
+            
+            # Validate calculations and generate warnings
+            validation_results = self._portfolio_calculator.validate_portfolio_calculations(portfolio_value)
+            warnings = validation_results.get('accuracy_issues', [])
+            
+            # Add accuracy warning if overall score is low
+            if portfolio_value.accuracy_score < 0.7:
+                warnings.append(
+                    f"Portfolio accuracy is {portfolio_value.accuracy_score:.1%}. "
+                    f"Consider improving trade history data for better accuracy."
+                )
+            
+            portfolio_summary = PortfolioSummary(
+                total_value=portfolio_value.total_value,
+                cash_balance=portfolio_value.cash_balance,
+                invested_value=portfolio_value.invested_value,
+                total_unrealized_pnl=portfolio_value.total_unrealized_pnl,
+                total_unrealized_pnl_percentage=portfolio_value.total_unrealized_pnl_percentage,
+                positions=positions_with_cost_basis,
+                holdings_breakdown=holdings_breakdown,
+                accuracy_score=portfolio_value.accuracy_score,
+                calculation_warnings=warnings
+            )
+            
+            # Log summary information
+            self._logger.info(
+                f"Portfolio calculated: ${portfolio_value.total_value.amount:,.2f} total, "
+                f"${portfolio_value.total_unrealized_pnl.amount:+,.2f} P&L, "
+                f"{portfolio_value.accuracy_score:.1%} accuracy"
+            )
+            
+            return portfolio_summary
+            
+        except Exception as e:
+            self._logger.error(f"Failed to calculate portfolio status: {e}")
+            raise
+    
+    async def _get_cash_balance(self, currency: str) -> float:
+        """Get cash balance from exchange."""
+        if not self._get_balance_fn:
+            raise ValueError("No balance function configured")
+        
+        try:
+            balances = await self._get_balance_fn()
+            return balances.get(currency, 0.0)
+        except Exception as e:
+            self._logger.error(f"Failed to get cash balance for {currency}: {e}")
+            raise
+    
+    async def _get_market_prices(
+        self,
+        positions: List[Position],
+        base_currency: str
+    ) -> Dict[str, Price]:
+        """Get current market prices for all positions."""
+        market_prices = {}
+        
+        from godzillabot.core.value_objects import TradingPair
+        
+        for position in positions:
+            if position.is_closed:
+                continue
+            
+            try:
+                pair = TradingPair(position.asset, base_currency)
+                market_data = await self._market_data_repo.get_latest(pair)
+                
+                if market_data:
+                    market_prices[position.asset] = market_data.last
+                else:
+                    self._logger.error(
+                        f"No market data available for {position.asset}. "
+                        f"Cannot calculate accurate portfolio value."
+                    )
+                    raise ValueError(f"Missing market data for {position.asset}")
+                    
+            except Exception as e:
+                self._logger.error(f"Failed to get market price for {position.asset}: {e}")
+                raise
+        
+        return market_prices

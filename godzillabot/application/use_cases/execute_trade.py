@@ -10,15 +10,18 @@ from godzillabot.core.value_objects import (
     TradingPair, Price, Quantity, Money, TradeId
 )
 from godzillabot.core.entities import (
-    Trade, Position
-)
-from godzillabot.core.enums import (
-    TradeSide, TradeStatus, OrderType, OrderSide
+    Trade, TradeSide, TradeStatus, Position, OrderType
 )
 from godzillabot.core.repositories import TradeRepository, PositionRepository
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from godzillabot.core.events import TradeExecutedEvent, PositionOpenedEvent
 from godzillabot.infrastructure.logging import StructuredLogger, LogContext
+
+
+class OrderSide(Enum):
+    """Order side (buy/sell)."""
+    BUY = "BUY"
+    SELL = "SELL"
 
 
 class ExecutionStatus(Enum):

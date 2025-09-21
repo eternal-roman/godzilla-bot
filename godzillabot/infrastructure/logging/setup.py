@@ -8,6 +8,7 @@ from logging.handlers import RotatingFileHandler
 
 from .console_formatter import ConsoleFormatter
 from .structured_logger import StructuredLogger
+from .dual_logging_adapter import DualLoggingAdapter
 from godzillabot.shared.constants import LogLevels
 
 
@@ -59,7 +60,7 @@ def setup_logging(
         console_handler = logging.StreamHandler(console_stream or sys.stdout)
         console_handler.setLevel(level)
         
-        # Use our custom formatter for clean output
+        # Use our console formatter with professional interface
         console_formatter = ConsoleFormatter(
             show_time=show_time,
             show_name=show_name
