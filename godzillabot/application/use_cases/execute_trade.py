@@ -12,9 +12,10 @@ from godzillabot.core.value_objects import (
 from godzillabot.core.entities import (
     Trade, TradeSide, TradeStatus, Position, OrderType
 )
-from godzillabot.core.repositories import TradeRepository, PositionRepository
+from godzillabot.core.repositories import TradeRepository, PositionRepository, TransactionRepository, BalanceRepository
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from godzillabot.core.events import TradeExecutedEvent, PositionOpenedEvent
+from godzillabot.core.balance import Transaction, TradingLedger
 from godzillabot.infrastructure.logging import StructuredLogger, LogContext
 
 
@@ -100,6 +101,9 @@ class ExecuteTradeUseCase:
         position_repo: PositionRepository,
         exchange_service: ExchangeService,
         event_bus: AsyncEventBus,
+        transaction_repo: Optional[TransactionRepository] = None,
+        balance_repo: Optional[BalanceRepository] = None,
+        trading_ledger: Optional[TradingLedger] = None,
         logger: Optional[StructuredLogger] = None
     ):
         """Initialize use case.
@@ -109,12 +113,18 @@ class ExecuteTradeUseCase:
             position_repo: Position repository
             exchange_service: Exchange service for order execution
             event_bus: Event bus for publishing events
+            transaction_repo: Optional transaction repository
+            balance_repo: Optional balance repository
+            trading_ledger: Optional trading ledger for balance management
             logger: Optional logger
         """
         self._trade_repo = trade_repo
         self._position_repo = position_repo
         self._exchange_service = exchange_service
         self._event_bus = event_bus
+        self._transaction_repo = transaction_repo
+        self._balance_repo = balance_repo
+        self._trading_ledger = trading_ledger
         self._logger = logger or StructuredLogger(__name__)
     
     async def execute(self, request: TradeExecutionRequest) -> TradeExecutionResult:
@@ -151,6 +161,10 @@ class ExecuteTradeUseCase:
                 # Handle stop loss and take profit
                 if result.status == ExecutionStatus.SUCCESS:
                     await self._handle_risk_orders(request, result)
+                    
+                    # Create transactions for successful trades
+                    if self._transaction_repo and result.executed_price:
+                        await self._create_transactions_for_trade(request, result)
                 
                 # Publish events
                 await self._publish_events(trade, result)
@@ -430,6 +444,67 @@ class ExecuteTradeUseCase:
         except Exception as e:
             self._logger.warning(f"Failed to create risk orders: {e}")
             result.warnings.append(f"Risk orders failed: {e}")
+    
+    async def _create_transactions_for_trade(
+        self, 
+        request: TradeExecutionRequest, 
+        result: TradeExecutionResult
+    ) -> None:
+        """Create transactions for a successful trade using the unified method.
+        
+        Args:
+            request: Original trade request
+            result: Trade execution result
+        """
+        try:
+            trade_id = result.exchange_order_id or "unknown"
+            base_asset = request.pair.base
+            quote_asset = request.pair.quote
+            quantity = request.quantity.value
+            executed_price = result.executed_price.value
+            is_buy = request.side.value == 'BUY'
+            
+            # Create base asset transaction using unified method
+            base_transactions = Transaction.create_trade_transaction(
+                currency=base_asset,
+                amount=quantity,
+                is_buy=is_buy,
+                trade_id=trade_id,
+                description=f"{'Buy' if is_buy else 'Sell'} {quantity} {base_asset}"
+            )
+            
+            # Create quote asset transaction using unified method
+            total_cost = quantity * executed_price
+            quote_transactions = Transaction.create_trade_transaction(
+                currency=quote_asset,
+                amount=total_cost,
+                is_buy=not is_buy,  # Opposite of base asset side for quote currency
+                trade_id=trade_id,
+                description=f"{'Payment for' if is_buy else 'Proceeds from'} {quantity} {base_asset}"
+            )
+            
+            # Add trade metadata
+            all_transactions = base_transactions + quote_transactions
+            for tx in all_transactions:
+                tx.metadata = {
+                    'trade_id': trade_id, 
+                    'pair': f"{base_asset}/{quote_asset}",
+                    'executed_price': str(executed_price)
+                }
+            
+            # Save all transactions
+            for tx in all_transactions:
+                await self._transaction_repo.save(tx)
+                
+                # Apply to trading ledger for balance tracking if available
+                if self._trading_ledger:
+                    self._trading_ledger.apply_transaction(tx)
+                    
+            self._logger.debug(f"Created {len(all_transactions)} transactions for trade {trade_id}")
+            
+        except Exception as e:
+            self._logger.error(f"Failed to create transactions for trade: {e}")
+            # Don't raise - trade was successful, transaction creation is supplementary
     
     async def _publish_events(self, trade: Trade, result: TradeExecutionResult) -> None:
         """Publish trade execution events."""

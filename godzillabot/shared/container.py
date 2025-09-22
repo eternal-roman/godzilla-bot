@@ -35,12 +35,16 @@ from godzillabot.infrastructure.ai.grok_adapter import GrokAIAdapter
 from godzillabot.infrastructure.persistence.sqlite import (
     SQLiteTradeRepository,
     SQLitePositionRepository, 
-    SQLiteMarketDataRepository
+    SQLiteMarketDataRepository,
+    SQLiteBalanceRepository,
+    SQLiteTransactionRepository
 )
 from godzillabot.core.repositories import (
     TradeRepository,
     PositionRepository,
-    MarketDataRepository
+    MarketDataRepository,
+    BalanceRepository,
+    TransactionRepository
 )
 
 # Exchange adapters
@@ -293,6 +297,8 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     container.register_singleton(TradeRepository, SQLiteTradeRepository)
     container.register_singleton(PositionRepository, SQLitePositionRepository)
     container.register_singleton(MarketDataRepository, SQLiteMarketDataRepository)
+    container.register_singleton(BalanceRepository, SQLiteBalanceRepository)
+    container.register_singleton(TransactionRepository, SQLiteTransactionRepository)
     
     # Register core domain services
     container.register_singleton(CostBasisCalculator)
@@ -416,7 +422,20 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     
     # Register use cases
     container.register_transient(AnalyzeMarketUseCase)
-    container.register_transient(ExecuteTradeUseCase)
+    
+    # Register ExecuteTradeUseCase with transaction support
+    def create_execute_trade_use_case():
+        return ExecuteTradeUseCase(
+            trade_repo=container.get(TradeRepository),
+            position_repo=container.get(PositionRepository),
+            exchange_service=container.get('ExchangeService'),
+            event_bus=container.get(AsyncEventBus),
+            transaction_repo=container.get(TransactionRepository),
+            balance_repo=container.get(BalanceRepository),
+            trading_ledger=container.get(TradingLedger)
+        )
+    
+    container.register_singleton(ExecuteTradeUseCase, factory=create_execute_trade_use_case)
     container.register_transient(MonitorPositionsUseCase)
     
     # Register enhanced AI-driven services
