@@ -234,7 +234,7 @@ class GodzillaBotBootLoader:
     
     async def _validate_database(self) -> None:
         """Validate database connectivity and operations."""
-        from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
+        from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
         
         # Test database creation and initialization
         db = SQLiteDatabase("data/test_boot_validation.db")
@@ -418,7 +418,7 @@ class GodzillaBotBootLoader:
         from godzillabot.infrastructure.persistence.sqlite import (
             SQLiteTradeRepository, SQLitePositionRepository, SQLiteMarketDataRepository
         )
-        from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
+        from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
         
         # Create test database
         db = SQLiteDatabase("data/test_boot_repositories.db")
@@ -462,7 +462,7 @@ class GodzillaBotBootLoader:
         )
         from godzillabot.infrastructure.analysis import TechnicalAnalysisService
         from godzillabot.infrastructure.persistence.sqlite import SQLiteMarketDataRepository
-        from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
+        from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
         
         # Create minimal dependencies for testing
         db = SQLiteDatabase("data/test_boot_usecases.db")
@@ -596,7 +596,7 @@ class GodzillaBotBootLoader:
                     PortfolioQuery, PortfolioHandler
                 )
                 from godzillabot.infrastructure.persistence.sqlite import SQLitePositionRepository
-                from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
+                from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
                 
                 # Initialize minimal database connection for validation
                 db = SQLiteDatabase("data/godzillabot.db")
@@ -615,6 +615,10 @@ class GodzillaBotBootLoader:
                             pass
                         async def find_by_pair_and_timeframe(self, pair, timeframe, start_date=None, end_date=None):
                             return []
+                        async def get_history(self, pair, start, end, limit=None):
+                            return []  # Return empty history for validation
+                        async def delete_old_data(self, before):
+                            return 0  # Return 0 deleted records for validation
                     
                     market_repo = ValidationMarketDataRepo()
                     
@@ -737,7 +741,7 @@ class GodzillaBotBootLoader:
                         PortfolioQuery, PortfolioHandler
                     )
                     from godzillabot.infrastructure.persistence.sqlite import SQLitePositionRepository
-                    from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
+                    from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
                     
                     db = SQLiteDatabase("data/godzillabot.db")
                     await db.initialize()
@@ -754,6 +758,10 @@ class GodzillaBotBootLoader:
                                 pass
                             async def find_by_pair_and_timeframe(self, pair, timeframe, start_date=None, end_date=None):
                                 return []
+                            async def get_history(self, pair, start, end, limit=None):
+                                return []  # Return empty history for validation
+                            async def delete_old_data(self, before):
+                                return 0  # Return 0 deleted records for validation
                         
                         market_repo = ValidationMarketDataRepo()
                         

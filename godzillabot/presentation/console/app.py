@@ -11,7 +11,7 @@ from godzillabot.shared.constants import Colors
 from godzillabot.shared.container import create_integrated_container
 from godzillabot.infrastructure.logging import setup_logging, StructuredLogger
 from godzillabot.application.orchestration import TradingCycleOrchestrator, TradingCycleConfig
-from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
+from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from .displays import BannerDisplay, PortfolioDisplay, MarketDisplay, TradeDisplay
 from .commands import CommandParser, CommandHandler
@@ -235,8 +235,8 @@ class ConsoleApplication:
             # Use basic portfolio handler (cost basis handler may not exist)
             portfolio_handler = None
             try:
-                from godzillabot.application.queries.portfolio_cost_basis import (
-                    GetPortfolioStatusWithCostBasisQueryHandler
+                from godzillabot.application.queries.portfolio_status import (
+                    PortfolioHandler
                 )
                 from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
                 from godzillabot.core.services.portfolio_calculator import PortfolioValueCalculator
@@ -249,7 +249,7 @@ class ConsoleApplication:
                 portfolio_calc = PortfolioValueCalculator(cost_basis_calc)
                 fee_service = KrakenFeeService()
                 
-                portfolio_handler = GetPortfolioStatusWithCostBasisQueryHandler(
+                portfolio_handler = PortfolioHandler(
                     position_repo=position_repo,
                     market_data_repo=market_repo,
                     cost_basis_calculator=cost_basis_calc,

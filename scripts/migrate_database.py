@@ -13,7 +13,7 @@ import shutil
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
+from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
 from godzillabot.core.value_objects import TradingPair, Price, Quantity, Money, TradeId
 from godzillabot.core.entities import Trade, Position, TradeSide, TradeStatus, PositionStatus
 from godzillabot.infrastructure.logging import StructuredLogger

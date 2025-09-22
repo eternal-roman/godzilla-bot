@@ -17,7 +17,7 @@ from godzillabot.application.services.balance_synchronization_service import Bal
 
 # Infrastructure
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
-from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
+from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
 from godzillabot.infrastructure.logging import (
     setup_logging, 
     StructuredLogger, 
@@ -51,9 +51,8 @@ from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapt
 from godzillabot.application.use_cases.analyze_market import AnalyzeMarketUseCase
 from godzillabot.application.use_cases.execute_trade import ExecuteTradeUseCase
 from godzillabot.application.use_cases.monitor_positions import MonitorPositionsUseCase
-from godzillabot.application.queries.portfolio_cost_basis import (
-    GetPortfolioStatusWithCostBasisQueryHandler
-)
+# Use the unified PortfolioHandler (cost basis functionality is built-in)
+from godzillabot.application.queries.portfolio_status import PortfolioHandler
 
 # Configuration
 from godzillabot.shared.config import Settings, ConfigLoader
@@ -368,7 +367,7 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             market_data = await exchange_service.get_market_data(TradingPair('BTC', 'USD'))
             return Decimal(str(market_data.last.value))
         
-        return GetPortfolioStatusWithCostBasisQueryHandler(
+        return PortfolioHandler(
             position_repo=position_repo,
             market_data_repo=market_data_repo,
             cost_basis_calculator=cost_basis_calculator,
@@ -377,7 +376,8 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             get_btc_usd_rate_fn=get_btc_usd_rate
         )
     
-    container.register_singleton(GetPortfolioStatusWithCostBasisQueryHandler, factory=create_portfolio_handler)
+    # Register unified portfolio handler
+    container.register_singleton(PortfolioHandler, factory=create_portfolio_handler)
     
     # Register use cases
     container.register_transient(AnalyzeMarketUseCase)
@@ -432,7 +432,7 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             ai_service=container.get('AIService'),
             exchange_service=container.get('ExchangeService'),
             market_data_repo=container.get(MarketDataRepository),
-            portfolio_handler=container.get(GetPortfolioStatusWithCostBasisQueryHandler),
+            portfolio_handler=container.get(PortfolioHandler),
             config=TradingCycleConfig(
                 market_data_interval=trading_constants.market_data_interval_sec,
                 ai_decision_interval=trading_constants.ai_decision_interval_sec,
