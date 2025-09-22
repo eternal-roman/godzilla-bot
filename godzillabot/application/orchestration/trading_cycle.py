@@ -342,7 +342,7 @@ class TradingCycleOrchestrator:
                 )
                 
                 # Convert to standard decision format
-                if ai_result.deep_analysis:
+                if ai_result.deep_analysis and hasattr(ai_result.deep_analysis, 'confidence'):
                     decision = {
                         'action': ai_result.deep_analysis.action,
                         'confidence': ai_result.deep_analysis.confidence,
@@ -353,20 +353,20 @@ class TradingCycleOrchestrator:
                         'position_sizing': ai_result.deep_analysis.position_sizing,
                         'entry_exit_levels': ai_result.deep_analysis.entry_exit_levels
                     }
-                elif ai_result.quick_assessment and ai_result.quick_assessment.immediate_action:
+                elif ai_result.quick_assessment and ai_result.quick_assessment.immediate_action and hasattr(ai_result.quick_assessment, 'confidence'):
                     immediate = ai_result.quick_assessment.immediate_action
                     decision = {
                         'action': immediate['action'],
-                        'confidence': immediate.get('quick_confidence', ai_result.quick_assessment.confidence),
-                        'reasoning': ai_result.quick_assessment.reasoning,
+                        'confidence': immediate.get('quick_confidence', ai_result.quick_assessment.confidence if ai_result.quick_assessment else 0.5),
+                        'reasoning': ai_result.quick_assessment.reasoning if ai_result.quick_assessment else 'Quick assessment completed',
                         'pair': str(primary_pair),
                         'urgency': immediate.get('urgency', 'medium')
                     }
                 else:
                     decision = {
                         'action': 'HOLD',
-                        'confidence': ai_result.quick_assessment.confidence if ai_result.quick_assessment else 0.5,
-                        'reasoning': ai_result.quick_assessment.reasoning if ai_result.quick_assessment else 'Quick assessment recommends holding',
+                        'confidence': ai_result.quick_assessment.confidence if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'confidence')) else 0.5,
+                        'reasoning': ai_result.quick_assessment.reasoning if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'reasoning')) else 'Quick assessment recommends holding',
                         'pair': str(primary_pair)
                     }
                 

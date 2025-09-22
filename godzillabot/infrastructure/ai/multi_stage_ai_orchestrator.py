@@ -425,6 +425,15 @@ Respond with JSON only.
     
     def _convert_to_deep_analysis(self, decision: Dict[str, Any]) -> DeepAnalysisResult:
         """Convert standard AI decision to deep analysis format."""
+        # Handle case where decision could be None
+        if decision is None:
+            decision = {
+                'action': 'HOLD',
+                'confidence': 0.1,
+                'reasoning': 'AI decision was None, returning conservative default',
+                'risk_assessment': 'high'
+            }
+        
         return DeepAnalysisResult(
             action=decision.get('action', 'HOLD'),
             confidence=decision.get('confidence', 0.5),
@@ -473,18 +482,18 @@ Respond with JSON only.
     
     def _log_final_result(self, result: AIAnalysisResult) -> None:
         """Log final analysis result."""
-        if result.deep_analysis:
+        if result.deep_analysis and hasattr(result.deep_analysis, 'confidence'):
             action = result.deep_analysis.action
             confidence = result.deep_analysis.confidence
             reasoning = result.deep_analysis.reasoning
-        elif result.quick_assessment and result.quick_assessment.immediate_action:
+        elif result.quick_assessment and result.quick_assessment.immediate_action and hasattr(result.quick_assessment, 'confidence'):
             action = result.quick_assessment.immediate_action['action']
             confidence = result.quick_assessment.immediate_action.get('quick_confidence', result.quick_assessment.confidence)
             reasoning = result.quick_assessment.reasoning
         else:
             action = "HOLD"
-            confidence = result.quick_assessment.confidence if result.quick_assessment else 0.5
-            reasoning = result.quick_assessment.reasoning if result.quick_assessment else "Analysis completed"
+            confidence = result.quick_assessment.confidence if (result.quick_assessment and hasattr(result.quick_assessment, 'confidence')) else 0.5
+            reasoning = result.quick_assessment.reasoning if (result.quick_assessment and hasattr(result.quick_assessment, 'reasoning')) else "Analysis completed"
         
         if self._dual_logger:
             self._dual_logger.log_ai_decision(
