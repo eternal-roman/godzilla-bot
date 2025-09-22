@@ -74,10 +74,11 @@ class Transaction:
         transactions = []
         
         # Main transaction
+        # Positive for credits (buying asset), negative for debits (selling asset)
         main_transaction = cls(
             id=TransactionId.generate(),
             currency=currency,
-            amount=Money(amount if not is_buy else -amount, currency),
+            amount=Money(amount if is_buy else -amount, currency),
             transaction_type=TransactionType.TRADE_BUY if is_buy else TransactionType.TRADE_SELL,
             timestamp=datetime.now(),
             reference_id=trade_id,

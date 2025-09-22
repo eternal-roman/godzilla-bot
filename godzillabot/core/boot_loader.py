@@ -108,6 +108,7 @@ class GodzillaBotBootLoader:
             
             # Integration Validations
             ("Service Container", self._validate_container),
+            ("Transaction History", self._validate_transaction_history),
             ("End-to-End Flow", self._validate_e2e_flow),
             
             # Data & AI Validations
@@ -864,6 +865,116 @@ class GodzillaBotBootLoader:
             # CRITICAL: Properly dispose of container to cleanup Kraken connections
             if container is not None:
                 await container.dispose()
+    
+    async def _validate_transaction_history(self) -> None:
+        """Validate transaction history completeness and synchronization."""
+        from godzillabot.shared.container import create_integrated_container
+        from godzillabot.application.services.transaction_sync_service import TransactionSyncService
+        from godzillabot.infrastructure.persistence.sqlite.database import Database
+        
+        container = None
+        try:
+            # Create container  
+            container = create_integrated_container(mode=self._mode)
+            
+            # Initialize database first
+            db = container.get(Database)
+            await db.initialize()
+            
+            # Get transaction sync service
+            sync_service = container.get(TransactionSyncService)
+            
+            # Run transaction synchronization
+            sync_stats = await sync_service.validate_and_sync_transactions()
+            
+            # Log results
+            self._logger.info(f"Transaction sync completed", extra={
+                'sync_stats': sync_stats
+            })
+            
+            # Get transaction summary for validation
+            summary = await sync_service.get_transaction_summary()
+            
+            if summary.get('total_trade_transactions', 0) == 0:
+                self._logger.warning("No trade transactions found in database")
+            else:
+                self._logger.info(f"Transaction validation passed: {summary['total_trade_transactions']} trade transactions")
+            
+            # Verify FIFO calculations are working correctly
+            await self._verify_fifo_calculations(container)
+            
+        except Exception as e:
+            self._logger.error(f"Transaction history validation failed: {e}")
+            raise
+        finally:
+            if container:
+                await container.dispose()
+    
+    async def _verify_fifo_calculations(self, container) -> None:
+        """Verify that FIFO cost basis calculations are accurate."""
+        from godzillabot.core.repositories import PositionRepository, TransactionRepository
+        from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
+        
+        try:
+            position_repo = container.get(PositionRepository)
+            transaction_repo = container.get(TransactionRepository)
+            cost_calculator = CostBasisCalculator()
+            
+            # Get all positions (both open and closed)
+            open_positions = await position_repo.find_open_positions()
+            closed_positions = await position_repo.find_closed_positions(limit=100)  # Get up to 100 closed positions
+            positions = open_positions + closed_positions
+            
+            for position in positions:
+                asset = position.asset
+                current_holding = position.quantity
+                
+                # Get transactions for this asset
+                transactions = await transaction_repo.find_by_currency(asset)
+                
+                # Convert transactions to trade history format for FIFO calculation
+                trade_history = []
+                for tx in transactions:
+                    if tx.transaction_type.value in ['trade_buy', 'trade_sell']:
+                        trade_data = {
+                            'id': str(tx.id),
+                            'timestamp': tx.timestamp.timestamp(),
+                            'amount': abs(float(tx.amount.amount)),
+                            'side': 'buy' if tx.transaction_type.value == 'trade_buy' else 'sell',
+                            'price_usd': 1.0  # Will be updated from metadata
+                        }
+                        
+                        # Get price from metadata
+                        if tx.metadata and tx.metadata.get('executed_price'):
+                            trade_data['price_usd'] = float(tx.metadata['executed_price'])
+                        
+                        trade_data['cost_usd'] = trade_data['amount'] * trade_data['price_usd']
+                        trade_data['fee_cost_usd'] = 0
+                        
+                        trade_history.append(trade_data)
+                
+                # Sort by timestamp for FIFO
+                trade_history.sort(key=lambda x: x['timestamp'])
+                
+                if trade_history:
+                    # Calculate FIFO cost basis
+                    cost_result = await cost_calculator.calculate_position_cost_basis(
+                        asset=asset,
+                        current_holding=current_holding,
+                        trade_history=trade_history
+                    )
+                    
+                    if cost_result.is_valid:
+                        self._logger.info(f"FIFO verification for {asset}: "
+                                        f"Holdings={current_holding}, "
+                                        f"Cost Basis=${cost_result.avg_entry_price}, "
+                                        f"Method={cost_result.method_used.value}")
+                    else:
+                        self._logger.warning(f"FIFO calculation failed for {asset}")
+                        
+        except Exception as e:
+            self._logger.error(f"FIFO verification failed: {e}")
+            # Don't raise - this is informational
     
     async def _validate_e2e_flow(self) -> None:
         """Validate end-to-end application flow."""

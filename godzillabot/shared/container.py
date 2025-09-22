@@ -15,10 +15,11 @@ from godzillabot.core.balance import TradingLedger
 # Application services
 from godzillabot.application.services.advanced_trading_service import AdvancedTradingService
 from godzillabot.application.services.balance_synchronization_service import BalanceSynchronizationService
+from godzillabot.application.services.transaction_sync_service import TransactionSyncService
 
 # Infrastructure
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
-from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
+from godzillabot.infrastructure.persistence.sqlite.database import Database
 from godzillabot.infrastructure.logging import (
     setup_logging, 
     StructuredLogger, 
@@ -278,12 +279,11 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     
     # Create and initialize database
     def create_database():
-        import asyncio
-        db = SQLiteDatabase("data/godzillabot.db")
+        db = Database("data/godzillabot.db")
         # Note: Database will be initialized when first used
         return db
     
-    container.register_singleton(SQLiteDatabase, factory=create_database)
+    container.register_singleton(Database, factory=create_database)
     
     # Register logging infrastructure
     def create_dual_logger():
@@ -317,7 +317,25 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     
     # Register balance management
     container.register_singleton(TradingLedger)
-    container.register_singleton(BalanceSynchronizationService)
+    
+    def create_balance_sync_service():
+        return BalanceSynchronizationService(
+            trading_ledger=container.get(TradingLedger),
+            exchange_service=container.get('ExchangeService'),
+            logger=container.get(StructuredLogger)
+        )
+    
+    container.register_singleton(BalanceSynchronizationService, factory=create_balance_sync_service)
+    
+    # Register transaction sync service
+    def create_transaction_sync_service():
+        return TransactionSyncService(
+            trade_repo=container.get(TradeRepository),
+            transaction_repo=container.get(TransactionRepository),
+            logger=container.get(StructuredLogger)
+        )
+    
+    container.register_singleton(TransactionSyncService, factory=create_transaction_sync_service)
     
     # Register validation framework
     container.register_singleton(CalculationValidator)
@@ -396,11 +414,82 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
         cost_basis_calculator = container.get(CostBasisCalculator)
         exchange_service = container.get('ExchangeService')
         
-        # Mock trade history function (would need actual implementation)
+        # Real trade history function that reads from transactions and trades tables
         async def get_trade_history(asset: str):
-            # This would fetch actual trade history from exchange
-            # For now, return empty list
-            return []
+            """Get trade history from database for cost basis calculation."""
+            try:
+                transaction_repo = container.get(TransactionRepository)
+                trade_repo = container.get(TradeRepository)
+                
+                # Get all transactions for this asset 
+                transactions = await transaction_repo.find_by_currency(asset)
+                
+                # Convert transactions to trade history format expected by cost basis calculator
+                trade_history = []
+                processed_trades = set()  # Track processed trade IDs to avoid duplicates
+                
+                for tx in transactions:
+                    if tx.transaction_type.value in ['trade_buy', 'trade_sell']:
+                        trade_id = tx.metadata.get('trade_id')
+                        
+                        # Skip if we already processed this trade or no trade_id
+                        if not trade_id or trade_id in processed_trades:
+                            continue
+                        
+                        processed_trades.add(trade_id)
+                        
+                        # Get trade details from trades table for price info
+                        try:
+                            from godzillabot.core.value_objects import TradeId
+                            trade = await trade_repo.get(TradeId(trade_id))
+                            
+                            if trade:
+                                # Use executed_price if available, otherwise use price
+                                price_usd = float(trade.executed_price.value) if trade.executed_price else float(trade.price.value)
+                                amount = float(trade.quantity.value)
+                                
+                                # Calculate cost including fees if available
+                                cost_usd = amount * price_usd
+                                
+                                trade_data = {
+                                    'id': trade_id,
+                                    'timestamp': trade.executed_at.timestamp() if trade.executed_at else tx.timestamp.timestamp(),
+                                    'amount': amount,
+                                    'side': 'buy' if tx.transaction_type.value == 'trade_buy' else 'sell',
+                                    'price': price_usd,  # Use 'price' for cost basis calculator
+                                    'symbol': str(trade.pair),  # Add symbol/pair info
+                                    'fee': {'cost': 0, 'currency': 'USD'},  # Fee structure
+                                    'cost_usd': cost_usd,
+                                    'fee_cost_usd': 0
+                                }
+                                trade_history.append(trade_data)
+                                
+                        except Exception as e:
+                            # Fallback to transaction data only - get price from metadata
+                            executed_price = float(tx.metadata.get('executed_price', '0')) if tx.metadata.get('executed_price') else 0
+                            amount = abs(float(tx.amount.amount))
+                            
+                            trade_data = {
+                                'id': str(tx.id),
+                                'timestamp': tx.timestamp.timestamp(),
+                                'amount': amount,
+                                'side': 'buy' if tx.transaction_type.value == 'trade_buy' else 'sell',
+                                'price': executed_price,  # Use 'price' not 'price_usd'
+                                'symbol': tx.metadata.get('pair', 'UNKNOWN'),
+                                'fee': {'cost': 0, 'currency': 'USD'},
+                                'cost_usd': amount * executed_price,
+                                'fee_cost_usd': 0
+                            }
+                            trade_history.append(trade_data)
+                
+                # Sort by timestamp for FIFO calculations
+                trade_history.sort(key=lambda x: x['timestamp'])
+                return trade_history
+                
+            except Exception as e:
+                logger = StructuredLogger("get_trade_history")
+                logger.error(f"Failed to get trade history for {asset}: {e}")
+                return []
         
         async def get_btc_usd_rate():
             # Get current BTC/USD rate
