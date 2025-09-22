@@ -137,6 +137,9 @@ class PortfolioValueCalculator:
             total_unrealized_pnl += pnl_usd
             accuracy_scores.append(confidence_score)
             
+            # Log individual confidence scores for debugging
+            self._logger.info(f"{position.asset} cost basis: method={cost_basis_method}, confidence={confidence_score:.1%}")
+            
             # Determine position status
             status = self._determine_position_status(pnl_pct, current_price.value, avg_entry_price)
             

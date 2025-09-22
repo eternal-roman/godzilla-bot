@@ -218,54 +218,82 @@ class ConsoleApplication:
                 GetMarketAnalysisQueryHandler
             )
             
+            # Create portfolio handler with trade history function
+            from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
+            from godzillabot.core.value_objects import TradingPair
+            from decimal import Decimal
+            
+            cost_basis_calc = CostBasisCalculator()
+            
+            # Create trade history function
+            async def get_trade_history(asset: str):
+                """Get trade history from database for cost basis calculation."""
+                try:
+                    # Get all trades to find ones involving this asset
+                    all_trades = await trade_repo.get_all()
+                    
+                    # Filter trades where the base asset matches the requested asset
+                    relevant_trades = [
+                        trade for trade in all_trades 
+                        if trade.pair.base == asset and trade.status.value.lower() in ['executed', 'closed', 'filled']
+                    ]
+                    
+                    # Convert trades to trade history format
+                    trade_history = []
+                    for trade in relevant_trades:
+                        try:
+                            # Keep as string to avoid float/Decimal mixing in cost basis calculator
+                            price_usd = str(trade.executed_price.value) if trade.executed_price else str(trade.price.value)
+                            amount = str(trade.quantity.value)
+                            
+                            if float(price_usd) <= 0:
+                                continue
+                            
+                            trade_data = {
+                                'id': str(trade.id),
+                                'timestamp': trade.executed_at.timestamp() if trade.executed_at else trade.created_at.timestamp(),
+                                'amount': amount,
+                                'side': trade.side.value.lower(),
+                                'price': price_usd,
+                                'symbol': str(trade.pair),
+                                'fee': {'cost': 0, 'currency': 'USD'},
+                                'cost_usd': float(amount) * float(price_usd),  # Only for display, calculator will use strings
+                                'fee_cost_usd': 0
+                            }
+                            trade_history.append(trade_data)
+                        except Exception:
+                            continue
+                    
+                    trade_history.sort(key=lambda x: x['timestamp'])
+                    return trade_history
+                except Exception:
+                    return []
+            
+            async def get_btc_usd_rate():
+                try:
+                    market_data = await self._exchange_service.get_market_data(TradingPair('BTC', 'USD'))
+                    return Decimal(str(market_data.last.value))
+                except Exception:
+                    return Decimal('100000')  # Fallback rate
+            
+            portfolio_handler = PortfolioHandler(
+                position_repo=position_repo,
+                market_data_repo=market_repo,
+                cost_basis_calculator=cost_basis_calc,
+                get_balance_fn=self._exchange_service.get_balance,
+                get_trade_history_fn=get_trade_history,
+                get_btc_usd_rate_fn=get_btc_usd_rate
+            )
+            
             query_bus.register(
                 PortfolioQuery,
-                PortfolioHandler(
-                    position_repo,
-                    market_repo,
-                    self._exchange_service.get_balance
-                )
+                portfolio_handler
             )
             
             query_bus.register(
                 GetMarketAnalysisQuery,
                 GetMarketAnalysisQueryHandler(analyze_market)
             )
-            
-            # Use basic portfolio handler (cost basis handler may not exist)
-            portfolio_handler = None
-            try:
-                from godzillabot.application.queries.portfolio_status import (
-                    PortfolioHandler
-                )
-                from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
-                from godzillabot.core.services.portfolio_calculator import PortfolioValueCalculator
-                from godzillabot.core.services.fee_calculator import KrakenFeeService
-                from godzillabot.shared.trading_constants import TradingConstants
-                
-                # Create required services for portfolio handler
-                trading_constants = TradingConstants(self._settings)
-                cost_basis_calc = CostBasisCalculator()
-                portfolio_calc = PortfolioValueCalculator(cost_basis_calc)
-                fee_service = KrakenFeeService()
-                
-                portfolio_handler = PortfolioHandler(
-                    position_repo=position_repo,
-                    market_data_repo=market_repo,
-                    cost_basis_calculator=cost_basis_calc,
-                    get_balance_fn=self._exchange_service.get_balance
-                )
-            except ImportError:
-                # Fall back to basic portfolio handler
-                query_bus.register(
-                    PortfolioQuery,
-                    PortfolioHandler(
-                        position_repo,
-                        market_repo,
-                        self._exchange_service.get_balance
-                    )
-                )
-                portfolio_handler = query_bus
             
             # Initialize orchestrator
             self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting trading orchestrator with enhanced AI...")

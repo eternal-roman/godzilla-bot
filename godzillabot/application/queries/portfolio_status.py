@@ -129,6 +129,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         self._get_btc_usd_rate_fn = get_btc_usd_rate_fn
         self._logger = logger or StructuredLogger(__name__)
         
+        
         # Initialize portfolio calculator
         self._portfolio_calculator = PortfolioValueCalculator(
             cost_basis_calculator=cost_basis_calculator,

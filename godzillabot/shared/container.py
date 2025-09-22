@@ -418,69 +418,50 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
         async def get_trade_history(asset: str):
             """Get trade history from database for cost basis calculation."""
             try:
-                transaction_repo = container.get(TransactionRepository)
                 trade_repo = container.get(TradeRepository)
                 
-                # Get all transactions for this asset 
-                transactions = await transaction_repo.find_by_currency(asset)
+                # Get all trades to find ones involving this asset
+                all_trades = await trade_repo.get_all()
                 
-                # Convert transactions to trade history format expected by cost basis calculator
+                # Filter trades where the base asset matches the requested asset
+                relevant_trades = [
+                    trade for trade in all_trades 
+                    if trade.pair.base == asset and trade.status.value.lower() in ['executed', 'closed', 'filled']
+                ]
+                
+                # Convert trades to trade history format expected by cost basis calculator
                 trade_history = []
-                processed_trades = set()  # Track processed trade IDs to avoid duplicates
                 
-                for tx in transactions:
-                    if tx.transaction_type.value in ['trade_buy', 'trade_sell']:
-                        trade_id = tx.metadata.get('trade_id')
+                for trade in relevant_trades:
+                    try:
+                        # Keep as string to avoid float/Decimal mixing in cost basis calculator
+                        price_usd = str(trade.executed_price.value) if trade.executed_price else str(trade.price.value)
+                        amount = str(trade.quantity.value)
                         
-                        # Skip if we already processed this trade or no trade_id
-                        if not trade_id or trade_id in processed_trades:
+                        # Skip trades with zero/invalid prices
+                        if float(price_usd) <= 0:
                             continue
                         
-                        processed_trades.add(trade_id)
+                        # Calculate cost including fees if available (for display only)
+                        cost_usd = float(amount) * float(price_usd)
                         
-                        # Get trade details from trades table for price info
-                        try:
-                            from godzillabot.core.value_objects import TradeId
-                            trade = await trade_repo.get(TradeId(trade_id))
-                            
-                            if trade:
-                                # Use executed_price if available, otherwise use price
-                                price_usd = float(trade.executed_price.value) if trade.executed_price else float(trade.price.value)
-                                amount = float(trade.quantity.value)
-                                
-                                # Calculate cost including fees if available
-                                cost_usd = amount * price_usd
-                                
-                                trade_data = {
-                                    'id': trade_id,
-                                    'timestamp': trade.executed_at.timestamp() if trade.executed_at else tx.timestamp.timestamp(),
-                                    'amount': amount,
-                                    'side': 'buy' if tx.transaction_type.value == 'trade_buy' else 'sell',
-                                    'price': price_usd,  # Use 'price' for cost basis calculator
-                                    'symbol': str(trade.pair),  # Add symbol/pair info
-                                    'fee': {'cost': 0, 'currency': 'USD'},  # Fee structure
-                                    'cost_usd': cost_usd,
-                                    'fee_cost_usd': 0
-                                }
-                                trade_history.append(trade_data)
-                                
-                        except Exception as e:
-                            # Fallback to transaction data only - get price from metadata
-                            executed_price = float(tx.metadata.get('executed_price', '0')) if tx.metadata.get('executed_price') else 0
-                            amount = abs(float(tx.amount.amount))
-                            
-                            trade_data = {
-                                'id': str(tx.id),
-                                'timestamp': tx.timestamp.timestamp(),
-                                'amount': amount,
-                                'side': 'buy' if tx.transaction_type.value == 'trade_buy' else 'sell',
-                                'price': executed_price,  # Use 'price' not 'price_usd'
-                                'symbol': tx.metadata.get('pair', 'UNKNOWN'),
-                                'fee': {'cost': 0, 'currency': 'USD'},
-                                'cost_usd': amount * executed_price,
-                                'fee_cost_usd': 0
-                            }
-                            trade_history.append(trade_data)
+                        trade_data = {
+                            'id': str(trade.id),
+                            'timestamp': trade.executed_at.timestamp() if trade.executed_at else trade.created_at.timestamp(),
+                            'amount': amount,
+                            'side': trade.side.value.lower(),  # 'buy' or 'sell'
+                            'price': price_usd,  # Use 'price' for cost basis calculator
+                            'symbol': str(trade.pair),  # Add symbol/pair info
+                            'fee': {'cost': 0, 'currency': 'USD'},  # Fee structure
+                            'cost_usd': cost_usd,
+                            'fee_cost_usd': 0
+                        }
+                        trade_history.append(trade_data)
+                        
+                    except Exception as e:
+                        logger = StructuredLogger("get_trade_history")
+                        logger.warning(f"Skipping invalid trade {trade.id} for {asset}: {e}")
+                        continue
                 
                 # Sort by timestamp for FIFO calculations
                 trade_history.sort(key=lambda x: x['timestamp'])

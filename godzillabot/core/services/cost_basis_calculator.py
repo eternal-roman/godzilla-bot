@@ -117,8 +117,9 @@ class CostBasisCalculator:
                 if result and result.is_valid:
                     result.method_used = method
                     
-                    self._logger.debug(
-                        f"Cost basis calculated for {asset}: {result.to_dict()}"
+                    self._logger.info(
+                        f"Cost basis for {asset}: {method.value} method successful, "
+                        f"confidence={result.confidence_score:.1%}, trades={result.trades_count}"
                     )
                     
                     return result
@@ -173,8 +174,9 @@ class CostBasisCalculator:
                 # Convert to USD pricing
                 if 'BTC' in pair and 'BTC' not in asset and btc_usd_rate:
                     # BTC-priced trade, convert to USD
-                    price_usd = price * btc_usd_rate
-                    fee_cost_usd = fee_cost * btc_usd_rate if fee_currency == 'BTC' else fee_cost
+                    btc_rate_decimal = Decimal(str(btc_usd_rate))
+                    price_usd = price * btc_rate_decimal
+                    fee_cost_usd = fee_cost * btc_rate_decimal if fee_currency == 'BTC' else fee_cost
                 else:
                     price_usd = price
                     fee_cost_usd = fee_cost if fee_currency == 'USD' else Decimal('0')
@@ -183,7 +185,8 @@ class CostBasisCalculator:
                 # For sell trades, fees reduce the proceeds
                 if side == 'buy':
                     # Fee increases the total cost of acquiring the asset
-                    total_cost_per_unit = price_usd + (fee_cost_usd / amount)
+                    fee_per_unit = fee_cost_usd / amount if amount > 0 else Decimal('0')
+                    total_cost_per_unit = price_usd + fee_per_unit
                 else:
                     # For sells, track the fee separately
                     total_cost_per_unit = price_usd
@@ -251,8 +254,11 @@ class CostBasisCalculator:
             adjusted_total_cost = current_holding * weighted_avg_cost
             
             # Calculate confidence based on coverage and trade count
-            coverage_ratio = min(accumulated_amount / current_holding, Decimal('1.0'))
-            confidence = float(coverage_ratio * min(trades_used / 5, 1.0))
+            if current_holding > 0:
+                coverage_ratio = min(accumulated_amount / current_holding, Decimal('1.0'))
+            else:
+                coverage_ratio = Decimal('0.0')
+            confidence = float(coverage_ratio * Decimal(str(min(trades_used / 5, 1.0))))
             
             return CostBasisResult(
                 avg_entry_price=weighted_avg_cost.quantize(Decimal('0.00000001')),
@@ -319,7 +325,11 @@ class CostBasisCalculator:
                 fifo_avg_cost = total_remaining_cost / total_remaining_amount
                 
                 # Confidence based on position coverage
-                confidence = min(float(total_remaining_amount / current_holding), 1.0)
+                if current_holding > 0:
+                    coverage_ratio = total_remaining_amount / current_holding
+                    confidence = min(float(coverage_ratio), 1.0)
+                else:
+                    confidence = 0.0
                 
                 return CostBasisResult(
                     avg_entry_price=fifo_avg_cost.quantize(Decimal('0.00000001')),
