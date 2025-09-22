@@ -320,7 +320,7 @@ class TradingCycleOrchestrator:
             self._state_machine.transition_to(TradingState.ERROR, f"Market analysis error: {str(e)}")
     
     async def _request_ai_decision(self) -> None:
-        """Sophisticated multi-stage AI decision request."""
+        """Sophisticated multi-stage AI decision request for all configured trading pairs."""
         try:
             if not self._context.market_analysis:
                 self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No market analysis available, monitoring positions")
@@ -329,77 +329,115 @@ class TradingCycleOrchestrator:
             # Get portfolio status for AI context
             portfolio_status = await self._get_portfolio_status()
             
+            # Initialize storage for all pair decisions
+            all_decisions = {}
+            
             # Use sophisticated multi-stage AI if available
             if self._multi_stage_ai and self._enhanced_data_service:
-                # Get the primary trading pair for analysis
-                primary_pair = TradingPair.from_symbol(self._settings.trading.pairs[0])
+                # Process all configured trading pairs
+                for pair_symbol in self._settings.trading.pairs:
+                    try:
+                        trading_pair = TradingPair.from_symbol(pair_symbol)
+                        
+                        # Perform intelligent multi-stage analysis for this pair
+                        ai_result = await self._multi_stage_ai.get_intelligent_trading_decision(
+                            pair=trading_pair,
+                            portfolio_status=portfolio_status,
+                            force_deep_analysis=False
+                        )
                 
-                # Perform intelligent multi-stage analysis
-                ai_result = await self._multi_stage_ai.get_intelligent_trading_decision(
-                    pair=primary_pair,
-                    portfolio_status=portfolio_status,
-                    force_deep_analysis=False
-                )
+                        # Convert to standard decision format
+                        if ai_result.deep_analysis and hasattr(ai_result.deep_analysis, 'confidence'):
+                            decision = {
+                                'action': ai_result.deep_analysis.action,
+                                'confidence': ai_result.deep_analysis.confidence,
+                                'reasoning': ai_result.deep_analysis.reasoning,
+                                'pair': str(trading_pair),
+                                'strategy': ai_result.deep_analysis.strategy,
+                                'risk_assessment': ai_result.deep_analysis.risk_assessment,
+                                'position_sizing': ai_result.deep_analysis.position_sizing,
+                                'entry_exit_levels': ai_result.deep_analysis.entry_exit_levels
+                            }
+                        elif ai_result.quick_assessment and ai_result.quick_assessment.immediate_action and hasattr(ai_result.quick_assessment, 'confidence'):
+                            immediate = ai_result.quick_assessment.immediate_action
+                            decision = {
+                                'action': immediate['action'],
+                                'confidence': immediate.get('quick_confidence', ai_result.quick_assessment.confidence if ai_result.quick_assessment else 0.5),
+                                'reasoning': ai_result.quick_assessment.reasoning if ai_result.quick_assessment else 'Quick assessment completed',
+                                'pair': str(trading_pair),
+                                'urgency': immediate.get('urgency', 'medium')
+                            }
+                        else:
+                            decision = {
+                                'action': 'HOLD',
+                                'confidence': ai_result.quick_assessment.confidence if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'confidence')) else 0.5,
+                                'reasoning': ai_result.quick_assessment.reasoning if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'reasoning')) else 'Quick assessment recommends holding',
+                                'pair': str(trading_pair)
+                            }
+                        
+                        # Store decision for this pair
+                        all_decisions[pair_symbol] = {
+                            'decision': decision,
+                            'ai_result': ai_result
+                        }
+                        
+                    except Exception as pair_error:
+                        self._logger.error(f"Failed to get AI decision for {pair_symbol}: {pair_error}")
+                        # Create fallback decision for this pair
+                        all_decisions[pair_symbol] = {
+                            'decision': {
+                                'action': 'HOLD',
+                                'confidence': 0.0,
+                                'reasoning': f"Failed to analyze {pair_symbol}: {str(pair_error)}",
+                                'pair': pair_symbol,
+                                'risk_assessment': 'high'
+                            },
+                            'ai_result': None
+                        }
                 
-                # Convert to standard decision format
-                if ai_result.deep_analysis and hasattr(ai_result.deep_analysis, 'confidence'):
-                    decision = {
-                        'action': ai_result.deep_analysis.action,
-                        'confidence': ai_result.deep_analysis.confidence,
-                        'reasoning': ai_result.deep_analysis.reasoning,
-                        'pair': str(primary_pair),
-                        'strategy': ai_result.deep_analysis.strategy,
-                        'risk_assessment': ai_result.deep_analysis.risk_assessment,
-                        'position_sizing': ai_result.deep_analysis.position_sizing,
-                        'entry_exit_levels': ai_result.deep_analysis.entry_exit_levels
-                    }
-                elif ai_result.quick_assessment and ai_result.quick_assessment.immediate_action and hasattr(ai_result.quick_assessment, 'confidence'):
-                    immediate = ai_result.quick_assessment.immediate_action
-                    decision = {
-                        'action': immediate['action'],
-                        'confidence': immediate.get('quick_confidence', ai_result.quick_assessment.confidence if ai_result.quick_assessment else 0.5),
-                        'reasoning': ai_result.quick_assessment.reasoning if ai_result.quick_assessment else 'Quick assessment completed',
-                        'pair': str(primary_pair),
-                        'urgency': immediate.get('urgency', 'medium')
-                    }
-                else:
-                    decision = {
-                        'action': 'HOLD',
-                        'confidence': ai_result.quick_assessment.confidence if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'confidence')) else 0.5,
-                        'reasoning': ai_result.quick_assessment.reasoning if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'reasoning')) else 'Quick assessment recommends holding',
-                        'pair': str(primary_pair)
-                    }
+                # Store all decisions and select primary for execution
+                self._context.ai_decision = all_decisions
                 
-                # Store comprehensive AI result
-                self._context.ai_analysis_result = ai_result
+                # Store the first successful analysis result for compatibility
+                for pair_data in all_decisions.values():
+                    if pair_data['ai_result'] is not None:
+                        self._context.ai_analysis_result = pair_data['ai_result']
+                        break
                 
             else:
-                # Fallback to legacy AI service
-                decision = await self._ai_service.get_trading_decision(
-                    market_analysis=self._context.market_analysis,
-                    portfolio_status=portfolio_status,
-                    trading_history=[]
-                )
+                # Fallback to legacy AI service - process all pairs
+                all_decisions = {}
+                for pair_symbol in self._settings.trading.pairs:
+                    try:
+                        decision = await self._ai_service.get_trading_decision(
+                            market_analysis=self._context.market_analysis,
+                            portfolio_status=portfolio_status,
+                            trading_history=[]
+                        )
+                        # Ensure pair is set correctly
+                        if decision:
+                            decision['pair'] = pair_symbol
+                        all_decisions[pair_symbol] = {'decision': decision, 'ai_result': None}
+                    except Exception as pair_error:
+                        self._logger.error(f"Legacy AI service failed for {pair_symbol}: {pair_error}")
+                        all_decisions[pair_symbol] = {
+                            'decision': {
+                                'action': 'HOLD',
+                                'confidence': 0.0,
+                                'reasoning': f"Legacy AI failed for {pair_symbol}: {str(pair_error)}",
+                                'pair': pair_symbol
+                            },
+                            'ai_result': None
+                        }
+                
+                # Store all decisions
+                self._context.ai_decision = all_decisions
             
-            # Store decision for evaluation and update timestamp
-            self._context.ai_decision = decision
-            self._context.last_ai_decision = datetime.now()  # CRITICAL: Update timestamp to prevent concurrent calls
+            # Update timestamp CRITICAL: Prevent concurrent calls
+            self._context.last_ai_decision = datetime.now()
             
-            # Log AI decision for visibility
-            action = decision.get('action', 'HOLD')
-            confidence = decision.get('confidence', 0.0)
-            reasoning = decision.get('reasoning', 'No reasoning provided')
-            
-            self._dual_logger.console.info(
-                f"{Colors.SUCCESS}[AI Decision]{Colors.RESET} "
-                f"Action: {action} | Confidence: {confidence:.1%}"
-            )
-            self._dual_logger.console.info(
-                f"  • Target: {decision.get('pair', 'N/A')}"
-            )
-            self._dual_logger.console.info(
-                f"  • Reasoning: {reasoning[:100]}{'...' if len(reasoning) > 100 else ''}"
-            )
+            # Log AI decisions for all pairs with improved formatting
+            self._log_multi_pair_ai_decisions(all_decisions)
             
             # State transition to EVALUATING_DECISION handled by _evaluate_and_execute
             
@@ -435,34 +473,137 @@ class TradingCycleOrchestrator:
             # Continue to evaluation rather than jumping to monitoring
             # This allows the system to properly evaluate the fallback decision
     
-    async def _evaluate_and_execute(self) -> None:
-        """Trade evaluation and execution."""
-        try:
-            # Transition to evaluation state
-            self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "Evaluating AI decision")
-            
-            if not self._context.ai_decision:
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No AI decision available, monitoring positions")
-                return
-            
-            decision = self._context.ai_decision
+    def _log_multi_pair_ai_decisions(self, all_decisions: Dict[str, Dict[str, Any]]) -> None:
+        """Log AI decisions for all trading pairs with improved formatting."""
+        self._dual_logger.console.info(f"{Colors.INFO}[AI Decision]{Colors.RESET} Requesting trading decision...")
+        
+        for pair_symbol, pair_data in all_decisions.items():
+            decision = pair_data.get('decision', {})
             action = decision.get('action', 'HOLD')
             confidence = decision.get('confidence', 0.0)
+            reasoning = decision.get('reasoning', 'No reasoning provided')
             
-            # Check confidence threshold
-            if confidence < self._settings.trading.confidence_threshold:
-                self._dual_logger.console.info(
-                    f"{Colors.WARNING}[Decision]{Colors.RESET} "
-                    f"Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
-                )
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Confidence below threshold, monitoring positions")
+            # Get action color
+            action_color = Colors.SUCCESS if action == 'BUY' else Colors.ERROR if action == 'SELL' else Colors.WARNING
+            
+            # Main decision line
+            self._dual_logger.console.info(
+                f"{action_color}[{action}]{Colors.RESET} Action: {action} | Confidence: {confidence:.1%}"
+            )
+            self._dual_logger.console.info(f"  • Target: {pair_symbol}")
+            
+            # Full reasoning without truncation, with proper formatting
+            self._display_full_reasoning(reasoning)
+            
+            # Add visual separation between pairs
+            if list(all_decisions.keys()).index(pair_symbol) < len(all_decisions) - 1:
+                self._dual_logger.console.info("")
+    
+    def _display_full_reasoning(self, reasoning: str) -> None:
+        """Display AI reasoning with proper formatting and no truncation."""
+        if not reasoning:
+            self._dual_logger.console.info("  • Reasoning: No reasoning provided")
+            return
+        
+        # Split reasoning into logical parts for better readability
+        lines = reasoning.split('\n')
+        first_line = lines[0].strip()
+        
+        # Always show first line in full
+        self._dual_logger.console.info(f"  • Reasoning: {first_line}")
+        
+        # Show additional lines if they exist
+        if len(lines) > 1:
+            for i, line in enumerate(lines[1:], 1):
+                line = line.strip()
+                if line:  # Skip empty lines
+                    if i <= 3:  # Show up to 3 additional lines for readability
+                        self._dual_logger.console.info(f"    └─ {line}")
+                    else:
+                        # If more than 3 additional lines, show count
+                        remaining = len([l for l in lines[i+1:] if l.strip()])
+                        if remaining > 0:
+                            self._dual_logger.console.info(f"    └─ (Analysis continues with {remaining} additional points...)")
+                        break
+        
+        # If it's a single long line, break it into readable chunks
+        elif len(first_line) > 120:
+            # Split long single line at sentence boundaries or commas
+            import re
+            sentences = re.split(r'[.!?]\s+|,\s+', first_line)
+            if len(sentences) > 1:
+                for i, sentence in enumerate(sentences[1:], 1):
+                    if sentence.strip() and i <= 3:  # Show up to 3 additional sentence parts
+                        self._dual_logger.console.info(f"    └─ {sentence.strip()}")
+                    elif sentence.strip() and i > 3:
+                        remaining = len([s for s in sentences[i+1:] if s.strip()])
+                        if remaining > 0:
+                            self._dual_logger.console.info(f"    └─ (Continues with {remaining} additional points...)")
+                        break
+    
+    async def _evaluate_and_execute(self) -> None:
+        """Trade evaluation and execution for all trading pairs."""
+        try:
+            # Transition to evaluation state
+            self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "Evaluating AI decisions")
+            
+            if not self._context.ai_decision:
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No AI decisions available, monitoring positions")
                 return
             
-            # Execute trade if action is BUY or SELL
-            if action in ['BUY', 'SELL']:
-                await self._execute_trade(decision)
-            
-            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Trade evaluation complete, monitoring positions")
+            # Handle both new multi-pair format and legacy single decision format
+            if isinstance(self._context.ai_decision, dict) and any(
+                isinstance(v, dict) and 'decision' in v for v in self._context.ai_decision.values()
+            ):
+                # New multi-pair format
+                all_decisions = self._context.ai_decision
+                executed_any = False
+                
+                for pair_symbol, pair_data in all_decisions.items():
+                    decision = pair_data.get('decision', {})
+                    action = decision.get('action', 'HOLD')
+                    confidence = decision.get('confidence', 0.0)
+                    
+                    # Check confidence threshold for this pair
+                    if confidence < self._settings.trading.confidence_threshold:
+                        self._dual_logger.console.info(
+                            f"{Colors.WARNING}[Decision]{Colors.RESET} "
+                            f"{pair_symbol}: Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
+                        )
+                        continue
+                    
+                    # Execute trade if action is BUY or SELL
+                    if action in ['BUY', 'SELL']:
+                        try:
+                            await self._execute_trade(decision)
+                            executed_any = True
+                        except Exception as trade_error:
+                            self._logger.error(f"Failed to execute trade for {pair_symbol}: {trade_error}")
+                            continue
+                
+                status_msg = "Trade evaluations complete" if executed_any else "All pairs held, monitoring positions"
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, status_msg)
+                
+            else:
+                # Legacy single decision format (fallback)
+                decision = self._context.ai_decision
+                action = decision.get('action', 'HOLD')
+                confidence = decision.get('confidence', 0.0)
+                
+                # Check confidence threshold
+                if confidence < self._settings.trading.confidence_threshold:
+                    self._dual_logger.console.info(
+                        f"{Colors.WARNING}[Decision]{Colors.RESET} "
+                        f"Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
+                    )
+                    self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Confidence below threshold, monitoring positions")
+                    return
+                
+                # Execute trade if action is BUY or SELL
+                if action in ['BUY', 'SELL']:
+                    await self._execute_trade(decision)
+                
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Trade evaluation complete, monitoring positions")
             
         except Exception as e:
             self._dual_logger.log_error("trade_execution", str(e), "trading")
