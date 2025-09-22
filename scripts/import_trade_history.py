@@ -21,7 +21,7 @@ from godzillabot.infrastructure.exchanges.kraken_adapter import managed_kraken_a
 from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase, SQLiteTradeRepository, SQLitePositionRepository
 from godzillabot.core.entities import Trade, Position
 from godzillabot.core.value_objects import TradingPair, Price, Quantity, Money, TradeId
-from godzillabot.core.enums import OrderSide, OrderType, TradeStatus
+from godzillabot.core.enums import TradeSide, OrderType, TradeStatus
 from godzillabot.infrastructure.logging import StructuredLogger
 from godzillabot.shared.constants import Colors
 
@@ -96,7 +96,7 @@ class TradeHistoryImporter:
             pair = TradingPair(base, quote)
             
             # Convert side
-            side = OrderSide.BUY if kraken_trade['side'].lower() == 'buy' else OrderSide.SELL
+            side = TradeSide.BUY if kraken_trade['side'].lower() == 'buy' else TradeSide.SELL
             
             # Extract values
             quantity = Quantity(Decimal(str(kraken_trade['amount'])))
@@ -118,8 +118,7 @@ class TradeHistoryImporter:
                 order_type=OrderType.MARKET,  # Assume market orders
                 quantity=quantity,
                 price=price,
-                fee=fee,
-                status=TradeStatus.FILLED,
+                status=TradeStatus.EXECUTED,
                 created_at=timestamp,
                 executed_at=timestamp
             )
@@ -141,7 +140,7 @@ class TradeHistoryImporter:
                 trade = self.convert_to_domain_trade(kraken_trade)
                 
                 # Check if trade already exists
-                existing_trade = await self.trade_repo.find_by_id(trade.id)
+                existing_trade = await self.trade_repo.get(trade.id)
                 if existing_trade:
                     skipped_count += 1
                     continue
@@ -192,13 +191,13 @@ class TradeHistoryImporter:
         total_cost = Decimal('0')
         
         for trade in trades:
-            if trade.side == OrderSide.BUY:
+            if trade.side == TradeSide.BUY:
                 total_bought += trade.quantity.value
-                total_cost += trade.quantity.value * trade.price.value + trade.fee.amount
+                total_cost += trade.quantity.value * trade.price.value
             else:  # SELL
                 total_sold += trade.quantity.value
                 # For sells, subtract the cost (we received money)
-                total_cost -= trade.quantity.value * trade.price.value - trade.fee.amount
+                total_cost -= trade.quantity.value * trade.price.value
         
         current_quantity = total_bought - total_sold
         
@@ -227,8 +226,8 @@ class TradeHistoryImporter:
         
         self.logger.info(
             f"Created position: {asset} - {current_quantity:.6f} @ ${avg_entry_price:.4f} "
-            f"(from {len([t for t in trades if t.side == OrderSide.BUY])} buys, "
-            f"{len([t for t in trades if t.side == OrderSide.SELL])} sells)"
+            f"(from {len([t for t in trades if t.side == TradeSide.BUY])} buys, "
+            f"{len([t for t in trades if t.side == TradeSide.SELL])} sells)"
         )
     
     async def cleanup(self):

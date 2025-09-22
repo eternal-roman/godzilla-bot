@@ -169,7 +169,7 @@ class PortfolioValueCalculator:
             cash_balance=cash_balance,
             invested_value=Money(total_invested_value, cash_balance.currency),
             total_unrealized_pnl=Money(total_unrealized_pnl, cash_balance.currency),
-            total_unrealized_pnl_percentage=Percentage(float(total_pnl_pct)),
+            total_unrealized_pnl_percentage=Percentage(float(total_pnl_pct), allow_extended_range=True),
             position_details=position_details,
             accuracy_score=overall_accuracy
         )

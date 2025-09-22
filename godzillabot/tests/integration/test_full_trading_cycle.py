@@ -551,7 +551,7 @@ class TestFullTradingCycleIntegration:
             cash_balance=Money(Decimal('6364.18'), 'USD'),
             invested_value=Money(Decimal('26502.98'), 'USD'),
             total_unrealized_pnl=Money(Decimal('-245.88'), 'USD'),
-            total_unrealized_pnl_percentage=Percentage(Decimal('-1.7')),
+            total_unrealized_pnl_percentage=Percentage(Decimal('-1.7'), allow_extended_range=True),
             position_details=[position_detail],
             accuracy_score=0.95
         )

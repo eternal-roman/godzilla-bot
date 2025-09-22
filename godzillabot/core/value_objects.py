@@ -295,18 +295,24 @@ class Percentage:
     
     value: Decimal
     
-    def __init__(self, value: Union[str, int, float, Decimal]) -> None:
+    def __init__(self, value: Union[str, int, float, Decimal], allow_extended_range: bool = False) -> None:
         """Initialize a Percentage.
         
         Args:
-            value: The percentage value (0-100)
+            value: The percentage value
+            allow_extended_range: If True, allows negative and >100% values (for P&L calculations)
             
         Raises:
-            InvalidValueError: If value is not between 0 and 100
+            InvalidValueError: If value is invalid for the chosen range
         """
         decimal_value = Decimal(str(value))
-        if not (0 <= decimal_value <= 100):
+        
+        if not allow_extended_range and not (0 <= decimal_value <= 100):
             raise InvalidValueError("Percentage must be between 0 and 100")
+        elif allow_extended_range and (decimal_value < -1000 or decimal_value > 10000):
+            # Set reasonable bounds for P&L percentages (-1000% to +10000%)
+            raise InvalidValueError("Percentage must be between -1000% and +10000%")
+            
         object.__setattr__(self, 'value', decimal_value)
     
     @classmethod
@@ -351,17 +357,22 @@ class TradeId:
         """Initialize a TradeId.
         
         Args:
-            value: The UUID string
+            value: The trade ID string (UUID or exchange-specific format)
             
         Raises:
-            InvalidValueError: If the value is not a valid UUID
+            InvalidValueError: If the value is empty or invalid
         """
-        try:
-            # Validate UUID format
-            uuid.UUID(value)
-        except ValueError:
+        if not value or not isinstance(value, str) or len(value.strip()) == 0:
+            raise InvalidValueError(f"Invalid trade ID: value cannot be empty")
+        
+        # Allow UUID format or exchange-specific formats (like Kraken's format)
+        cleaned_value = value.strip()
+        
+        # Validate it's a reasonable trade ID format
+        if len(cleaned_value) < 3 or len(cleaned_value) > 100:
             raise InvalidValueError(f"Invalid trade ID format: {value}")
-        object.__setattr__(self, 'value', value)
+        
+        object.__setattr__(self, 'value', cleaned_value)
     
     @classmethod
     def generate(cls) -> 'TradeId':

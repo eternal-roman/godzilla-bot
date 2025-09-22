@@ -138,6 +138,54 @@ class Database:
             ON market_data(timestamp)
         """)
         
+        # Balances table for unified balance management
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS balances (
+                currency TEXT PRIMARY KEY,
+                available REAL NOT NULL,
+                reserved REAL NOT NULL,
+                total REAL NOT NULL,
+                last_updated TIMESTAMP NOT NULL,
+                last_sync TIMESTAMP
+            )
+        """)
+        
+        # Create index for balances
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_balances_last_updated 
+            ON balances(last_updated DESC)
+        """)
+        
+        # Transactions table for transaction history
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS transactions (
+                id TEXT PRIMARY KEY,
+                currency TEXT NOT NULL,
+                amount REAL NOT NULL,
+                transaction_type TEXT NOT NULL,
+                timestamp TIMESTAMP NOT NULL,
+                description TEXT,
+                reference_id TEXT,
+                metadata TEXT
+            )
+        """)
+        
+        # Create indexes for transactions
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_transactions_currency_timestamp 
+            ON transactions(currency, timestamp DESC)
+        """)
+        
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_transactions_type_timestamp 
+            ON transactions(transaction_type, timestamp DESC)
+        """)
+        
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_transactions_reference_id 
+            ON transactions(reference_id)
+        """)
+        
         # Events table for event sourcing
         await self._connection.execute("""
             CREATE TABLE IF NOT EXISTS events (

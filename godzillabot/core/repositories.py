@@ -6,6 +6,7 @@ from datetime import datetime
 
 from .entities import Trade, Position, MarketData, TradeStatus
 from .value_objects import TradeId, TradingPair
+from .balance import Balance, Transaction, TradingLedger, TransactionId, TransactionType
 
 
 class RepositoryError(Exception):
@@ -70,6 +71,15 @@ class TradeRepository(ABC):
             
         Returns:
             List of recent trades, ordered by creation time descending
+        """
+        pass
+    
+    @abstractmethod
+    async def get_all(self) -> List[Trade]:
+        """Get all trades.
+        
+        Returns:
+            List of all trades, ordered by creation time descending
         """
         pass
     
@@ -234,5 +244,157 @@ class MarketDataRepository(ABC):
             
         Returns:
             Number of records deleted
+        """
+        pass
+
+
+class BalanceRepository(ABC):
+    """Abstract repository interface for balances."""
+    
+    @abstractmethod
+    async def save(self, balance: Balance) -> None:
+        """Save a balance to the repository.
+        
+        Args:
+            balance: The balance to save
+        """
+        pass
+    
+    @abstractmethod
+    async def get(self, currency: str) -> Optional[Balance]:
+        """Get a balance by currency.
+        
+        Args:
+            currency: The currency code
+            
+        Returns:
+            The balance if found, None otherwise
+        """
+        pass
+    
+    @abstractmethod
+    async def get_all(self) -> List[Balance]:
+        """Get all balances.
+        
+        Returns:
+            List of all balances
+        """
+        pass
+    
+    @abstractmethod
+    async def delete(self, currency: str) -> None:
+        """Delete a balance.
+        
+        Args:
+            currency: The currency code to delete
+            
+        Raises:
+            RepositoryError: If the balance doesn't exist
+        """
+        pass
+
+
+class TransactionRepository(ABC):
+    """Abstract repository interface for transactions."""
+    
+    @abstractmethod
+    async def save(self, transaction: Transaction) -> None:
+        """Save a transaction to the repository.
+        
+        Args:
+            transaction: The transaction to save
+        """
+        pass
+    
+    @abstractmethod
+    async def get(self, transaction_id: TransactionId) -> Optional[Transaction]:
+        """Get a transaction by ID.
+        
+        Args:
+            transaction_id: The transaction ID
+            
+        Returns:
+            The transaction if found, None otherwise
+        """
+        pass
+    
+    @abstractmethod
+    async def find_by_currency(self, currency: str, limit: Optional[int] = None) -> List[Transaction]:
+        """Find transactions by currency.
+        
+        Args:
+            currency: The currency code
+            limit: Maximum number of transactions to return
+            
+        Returns:
+            List of transactions for the currency
+        """
+        pass
+    
+    @abstractmethod
+    async def find_by_type(self, transaction_type: TransactionType, limit: Optional[int] = None) -> List[Transaction]:
+        """Find transactions by type.
+        
+        Args:
+            transaction_type: The transaction type
+            limit: Maximum number of transactions to return
+            
+        Returns:
+            List of transactions of the given type
+        """
+        pass
+    
+    @abstractmethod
+    async def find_by_reference(self, reference_id: str) -> List[Transaction]:
+        """Find transactions by reference ID.
+        
+        Args:
+            reference_id: The reference ID to filter by
+            
+        Returns:
+            List of transactions with the given reference ID
+        """
+        pass
+    
+    @abstractmethod
+    async def get_recent(self, limit: int = 10) -> List[Transaction]:
+        """Get recent transactions.
+        
+        Args:
+            limit: Maximum number of transactions to return
+            
+        Returns:
+            List of recent transactions, ordered by timestamp descending
+        """
+        pass
+
+
+class TradingLedgerRepository(ABC):
+    """Abstract repository interface for trading ledger."""
+    
+    @abstractmethod
+    async def save(self, ledger: TradingLedger) -> None:
+        """Save a trading ledger to the repository.
+        
+        Args:
+            ledger: The trading ledger to save
+        """
+        pass
+    
+    @abstractmethod
+    async def get(self) -> Optional[TradingLedger]:
+        """Get the current trading ledger.
+        
+        Returns:
+            The trading ledger if found, None otherwise
+        """
+        pass
+    
+    @abstractmethod
+    async def initialize_new(self) -> TradingLedger:
+        """Initialize a new trading ledger.
+        
+        Returns:
+            New trading ledger instance
         """
         pass

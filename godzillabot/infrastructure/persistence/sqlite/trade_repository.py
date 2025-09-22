@@ -97,6 +97,16 @@ class SQLiteTradeRepository(TradeRepository):
         rows = await self._db.fetchall(query, (limit,))
         return [self._row_to_trade(row) for row in rows]
     
+    async def get_all(self) -> List[Trade]:
+        """Get all trades."""
+        query = """
+            SELECT * FROM trades 
+            ORDER BY created_at DESC
+        """
+        
+        rows = await self._db.fetchall(query)
+        return [self._row_to_trade(row) for row in rows]
+    
     async def update(self, trade: Trade) -> None:
         """Update an existing trade."""
         # Check if trade exists

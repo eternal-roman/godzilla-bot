@@ -186,7 +186,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                     current_value=detail.current_value,
                     cost_basis=detail.total_invested,
                     unrealized_pnl=detail.pnl_usd,
-                    unrealized_pnl_percentage=Percentage(float(detail.pnl_percentage)),
+                    unrealized_pnl_percentage=Percentage(float(detail.pnl_percentage), allow_extended_range=True),
                     is_profitable=detail.pnl_usd.amount >= 0,
                     confidence_score=detail.confidence_score,
                     cost_basis_method=detail.cost_basis_method
