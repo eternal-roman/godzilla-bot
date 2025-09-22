@@ -25,11 +25,7 @@ from godzillabot.application.use_cases.monitor_positions import (
 from godzillabot.application.commands.place_trade import PlaceTradeCommand
 from godzillabot.application.commands.close_position import ClosePositionCommand
 from godzillabot.application.commands.base import CommandBus
-from godzillabot.application.queries.portfolio_status import GetPortfolioStatusQuery
-from godzillabot.application.queries.portfolio_cost_basis import (
-    GetPortfolioStatusWithCostBasisQuery,
-    GetPortfolioStatusWithCostBasisQueryHandler
-)
+from godzillabot.application.queries.portfolio_status import PortfolioQuery, PortfolioHandler
 from godzillabot.application.queries.base import QueryBus
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from godzillabot.infrastructure.logging import (
@@ -80,7 +76,7 @@ class TradingCycleOrchestrator:
         ai_service,  # AI service for trading decisions
         exchange_service,  # Exchange service for market data  
         market_data_repo,  # Market data repository
-        portfolio_handler: Optional[GetPortfolioStatusWithCostBasisQueryHandler] = None,
+        portfolio_handler: Optional[PortfolioHandler] = None,
         config: Optional[TradingCycleConfig] = None,
         enhanced_data_service: Optional[EnhancedMarketDataService] = None,
         multi_stage_ai: Optional[MultiStageAIOrchestrator] = None
@@ -412,8 +408,36 @@ class TradingCycleOrchestrator:
             # State transition to EVALUATING_DECISION handled by _evaluate_and_execute
             
         except Exception as e:
+            # Log the actual error for investigation
             self._dual_logger.log_error("ai_decision", str(e), "ai_service")
-            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, f"AI decision error: {str(e)}, monitoring positions")
+            
+            # Create a proper fallback decision instead of leaving None
+            fallback_decision = {
+                'action': 'HOLD',
+                'confidence': 0.0,
+                'reasoning': f"Failed to get AI decision: {str(e)}",
+                'pair': self._settings.trading.pairs[0] if self._settings.trading.pairs else 'BTC/USD',
+                'risk_assessment': 'high',
+                'decision_id': f"fallback_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+            }
+            
+            # Store fallback decision and update timestamp
+            self._context.ai_decision = fallback_decision
+            self._context.last_ai_decision = datetime.now()
+            
+            # Log fallback decision
+            self._dual_logger.console.info(
+                f"{Colors.WARNING}[HOLD]{Colors.RESET} Action: HOLD | Confidence: 0.0%"
+            )
+            self._dual_logger.console.info(
+                f"  • Target: {fallback_decision['pair']}"
+            )
+            self._dual_logger.console.info(
+                f"  • Reasoning: {fallback_decision['reasoning'][:100]}{'...' if len(fallback_decision['reasoning']) > 100 else ''}"
+            )
+            
+            # Continue to evaluation rather than jumping to monitoring
+            # This allows the system to properly evaluate the fallback decision
     
     async def _evaluate_and_execute(self) -> None:
         """Trade evaluation and execution."""
@@ -561,14 +585,16 @@ class TradingCycleOrchestrator:
     async def _get_portfolio_status(self):
         """Get portfolio status with accurate cost basis."""
         if self._portfolio_handler:
-            query = GetPortfolioStatusWithCostBasisQuery(
+            from godzillabot.application.queries.portfolio_status import PortfolioQuery
+            query = PortfolioQuery(
                 include_closed_positions=False,
                 base_currency="USD"
             )
             return await self._portfolio_handler.handle(query)
         else:
             # Fallback to regular portfolio status
-            query = GetPortfolioStatusQuery(
+            from godzillabot.application.queries.portfolio_status import PortfolioQuery
+            query = PortfolioQuery(
                 include_closed_positions=False,
                 base_currency="USD"
             )

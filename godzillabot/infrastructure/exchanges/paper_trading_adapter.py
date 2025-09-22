@@ -21,26 +21,66 @@ class PaperTradingAdapter:
         self._real_exchange = real_exchange_adapter
         self._logger = StructuredLogger(__name__)
         
-        # Paper trading balances
-        self._paper_balances = {
-            'USD': 10000.0,
-            'BTC': 0.0,
-            'ADA': 0.0
-        }
+        # Paper trading balances - will be initialized from real exchange
+        self._paper_balances = {}
+        self._initialized_balances = False
         self._order_id_counter = 1000
         self._orders = []
         
         self._logger.info(
-            f"{Colors.SUCCESS}[Paper Trading]{Colors.RESET} Initialized with $10,000 USD (Live Market Data)"
+            f"{Colors.SUCCESS}[Paper Trading]{Colors.RESET} Initialized with Live Market Data (will sync real balances)"
         )
     
     async def initialize(self) -> None:
         """Initialize the adapter."""
         # Initialize the real exchange for market data
         await self._real_exchange.initialize()
+        
+        # Initialize balances from real exchange
+        await self._initialize_balances_from_real_exchange()
+        
         self._logger.info(
             f"{Colors.SUCCESS}[Paper Trading]{Colors.RESET} Using live Kraken market data"
         )
+    
+    async def _initialize_balances_from_real_exchange(self) -> None:
+        """Initialize paper trading balances from real Kraken account."""
+        try:
+            # Get real balances from Kraken
+            real_balances = await self._real_exchange.get_balance()
+            
+            # Copy real balances to paper trading (these will be modified for simulation)
+            self._paper_balances = real_balances.copy()
+            
+            # Ensure we have entries for common trading currencies
+            required_currencies = ['USD', 'BTC', 'ADA']
+            for currency in required_currencies:
+                if currency not in self._paper_balances:
+                    self._paper_balances[currency] = 0.0
+            
+            self._initialized_balances = True
+            
+            # Log real balance information
+            total_usd = sum(balance for currency, balance in self._paper_balances.items() if balance > 0)
+            non_zero_balances = {k: v for k, v in self._paper_balances.items() if v > 0}
+            
+            self._logger.info(
+                f"{Colors.SUCCESS}[Paper Trading]{Colors.RESET} "
+                f"Synced real Kraken balances: {non_zero_balances}"
+            )
+            
+        except Exception as e:
+            self._logger.warning(
+                f"{Colors.WARNING}[Paper Trading]{Colors.RESET} "
+                f"Failed to sync real balances: {e}. Using fallback balances."
+            )
+            # Fallback to basic balances if real balances can't be fetched
+            self._paper_balances = {
+                'USD': 10000.0,
+                'BTC': 0.0,
+                'ADA': 0.0
+            }
+            self._initialized_balances = True
     
     async def close(self) -> None:
         """Close the adapter."""
@@ -60,14 +100,18 @@ class PaperTradingAdapter:
         return await self._real_exchange.get_market_data(pair)
     
     async def get_balance(self, currency: Optional[str] = None) -> Dict[str, float]:
-        """Get paper trading balance.
+        """Get paper trading balance (initialized from real Kraken balances).
         
         Args:
             currency: Optional specific currency
             
         Returns:
-            Paper trading balance dictionary
+            Paper trading balance dictionary based on real Kraken balances
         """
+        # Ensure balances are initialized
+        if not self._initialized_balances:
+            await self._initialize_balances_from_real_exchange()
+        
         # Ensure all required currencies exist
         required_currencies = ['USD', 'BTC', 'ADA']
         for curr in required_currencies:

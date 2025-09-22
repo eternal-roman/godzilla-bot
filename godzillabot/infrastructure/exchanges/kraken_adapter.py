@@ -172,11 +172,14 @@ class KrakenExchangeAdapter:
                 if balance_info > 0:
                     base_asset, suffix = KrakenAssetMapper.parse_balance_asset(asset)
                     
-                    # Aggregate tradeable balances
-                    if suffix in ['', 'F', 'M', 'B']:
-                        if base_asset not in result:
-                            result[base_asset] = 0.0
-                        result[base_asset] += float(balance_info)
+                    # Include all asset types: tradeable, staked, and others
+                    if suffix in ['', 'F', 'M', 'B', 'S']:  # Added 'S' for staked assets
+                        # For staked assets, use a special key to distinguish them
+                        asset_key = f"{base_asset}.STAKED" if suffix == 'S' else base_asset
+                        
+                        if asset_key not in result:
+                            result[asset_key] = 0.0
+                        result[asset_key] += float(balance_info)
             
             if currency:
                 return {currency: result.get(currency, 0.0)}
