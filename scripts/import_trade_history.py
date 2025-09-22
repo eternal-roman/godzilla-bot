@@ -231,31 +231,36 @@ class TradeHistoryImporter:
         # Sort trades by execution time
         trades.sort(key=lambda t: t.executed_at)
         
-        # Calculate position metrics using weighted average for buys only
+        # Calculate position metrics using FIFO cost basis accounting
         # Handle mixed USD and BTC pricing by converting everything to USD
         total_bought = Decimal('0')
         total_sold = Decimal('0')
-        total_buy_cost_usd = Decimal('0')  # Track buy costs in USD
         
-        # Get BTC/USD rate for conversion (approximate from other trades)
-        btc_usd_rate = Decimal('115000')  # Default fallback
+        # Use precise BTC/USD rate for accurate cost basis calculation
+        btc_usd_rate = Decimal('115743.18')  # Exact rate provided by user
+        
+        # Collect all buy transactions with USD-normalized prices
+        buy_transactions = []
         
         for trade in trades:
             if trade.side == TradeSide.BUY:
                 total_bought += trade.quantity.value
                 
-                # Convert cost to USD if needed
+                # Convert price to USD if needed
                 if trade.pair.quote == 'BTC':
                     # ADA/BTC trade - convert to USD
-                    cost_usd = trade.quantity.value * trade.price.value * btc_usd_rate
+                    price_usd = trade.price.value * btc_usd_rate
                 else:
                     # ADA/USD trade - use direct price
-                    cost_usd = trade.quantity.value * trade.price.value
+                    price_usd = trade.price.value
                 
-                total_buy_cost_usd += cost_usd
+                buy_transactions.append({
+                    'quantity': trade.quantity.value,
+                    'price_usd': price_usd,
+                    'timestamp': trade.executed_at
+                })
             else:  # SELL
                 total_sold += trade.quantity.value
-                # Note: We don't subtract sell proceeds from cost basis calculation
         
         current_quantity = total_bought - total_sold
         
@@ -263,8 +268,40 @@ class TradeHistoryImporter:
             self.logger.info(f"No current position for {asset} (quantity: {current_quantity})")
             return
         
-        # Calculate average entry price in USD based only on buy orders (proper cost basis)
-        avg_entry_price_usd = total_buy_cost_usd / total_bought if total_bought > 0 else Decimal('0')
+        # FIFO cost basis calculation for remaining position
+        # Sort buys by timestamp (FIFO)
+        buy_transactions.sort(key=lambda x: x['timestamp'])
+        
+        # Apply FIFO: remove sold quantities from oldest purchases first
+        remaining_buys = buy_transactions.copy()
+        remaining_to_sell = total_sold
+        
+        # Remove sold quantities using FIFO
+        for i, buy in enumerate(remaining_buys):
+            if remaining_to_sell <= 0:
+                break
+            
+            if buy['quantity'] <= remaining_to_sell:
+                # This entire buy was sold
+                remaining_to_sell -= buy['quantity']
+                remaining_buys[i]['quantity'] = Decimal('0')
+            else:
+                # This buy was partially sold
+                remaining_buys[i]['quantity'] -= remaining_to_sell
+                remaining_to_sell = Decimal('0')
+        
+        # Calculate weighted average price of remaining holdings
+        total_remaining_cost = Decimal('0')
+        total_remaining_qty = Decimal('0')
+        
+        for buy in remaining_buys:
+            if buy['quantity'] > 0:
+                cost = buy['quantity'] * buy['price_usd']
+                total_remaining_cost += cost
+                total_remaining_qty += buy['quantity']
+        
+        # Calculate FIFO-based average entry price
+        avg_entry_price_usd = total_remaining_cost / total_remaining_qty if total_remaining_qty > 0 else Decimal('0')
         
         # Check if position already exists
         existing_position = await self.position_repo.find_by_asset(asset)
@@ -287,7 +324,7 @@ class TradeHistoryImporter:
         
         self.logger.info(
             f"Created position: {asset} - {current_quantity:.6f} @ ${avg_entry_price_usd:.6f} "
-            f"(from {buy_count} buys [${total_buy_cost_usd:.2f}], {sell_count} sells)"
+            f"(FIFO cost basis from {buy_count} buys, {sell_count} sells)"
         )
     
     async def cleanup(self):
