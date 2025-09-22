@@ -24,7 +24,7 @@ if sys.platform == "win32":
 # Add the project root to Python path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from godzillabot.presentation.console.app import main
+# Console app now imported inline to avoid argument parsing conflicts
 from godzillabot.shared.constants import Colors
 import asyncio
 
@@ -37,13 +37,43 @@ def signal_handler(sig, frame):
 
 async def main_with_boot_validation():
     """Main entry point with boot validation."""
-    # Parse mode from command line arguments
-    mode = "dry_run"
-    if len(sys.argv) > 1 and sys.argv[1] in ["live", "dry_run", "backtest"]:
-        mode = sys.argv[1]
+    import argparse
+    
+    # Parse command line arguments properly
+    parser = argparse.ArgumentParser(description="GodzillaBot - Crypto Trading Bot")
+    parser.add_argument(
+        "--mode",
+        choices=["live", "dry_run", "backtest"],
+        default="dry_run",
+        help="Trading mode"
+    )
+    parser.add_argument(
+        "--config",
+        default="config.json",
+        help="Path to configuration file"
+    )
+    parser.add_argument(
+        "--log-level",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        default="INFO",
+        help="Logging level"
+    )
+    parser.add_argument(
+        "--skip-boot",
+        action="store_true",
+        help="Skip boot validation"
+    )
+    
+    # Handle legacy positional mode argument
+    if len(sys.argv) > 1 and sys.argv[1] in ["live", "dry_run", "backtest"] and not sys.argv[1].startswith('--'):
+        # Convert positional mode to --mode flag for compatibility
+        sys.argv = [sys.argv[0], '--mode', sys.argv[1]] + sys.argv[2:]
+    
+    args = parser.parse_args()
+    mode = args.mode
     
     # Run boot validation first (unless --skip-boot flag is provided)
-    if "--skip-boot" not in sys.argv:
+    if not args.skip_boot:
         print(f"{Colors.INFO}[Boot]{Colors.RESET} Running system validation...")
         
         try:
@@ -66,7 +96,40 @@ async def main_with_boot_validation():
             print(f"{Colors.INFO}[Boot]{Colors.RESET} Continuing with startup (use --skip-boot to disable validation)")
     
     # Run the main application
-    await main()
+    from godzillabot.presentation.console.app import ConsoleApplication
+    from godzillabot.shared.config import ConfigLoader
+    from godzillabot.infrastructure.logging import setup_logging
+    
+    # Setup logging
+    setup_logging(level=args.log_level)
+    
+    # Load configuration
+    config_loader = ConfigLoader()
+    settings = config_loader.load_from_file(args.config)
+    
+    # Validate configuration
+    config_loader.validate(settings)
+    
+    # Create and run application
+    app = ConsoleApplication(settings, mode=args.mode)
+    
+    try:
+        await app.initialize()
+        await app.run()
+    except KeyboardInterrupt:
+        # Immediate exit on Ctrl+C - don't hang in shutdown
+        print(f"\n{Colors.WARNING}[Interrupted]{Colors.RESET} Stopping GodzillaBot...")
+        await app.shutdown()
+        return
+    except Exception as e:
+        print(f"{Colors.ERROR}[Fatal]{Colors.RESET} {e}")
+        import traceback
+        traceback.print_exc()
+        await app.shutdown()
+        os._exit(1)
+    finally:
+        # Ensure cleanup even on normal exit
+        await app.shutdown()
 
 
 if __name__ == "__main__":

@@ -370,13 +370,10 @@ async def managed_kraken_adapter(api_key: str, api_secret: str, suppress_warning
             yield adapter
             
     except Exception as e:
-        # Log but don't re-raise initialization errors in cleanup context
+        # Log and re-raise initialization errors
         import logging
         logging.getLogger(__name__).warning(f"Kraken adapter error: {e}")
-        if adapter:
-            yield adapter  # Still yield if adapter was created
-        else:
-            raise  # Re-raise if we couldn't even create the adapter
+        raise  # Always re-raise to prevent invalid generator state
     finally:
         if adapter:
             try:

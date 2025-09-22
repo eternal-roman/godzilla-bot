@@ -11,7 +11,7 @@ from godzillabot.shared.constants import Colors
 from godzillabot.shared.container import create_integrated_container
 from godzillabot.infrastructure.logging import setup_logging, StructuredLogger
 from godzillabot.application.orchestration import TradingCycleOrchestrator, TradingCycleConfig
-from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
+from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from .displays import BannerDisplay, PortfolioDisplay, MarketDisplay, TradeDisplay
 from .commands import CommandParser, CommandHandler
@@ -382,6 +382,12 @@ class ConsoleApplication:
                 f"{Colors.INFO}[Info]{Colors.RESET} Type 'help' for available commands"
             )
             print()  # Visual separation
+            
+            # Show prompt immediately to indicate readiness
+            print(f"{Colors.SUCCESS}[Ready]{Colors.RESET} GodzillaBot is ready for commands.")
+            print(f"{Colors.INFO}[Commands]{Colors.RESET} Available: help, status, portfolio, trade, exit")
+            print()  # Visual separation
+            sys.stdout.flush()  # Ensure output appears immediately
             
             # Start command loop
             await self._run_command_loop()

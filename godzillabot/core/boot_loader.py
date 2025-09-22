@@ -234,7 +234,7 @@ class GodzillaBotBootLoader:
     
     async def _validate_database(self) -> None:
         """Validate database connectivity and operations."""
-        from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
+        from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
         
         # Test database creation and initialization
         db = SQLiteDatabase("data/test_boot_validation.db")
@@ -416,8 +416,9 @@ class GodzillaBotBootLoader:
     async def _validate_repositories(self) -> None:
         """Validate repository layer."""
         from godzillabot.infrastructure.persistence.sqlite import (
-            SQLiteDatabase, SQLiteTradeRepository, SQLitePositionRepository, SQLiteMarketDataRepository
+            SQLiteTradeRepository, SQLitePositionRepository, SQLiteMarketDataRepository
         )
+        from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
         
         # Create test database
         db = SQLiteDatabase("data/test_boot_repositories.db")
@@ -460,7 +461,8 @@ class GodzillaBotBootLoader:
             AnalyzeMarketUseCase, ExecuteTradeUseCase, MonitorPositionsUseCase
         )
         from godzillabot.infrastructure.analysis import TechnicalAnalysisService
-        from godzillabot.infrastructure.persistence.sqlite import SQLiteMarketDataRepository, SQLiteDatabase
+        from godzillabot.infrastructure.persistence.sqlite import SQLiteMarketDataRepository
+        from godzillabot.infrastructure.persistence.sqlite.database import Database as SQLiteDatabase
         
         # Create minimal dependencies for testing
         db = SQLiteDatabase("data/test_boot_usecases.db")
