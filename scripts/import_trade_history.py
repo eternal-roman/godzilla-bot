@@ -90,6 +90,11 @@ class TradeHistoryImporter:
     def convert_to_domain_trade(self, kraken_trade: Dict[str, Any]) -> Trade:
         """Convert Kraken trade to domain Trade entity."""
         try:
+            # Debug: Print the first few trades to see the structure
+            if not hasattr(self, '_debug_printed'):
+                self.logger.info(f"DEBUG: Sample Kraken trade structure: {kraken_trade}")
+                self._debug_printed = True
+            
             # Parse trading pair
             symbol = kraken_trade['symbol']
             base, quote = symbol.split('/')
@@ -98,9 +103,23 @@ class TradeHistoryImporter:
             # Convert side
             side = TradeSide.BUY if kraken_trade['side'].lower() == 'buy' else TradeSide.SELL
             
-            # Extract values
+            # Extract values - handle different possible field names
             quantity = Quantity(Decimal(str(kraken_trade['amount'])))
-            price = Price(Decimal(str(kraken_trade['price'])))
+            
+            # Try different field names for price
+            price_value = None
+            for price_field in ['price', 'cost', 'avg', 'average']:
+                if price_field in kraken_trade and kraken_trade[price_field] is not None and kraken_trade[price_field] != 0:
+                    price_value = kraken_trade[price_field]
+                    self.logger.debug(f"Found price in field '{price_field}': {price_value}")
+                    break
+            
+            if price_value is None or price_value == 0:
+                # Log the problematic trade for debugging
+                self.logger.warning(f"No valid price found for trade {kraken_trade['id']} {kraken_trade['symbol']}: {kraken_trade}")
+                raise ValueError(f"No valid price field found in trade data for {kraken_trade['id']}")
+                
+            price = Price(Decimal(str(price_value)))
             
             # Calculate fees
             fee_info = kraken_trade.get('fee', {})
@@ -185,19 +204,18 @@ class TradeHistoryImporter:
         # Sort trades by execution time
         trades.sort(key=lambda t: t.executed_at)
         
-        # Calculate position metrics
+        # Calculate position metrics using weighted average for buys only
         total_bought = Decimal('0')
         total_sold = Decimal('0')
-        total_cost = Decimal('0')
+        total_buy_cost = Decimal('0')  # Only track buy costs for cost basis
         
         for trade in trades:
             if trade.side == TradeSide.BUY:
                 total_bought += trade.quantity.value
-                total_cost += trade.quantity.value * trade.price.value
+                total_buy_cost += trade.quantity.value * trade.price.value
             else:  # SELL
                 total_sold += trade.quantity.value
-                # For sells, subtract the cost (we received money)
-                total_cost -= trade.quantity.value * trade.price.value
+                # Note: We don't subtract sell proceeds from cost basis calculation
         
         current_quantity = total_bought - total_sold
         
@@ -205,8 +223,8 @@ class TradeHistoryImporter:
             self.logger.info(f"No current position for {asset} (quantity: {current_quantity})")
             return
         
-        # Calculate average entry price (fee-inclusive)
-        avg_entry_price = total_cost / total_bought if total_bought > 0 else Decimal('0')
+        # Calculate average entry price based only on buy orders (proper cost basis)
+        avg_entry_price = total_buy_cost / total_bought if total_bought > 0 else Decimal('0')
         
         # Check if position already exists
         existing_position = await self.position_repo.find_by_asset(asset)
@@ -224,10 +242,12 @@ class TradeHistoryImporter:
         
         await self.position_repo.save(position)
         
+        buy_count = len([t for t in trades if t.side == TradeSide.BUY])
+        sell_count = len([t for t in trades if t.side == TradeSide.SELL])
+        
         self.logger.info(
-            f"Created position: {asset} - {current_quantity:.6f} @ ${avg_entry_price:.4f} "
-            f"(from {len([t for t in trades if t.side == TradeSide.BUY])} buys, "
-            f"{len([t for t in trades if t.side == TradeSide.SELL])} sells)"
+            f"Created position: {asset} - {current_quantity:.6f} @ ${avg_entry_price:.6f} "
+            f"(from {buy_count} buys [${total_buy_cost:.2f}], {sell_count} sells)"
         )
     
     async def cleanup(self):
