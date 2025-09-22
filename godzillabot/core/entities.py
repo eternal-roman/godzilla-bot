@@ -179,6 +179,8 @@ class Position:
     realized_pnl: Optional[Money] = None
     stop_loss: Optional[Price] = None
     take_profit: Optional[Price] = None
+    created_at: Optional[datetime] = None
+    closed_at: Optional[datetime] = None
     
     @property
     def cost_basis(self) -> Money:
@@ -209,6 +211,48 @@ class Position:
         
         pnl_pct = (pnl.amount / cost_basis.amount) * 100
         return Percentage(pnl_pct)
+    
+    @property
+    def unrealized_pnl_percentage(self) -> Optional[Percentage]:
+        """Get cached unrealized P&L percentage (requires current price to be set)."""
+        # This is a property that position monitoring expects to exist
+        # It would be set by the monitoring system after calculating with current price
+        return getattr(self, '_unrealized_pnl_percentage', None)
+    
+    @unrealized_pnl_percentage.setter
+    def unrealized_pnl_percentage(self, value: Percentage) -> None:
+        """Set cached unrealized P&L percentage."""
+        self._unrealized_pnl_percentage = value
+    
+    @property
+    def unrealized_pnl(self) -> Optional[Money]:
+        """Get cached unrealized P&L (requires current price to be set)."""
+        return getattr(self, '_unrealized_pnl', None)
+    
+    @unrealized_pnl.setter
+    def unrealized_pnl(self, value: Money) -> None:
+        """Set cached unrealized P&L."""
+        self._unrealized_pnl = value
+    
+    @property
+    def current_price(self) -> Optional[Price]:
+        """Get cached current market price."""
+        return getattr(self, '_current_price', None)
+    
+    @current_price.setter
+    def current_price(self, value: Price) -> None:
+        """Set cached current market price."""
+        self._current_price = value
+    
+    @property
+    def current_value(self) -> Optional[Money]:
+        """Get cached current position value."""
+        return getattr(self, '_current_value', None)
+    
+    @current_value.setter
+    def current_value(self, value: Money) -> None:
+        """Set cached current position value."""
+        self._current_value = value
     
     def calculate_current_value(self, current_price: Price) -> Money:
         """Calculate current position value."""
