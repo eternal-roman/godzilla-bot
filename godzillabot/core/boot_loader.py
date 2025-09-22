@@ -593,7 +593,7 @@ class GodzillaBotBootLoader:
             ) as kraken_adapter:
                 # Create real portfolio query handler
                 from godzillabot.application.queries.portfolio_status import (
-                    GetPortfolioStatusQuery, GetPortfolioStatusQueryHandler
+                    PortfolioQuery, PortfolioHandler
                 )
                 from godzillabot.infrastructure.persistence.sqlite import SQLitePositionRepository
                 from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
@@ -619,14 +619,14 @@ class GodzillaBotBootLoader:
                     market_repo = ValidationMarketDataRepo()
                     
                     # Create portfolio handler
-                    portfolio_handler = GetPortfolioStatusQueryHandler(
+                    portfolio_handler = PortfolioHandler(
                         position_repo=position_repo,
                         market_data_repo=market_repo,
                         get_balance_fn=kraken_adapter.get_balance
                     )
                     
                     # Get real portfolio status (empty portfolio is fine for validation)
-                    query = GetPortfolioStatusQuery(include_closed_positions=False, base_currency="USD")
+                    query = PortfolioQuery(include_closed_positions=False, base_currency="USD")
                     portfolio_status = await portfolio_handler.handle(query)
                     
                 finally:
@@ -734,7 +734,7 @@ class GodzillaBotBootLoader:
                 ) as kraken_adapter:
                     # Create minimal portfolio handler for validation
                     from godzillabot.application.queries.portfolio_status import (
-                        GetPortfolioStatusQuery, GetPortfolioStatusQueryHandler
+                        PortfolioQuery, PortfolioHandler
                     )
                     from godzillabot.infrastructure.persistence.sqlite import SQLitePositionRepository
                     from godzillabot.infrastructure.persistence.sqlite.database import SQLiteDatabase
@@ -757,13 +757,13 @@ class GodzillaBotBootLoader:
                         
                         market_repo = ValidationMarketDataRepo()
                         
-                        portfolio_handler = GetPortfolioStatusQueryHandler(
+                        portfolio_handler = PortfolioHandler(
                             position_repo=position_repo,
                             market_data_repo=market_repo,
                             get_balance_fn=kraken_adapter.get_balance
                         )
                         
-                        query = GetPortfolioStatusQuery(include_closed_positions=False, base_currency="USD")
+                        query = PortfolioQuery(include_closed_positions=False, base_currency="USD")
                         portfolio_status = await portfolio_handler.handle(query)
                         
                     finally:

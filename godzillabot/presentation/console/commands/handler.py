@@ -10,7 +10,7 @@ from godzillabot.application.commands.base import CommandBus
 from godzillabot.application.queries.base import QueryBus
 from godzillabot.application.commands.place_trade import PlaceTradeCommand
 from godzillabot.application.commands.close_position import ClosePositionCommand
-from godzillabot.application.queries.portfolio_status import GetPortfolioStatusQuery
+from godzillabot.application.queries.portfolio_status import PortfolioQuery
 from godzillabot.application.queries.market_analysis import GetMarketAnalysisQuery
 from godzillabot.core.value_objects import TradingPair, Quantity, Price
 from godzillabot.core.enums import OrderType, OrderSide
@@ -95,7 +95,7 @@ class CommandHandler:
         """Handle portfolio command."""
         try:
             # Query portfolio status
-            query = GetPortfolioStatusQuery()
+            query = PortfolioQuery()
             portfolio = await self._query_bus.execute(query)
             
             # Display based on options

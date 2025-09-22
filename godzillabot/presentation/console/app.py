@@ -210,8 +210,8 @@ class ConsoleApplication:
             
             # Register query handlers
             from godzillabot.application.queries.portfolio_status import (
-                GetPortfolioStatusQuery,
-                GetPortfolioStatusQueryHandler
+                PortfolioQuery,
+                PortfolioHandler
             )
             from godzillabot.application.queries.market_analysis import (
                 GetMarketAnalysisQuery,
@@ -219,8 +219,8 @@ class ConsoleApplication:
             )
             
             query_bus.register(
-                GetPortfolioStatusQuery,
-                GetPortfolioStatusQueryHandler(
+                PortfolioQuery,
+                PortfolioHandler(
                     position_repo,
                     market_repo,
                     self._exchange_service.get_balance
@@ -258,8 +258,8 @@ class ConsoleApplication:
             except ImportError:
                 # Fall back to basic portfolio handler
                 query_bus.register(
-                    GetPortfolioStatusQuery,
-                    GetPortfolioStatusQueryHandler(
+                    PortfolioQuery,
+                    PortfolioHandler(
                         position_repo,
                         market_repo,
                         self._exchange_service.get_balance
