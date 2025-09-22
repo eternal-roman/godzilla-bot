@@ -201,19 +201,15 @@ class TradingCycleOrchestrator:
                         self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Starting market analysis")
                         await self._analyze_markets()
                         
-                        # Another visual partition
+                        # Visual partition
                         self._dual_logger.console.info("")
                         
-                        if self._should_request_ai_decision():
-                            self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Market analysis complete, requesting AI decision")
-                            await self._request_ai_decision()
-                            await self._evaluate_and_execute()
-                        else:
-                            # Log when AI decision is skipped due to timing
-                            time_since_last = datetime.now() - self._context.last_ai_decision if self._context.last_ai_decision else None
-                            if time_since_last:
-                                remaining_time = self._config.ai_decision_interval - time_since_last.total_seconds()
-                                self._dual_logger.console.info(f"[AI Decision] Skipping AI call - {remaining_time:.0f} seconds remaining until next decision window")
+                        # Always request AI decision after market analysis - this is the core of the trading cycle
+                        self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Market analysis complete, requesting AI decision")
+                        await self._request_ai_decision()
+                        
+                        # Wait for AI response and then evaluate/execute - cycle doesn't proceed until AI responds
+                        await self._evaluate_and_execute()
                         
                         # Visual partition before position monitoring
                         self._dual_logger.console.info("")
@@ -555,9 +551,7 @@ class TradingCycleOrchestrator:
                     
                     # Call the position monitoring use case for alerts
                     from godzillabot.application.use_cases.monitor_positions import PositionMonitoringRequest
-                    request = PositionMonitoringRequest(
-                        assets=[pos.asset for pos in portfolio_status.positions]
-                    )
+                    request = PositionMonitoringRequest()
                     alerts = await self._monitor_positions_use_case.execute(request)
                     
                     # Handle any alerts
@@ -631,18 +625,14 @@ class TradingCycleOrchestrator:
         return time_since_analysis.total_seconds() >= self._config.market_data_interval
     
     def _should_request_ai_decision(self) -> bool:
-        """Check if AI decision should be requested."""
-        if not self._context.last_ai_decision:
-            return True
-        
-        time_since_decision = datetime.now() - self._context.last_ai_decision  
-        return time_since_decision.total_seconds() >= self._config.ai_decision_interval
+        """AI decisions should happen every cycle after market analysis."""
+        return True  # Always request AI decision on every cycle with fresh market data
     
     async def _wait_for_next_cycle(self) -> None:
         """Wait before next cycle with appropriate interval."""
         # Use position monitoring interval as base (60 seconds)
-        # This allows regular position monitoring while respecting AI decision intervals
+        # Each cycle includes: market data → market analysis → AI decision → execution → position monitoring
         base_interval = self._config.position_monitoring_interval
         
-        self._dual_logger.console.info(f"\n[Wait] Next cycle in {base_interval} seconds...")
+        self._dual_logger.console.info(f"\n[Cycle] Next trading cycle in {base_interval} seconds...")
         await asyncio.sleep(base_interval)

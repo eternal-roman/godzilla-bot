@@ -333,6 +333,57 @@ class KrakenExchangeAdapter:
         except Exception as e:
             self._logger.error(f"Failed to fetch trading fees: {e}")
             raise
+    
+    async def get_trade_history(self, symbol: Optional[str] = None, since: Optional[int] = None, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Get historical trades from Kraken.
+        
+        Args:
+            symbol: Trading pair symbol (e.g., 'BTC/USD')
+            since: Timestamp to fetch trades since (optional)
+            limit: Maximum number of trades to fetch (optional)
+            
+        Returns:
+            List of trade dictionaries with CCXT standard format
+        """
+        self._ensure_initialized()
+        try:
+            # Fetch trades from Kraken
+            trades = await self._exchange.fetch_my_trades(symbol, since, limit)
+            
+            # Convert Kraken asset names to standard format
+            standardized_trades = []
+            for trade in trades:
+                # Extract symbol parts
+                if '/' in trade['symbol']:
+                    base, quote = trade['symbol'].split('/')
+                    base = KrakenAssetMapper.from_kraken(base)
+                    quote = KrakenAssetMapper.from_kraken(quote)
+                    standardized_symbol = f"{base}/{quote}"
+                else:
+                    standardized_symbol = trade['symbol']
+                
+                standardized_trade = {
+                    'id': trade['id'],
+                    'order': trade.get('order'),
+                    'symbol': standardized_symbol,
+                    'type': trade.get('type'),
+                    'side': trade['side'],
+                    'amount': trade['amount'],
+                    'price': trade['price'],
+                    'cost': trade['cost'],
+                    'fee': trade.get('fee', {}),
+                    'timestamp': trade['timestamp'],
+                    'datetime': trade['datetime'],
+                    'info': trade.get('info', {})
+                }
+                standardized_trades.append(standardized_trade)
+            
+            self._logger.info(f"{Colors.INFO}[Trade History]{Colors.RESET} Fetched {len(standardized_trades)} trades")
+            return standardized_trades
+            
+        except Exception as e:
+            self._logger.error(f"Failed to fetch trade history: {e}")
+            raise
 
 
 @asynccontextmanager

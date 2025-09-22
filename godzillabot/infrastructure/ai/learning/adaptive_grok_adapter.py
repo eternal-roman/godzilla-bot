@@ -13,20 +13,18 @@ from godzillabot.infrastructure.logging import StructuredLogger, LogContext, Dua
 from godzillabot.shared.constants import Colors
 from godzillabot.shared.trading_constants import TradingConstants
 from .decision_tracker import AIDecisionTracker
+from ..grok_adapter import GrokAIAdapter
 
 
-class AdaptiveGrokAIAdapter:
+class AdaptiveGrokAIAdapter(GrokAIAdapter):
     """Adaptive Grok AI adapter with advanced learning capabilities."""
-    
-    DEFAULT_MODEL = "grok-4-0709"
-    BASE_URL = "https://api.x.ai/v1"
     
     def __init__(
         self,
         api_key: str,
         trading_constants: TradingConstants,
         decision_tracker: AIDecisionTracker,
-        model: str = DEFAULT_MODEL,
+        model: str = "grok-4-0709",
         temperature: float = 0.0,
         max_tokens: int = 8192,
         base_timeout: int = 160,
@@ -44,20 +42,14 @@ class AdaptiveGrokAIAdapter:
             base_timeout: Base request timeout in seconds
             dual_logger: Optional dual logging adapter
         """
-        self._api_key = api_key
-        self._model = model
-        self._temperature = temperature
-        self._max_tokens = max_tokens
+        # Initialize parent GrokAIAdapter
+        super().__init__(api_key, model, temperature, max_tokens, base_timeout)
+        
+        # Add adaptive-specific attributes
         self._base_timeout = base_timeout
         self._constants = trading_constants
         self._decision_tracker = decision_tracker
         self._dual_logger = dual_logger
-        self._logger = StructuredLogger(__name__)
-        
-        self._headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json"
-        }
         
         # Adaptive timeout system for query complexity
         self._adaptive_timeout_enabled = True

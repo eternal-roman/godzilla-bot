@@ -256,7 +256,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 for cash_currency in cash_currencies:
                     cash_balance += balances.get(cash_currency, 0.0)
                 
-                self._logger.info(f"Total USD-equivalent cash balance: ${cash_balance:.2f}")
+                self._logger.info(f"Cash balance: ${cash_balance:.2f}")
                 return cash_balance
             else:
                 return balances.get(currency, 0.0)
@@ -359,22 +359,20 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                     self._logger.warning(f"No market data for {trading_asset}, skipping virtual position")
                     continue
                 
-                # Create position with staked indicator in the asset name if applicable
+                # Create position with base asset (not display name) for market data compatibility
                 is_staked = asset.endswith('.STAKED')
-                position_asset = f"{base_asset} (Staked)" if is_staked else asset
+                display_name = f"{base_asset} (Staked)" if is_staked else asset
                     
                 virtual_position = Position(
-                    id=f"virtual_{asset.replace('.STAKED', '_staked')}_{uuid.uuid4().hex[:8]}",
-                    asset=position_asset,
+                    asset=base_asset,  # Use base asset for market data lookup
                     quantity=Quantity(balance),
                     entry_price=entry_price,
-                    created_at=datetime.now(),
                     is_closed=False
                 )
                 
                 virtual_positions.append(virtual_position)
-                staked_info = " (STAKED - Not Available for Trading)" if is_staked else ""
-                self._logger.info(f"Created virtual position for {position_asset}: {balance} @ ${entry_price.value}{staked_info}")
+                staked_info = " (STAKED)" if is_staked else ""
+                self._logger.info(f"Virtual position: {display_name}: {balance} @ ${entry_price.value}{staked_info}")
                 
             except Exception as e:
                 self._logger.warning(f"Failed to create virtual position for {asset}: {e}")

@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""
+Import Historical Trade Data for Cost Basis Calculation
+
+This script fetches historical trades from Kraken and imports them into the bot's database
+to establish proper cost basis for existing holdings.
+"""
+
+import asyncio
+import sys
+import os
+from pathlib import Path
+from typing import List, Dict, Any
+from datetime import datetime
+from decimal import Decimal
+
+# Add project root to path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from godzillabot.infrastructure.exchanges.kraken_adapter import managed_kraken_adapter
+from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase, SQLiteTradeRepository, SQLitePositionRepository
+from godzillabot.core.entities import Trade, Position
+from godzillabot.core.value_objects import TradingPair, Price, Quantity, Money, TradeId
+from godzillabot.core.enums import OrderSide, OrderType, TradeStatus
+from godzillabot.infrastructure.logging import StructuredLogger
+from godzillabot.shared.constants import Colors
+
+class TradeHistoryImporter:
+    """Import historical trades and create position records."""
+    
+    def __init__(self):
+        self.logger = StructuredLogger(__name__)
+        self.db = None
+        self.trade_repo = None
+        self.position_repo = None
+        
+    async def initialize(self):
+        """Initialize database connections."""
+        self.db = SQLiteDatabase("data/godzillabot.db")
+        await self.db.initialize()
+        
+        self.trade_repo = SQLiteTradeRepository(self.db)
+        self.position_repo = SQLitePositionRepository(self.db)
+        
+    async def fetch_kraken_trades(self, api_key: str, api_secret: str) -> List[Dict[str, Any]]:
+        """Fetch all historical trades from Kraken."""
+        all_trades = []
+        
+        async with managed_kraken_adapter(api_key, api_secret) as exchange:
+            try:
+                # Fetch trades for major pairs
+                major_pairs = ['BTC/USD', 'ADA/USD', 'ADA/BTC', 'ETH/USD']
+                
+                for pair in major_pairs:
+                    try:
+                        self.logger.info(f"Fetching trades for {pair}...")
+                        trades = await exchange.get_trade_history(symbol=pair, limit=1000)
+                        
+                        if trades:
+                            all_trades.extend(trades)
+                            self.logger.info(f"Found {len(trades)} trades for {pair}")
+                        else:
+                            self.logger.info(f"No trades found for {pair}")
+                            
+                    except Exception as e:
+                        self.logger.warning(f"Failed to fetch trades for {pair}: {e}")
+                        continue
+                
+                # Also fetch trades without symbol filter to catch all pairs
+                try:
+                    self.logger.info("Fetching all trades...")
+                    all_symbol_trades = await exchange.get_trade_history(limit=1000)
+                    
+                    # Merge and deduplicate by trade ID
+                    existing_ids = {trade['id'] for trade in all_trades}
+                    for trade in all_symbol_trades:
+                        if trade['id'] not in existing_ids:
+                            all_trades.append(trade)
+                            
+                except Exception as e:
+                    self.logger.warning(f"Failed to fetch all trades: {e}")
+                
+                self.logger.info(f"Total unique trades fetched: {len(all_trades)}")
+                return all_trades
+                
+            except Exception as e:
+                self.logger.error(f"Failed to fetch trade history: {e}")
+                raise
+    
+    def convert_to_domain_trade(self, kraken_trade: Dict[str, Any]) -> Trade:
+        """Convert Kraken trade to domain Trade entity."""
+        try:
+            # Parse trading pair
+            symbol = kraken_trade['symbol']
+            base, quote = symbol.split('/')
+            pair = TradingPair(base, quote)
+            
+            # Convert side
+            side = OrderSide.BUY if kraken_trade['side'].lower() == 'buy' else OrderSide.SELL
+            
+            # Extract values
+            quantity = Quantity(Decimal(str(kraken_trade['amount'])))
+            price = Price(Decimal(str(kraken_trade['price'])))
+            
+            # Calculate fees
+            fee_info = kraken_trade.get('fee', {})
+            fee_amount = Decimal(str(fee_info.get('cost', 0)))
+            fee_currency = fee_info.get('currency', quote)
+            fee = Money(fee_amount, fee_currency)
+            
+            # Parse timestamp
+            timestamp = datetime.fromtimestamp(kraken_trade['timestamp'] / 1000)
+            
+            trade = Trade(
+                id=TradeId(kraken_trade['id']),
+                pair=pair,
+                side=side,
+                order_type=OrderType.MARKET,  # Assume market orders
+                quantity=quantity,
+                price=price,
+                fee=fee,
+                status=TradeStatus.FILLED,
+                created_at=timestamp,
+                executed_at=timestamp
+            )
+            
+            return trade
+            
+        except Exception as e:
+            self.logger.error(f"Failed to convert trade {kraken_trade.get('id', 'unknown')}: {e}")
+            raise
+    
+    async def import_trades(self, trades: List[Dict[str, Any]]):
+        """Import trades into database."""
+        imported_count = 0
+        skipped_count = 0
+        
+        for kraken_trade in trades:
+            try:
+                # Convert to domain entity
+                trade = self.convert_to_domain_trade(kraken_trade)
+                
+                # Check if trade already exists
+                existing_trade = await self.trade_repo.find_by_id(trade.id)
+                if existing_trade:
+                    skipped_count += 1
+                    continue
+                
+                # Save trade
+                await self.trade_repo.save(trade)
+                imported_count += 1
+                
+                self.logger.debug(f"Imported trade: {trade.side.value} {trade.quantity.value} {trade.pair.base} @ ${trade.price.value}")
+                
+            except Exception as e:
+                self.logger.error(f"Failed to import trade {kraken_trade.get('id', 'unknown')}: {e}")
+                continue
+        
+        self.logger.info(f"Import complete: {imported_count} new trades imported, {skipped_count} skipped (already exist)")
+    
+    async def create_positions_from_trades(self):
+        """Create position records from imported trades."""
+        self.logger.info("Creating position records from trades...")
+        
+        # Get all trades grouped by asset
+        all_trades = await self.trade_repo.get_all()
+        asset_trades = {}
+        
+        for trade in all_trades:
+            asset = trade.pair.base
+            if asset not in asset_trades:
+                asset_trades[asset] = []
+            asset_trades[asset].append(trade)
+        
+        for asset, trades in asset_trades.items():
+            try:
+                await self._create_position_for_asset(asset, trades)
+            except Exception as e:
+                self.logger.error(f"Failed to create position for {asset}: {e}")
+    
+    async def _create_position_for_asset(self, asset: str, trades: List[Trade]):
+        """Create position record for a specific asset."""
+        if not trades:
+            return
+        
+        # Sort trades by execution time
+        trades.sort(key=lambda t: t.executed_at)
+        
+        # Calculate position metrics
+        total_bought = Decimal('0')
+        total_sold = Decimal('0')
+        total_cost = Decimal('0')
+        
+        for trade in trades:
+            if trade.side == OrderSide.BUY:
+                total_bought += trade.quantity.value
+                total_cost += trade.quantity.value * trade.price.value + trade.fee.amount
+            else:  # SELL
+                total_sold += trade.quantity.value
+                # For sells, subtract the cost (we received money)
+                total_cost -= trade.quantity.value * trade.price.value - trade.fee.amount
+        
+        current_quantity = total_bought - total_sold
+        
+        if current_quantity <= 0:
+            self.logger.info(f"No current position for {asset} (quantity: {current_quantity})")
+            return
+        
+        # Calculate average entry price (fee-inclusive)
+        avg_entry_price = total_cost / total_bought if total_bought > 0 else Decimal('0')
+        
+        # Check if position already exists
+        existing_position = await self.position_repo.find_by_asset(asset)
+        if existing_position:
+            self.logger.info(f"Position for {asset} already exists, skipping")
+            return
+        
+        # Create position record
+        position = Position(
+            asset=asset,
+            quantity=Quantity(current_quantity),
+            entry_price=Price(avg_entry_price),
+            is_closed=False
+        )
+        
+        await self.position_repo.save(position)
+        
+        self.logger.info(
+            f"Created position: {asset} - {current_quantity:.6f} @ ${avg_entry_price:.4f} "
+            f"(from {len([t for t in trades if t.side == OrderSide.BUY])} buys, "
+            f"{len([t for t in trades if t.side == OrderSide.SELL])} sells)"
+        )
+    
+    async def cleanup(self):
+        """Cleanup resources."""
+        if self.db:
+            await self.db.close()
+
+async def main():
+    """Main function."""
+    print(f"{Colors.INFO}🔄 GodzillaBot Trade History Importer{Colors.RESET}")
+    print("=" * 60)
+    
+    # Load environment variables
+    from dotenv import load_dotenv
+    load_dotenv()
+    
+    api_key = os.getenv('KRAKEN_API_KEY')
+    secret = os.getenv('KRAKEN_SECRET_KEY')
+    
+    if not api_key or not secret:
+        print(f"{Colors.ERROR}❌ Kraken API credentials not found in environment{Colors.RESET}")
+        print("Please set KRAKEN_API_KEY and KRAKEN_SECRET_KEY in your .env file")
+        return
+    
+    importer = TradeHistoryImporter()
+    
+    try:
+        # Initialize
+        await importer.initialize()
+        
+        # Fetch trades from Kraken
+        print(f"{Colors.INFO}📊 Fetching trade history from Kraken...{Colors.RESET}")
+        trades = await importer.fetch_kraken_trades(api_key, secret)
+        
+        if not trades:
+            print(f"{Colors.WARNING}⚠️  No trades found{Colors.RESET}")
+            return
+        
+        # Import trades
+        print(f"{Colors.INFO}💾 Importing {len(trades)} trades...{Colors.RESET}")
+        await importer.import_trades(trades)
+        
+        # Create positions
+        print(f"{Colors.INFO}📍 Creating position records...{Colors.RESET}")
+        await importer.create_positions_from_trades()
+        
+        print(f"{Colors.SUCCESS}✅ Trade history import complete!{Colors.RESET}")
+        print(f"{Colors.INFO}💡 Run the portfolio query to see updated P&L calculations{Colors.RESET}")
+        
+    except Exception as e:
+        print(f"{Colors.ERROR}❌ Import failed: {e}{Colors.RESET}")
+        import traceback
+        traceback.print_exc()
+    
+    finally:
+        await importer.cleanup()
+
+if __name__ == "__main__":
+    asyncio.run(main())

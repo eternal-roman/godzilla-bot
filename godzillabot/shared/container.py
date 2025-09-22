@@ -1,6 +1,7 @@
 """Dependency injection container with all GodzillaBot features integrated."""
 
-from typing import Dict, Any, Type, TypeVar, Optional, Callable
+import asyncio
+from typing import Dict, Any, Type, TypeVar, Optional, Callable, List
 from decimal import Decimal
 from enum import Enum
 from dataclasses import dataclass
@@ -93,6 +94,7 @@ class DIContainer:
         self._singletons: Dict[Type, Any] = {}
         self._factories: Dict[Type, Callable[[], Any]] = {}
         self._transients: Dict[Type, Type] = {}
+        self._cleanup_hooks: List[Callable[[], Any]] = []
     
     def register_instance(self, interface: Type[T], instance: T) -> None:
         """Register a specific instance."""
@@ -206,6 +208,39 @@ class DIContainer:
         """Clear scoped instances (no-op for this simple implementation)."""
         # In a full implementation, this would clear scoped instances
         pass
+    
+    def add_cleanup_hook(self, cleanup_func: Callable[[], Any]) -> None:
+        """Add a cleanup function to be called during container disposal."""
+        self._cleanup_hooks.append(cleanup_func)
+    
+    async def dispose(self) -> None:
+        """Dispose of all managed resources and cleanup singletons."""
+        # Run cleanup hooks first
+        for cleanup_hook in self._cleanup_hooks:
+            try:
+                if asyncio.iscoroutinefunction(cleanup_hook):
+                    await cleanup_hook()
+                else:
+                    cleanup_hook()
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"Cleanup hook failed: {e}")
+        
+        # Close exchange services
+        for interface, instance in self._instances.items():
+            if hasattr(instance, 'close') and callable(getattr(instance, 'close')):
+                try:
+                    close_method = getattr(instance, 'close')
+                    if asyncio.iscoroutinefunction(close_method):
+                        await close_method()
+                    else:
+                        close_method()
+                except Exception as e:
+                    import logging
+                    logging.getLogger(__name__).warning(f"Failed to close {interface.__name__}: {e}")
+        
+        # Clear all instances
+        self._instances.clear()
 
 
 def create_integrated_container(config_file: str = "config.json", mode: str = "dry_run") -> DIContainer:
