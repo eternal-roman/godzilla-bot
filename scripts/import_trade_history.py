@@ -491,6 +491,78 @@ class TradeHistoryImporter:
                     f"Missing {expected_exchange_balance - float(current_quantity):.0f} ADA!"
                 )
     
+    async def verify_data_consistency(self):
+        """Verify that imported data matches expected balances and positions."""
+        try:
+            # Get all positions from database
+            positions = await self.position_repo.find_open_positions()
+            
+            print(f"\n{Colors.INFO}=== DATA CONSISTENCY VERIFICATION ==={Colors.RESET}")
+            
+            for position in positions:
+                asset = position.asset
+                db_quantity = float(position.quantity.value)
+                db_entry_price = float(position.entry_price.value)
+                
+                print(f"\n{Colors.WARNING}Asset: {asset}{Colors.RESET}")
+                print(f"  Database position: {db_quantity:.6f} {asset} @ ${db_entry_price:.6f}")
+                
+                # Calculate position from trades
+                trades = await self.trade_repo.get_all()
+                asset_trades = [t for t in trades if t.pair.base == asset]
+                
+                total_buys = sum(float(t.quantity.value) for t in asset_trades if t.side.value == 'BUY')
+                total_sells = sum(float(t.quantity.value) for t in asset_trades if t.side.value == 'SELL')
+                calculated_position = total_buys - total_sells
+                
+                print(f"  Calculated from trades: {calculated_position:.6f} {asset}")
+                print(f"    Total buys: {total_buys:.6f}")
+                print(f"    Total sells: {total_sells:.6f}")
+                
+                difference = abs(db_quantity - calculated_position)
+                print(f"  Difference: {difference:.6f} {asset}")
+                
+                # Group trades by trading pair for detailed analysis
+                pair_trades = {}
+                for trade in asset_trades:
+                    pair_key = f"{trade.pair.base}/{trade.pair.quote}"
+                    if pair_key not in pair_trades:
+                        pair_trades[pair_key] = {'buys': 0, 'sells': 0, 'count': 0}
+                    
+                    if trade.side.value == 'BUY':
+                        pair_trades[pair_key]['buys'] += float(trade.quantity.value)
+                    else:
+                        pair_trades[pair_key]['sells'] += float(trade.quantity.value)
+                    pair_trades[pair_key]['count'] += 1
+                
+                print(f"  Trades by pair:")
+                for pair, data in pair_trades.items():
+                    net = data['buys'] - data['sells']
+                    print(f"    {pair}: {data['count']} trades, {net:+.6f} {asset} net")
+                
+                # Status assessment
+                if difference < 0.000001:
+                    print(f"  {Colors.SUCCESS}✅ Position reconciles perfectly{Colors.RESET}")
+                elif difference < db_quantity * 0.01:  # Less than 1% difference
+                    print(f"  {Colors.WARNING}⚠️  Minor discrepancy (< 1%){Colors.RESET}")
+                else:
+                    print(f"  {Colors.ERROR}❌ Significant discrepancy detected{Colors.RESET}")
+                    print(f"     This suggests missing trades, staking rewards, or external transfers")
+                    
+                    # Calculate trade coverage percentage
+                    coverage = min(calculated_position / db_quantity, 1.0) if db_quantity > 0 else 0
+                    print(f"     Trade coverage: {coverage:.1%}")
+                    
+                    if coverage < 0.8:
+                        print(f"     {Colors.WARNING}⚠️  Low trade coverage - position likely includes external sources{Colors.RESET}")
+            
+            print(f"\n{Colors.INFO}=== VERIFICATION COMPLETE ==={Colors.RESET}\n")
+            
+        except Exception as e:
+            print(f"{Colors.ERROR}❌ Verification failed: {e}{Colors.RESET}")
+            import traceback
+            traceback.print_exc()
+
     async def cleanup(self):
         """Cleanup resources."""
         if self.db:
@@ -534,6 +606,10 @@ async def main():
         # Create positions
         print(f"{Colors.INFO}📍 Creating position records...{Colors.RESET}")
         await importer.create_positions_from_trades()
+        
+        # Verify data consistency
+        print(f"{Colors.INFO}🔍 Verifying data consistency...{Colors.RESET}")
+        await importer.verify_data_consistency()
         
         print(f"{Colors.SUCCESS}✅ Trade history import complete!{Colors.RESET}")
         print(f"{Colors.INFO}💡 Run the portfolio query to see updated P&L calculations{Colors.RESET}")
