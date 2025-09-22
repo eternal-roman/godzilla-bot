@@ -338,10 +338,31 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
             if asset in cash_currencies:
                 continue
                 
-            # Skip if already tracked as a position
+            # Check if already tracked as a position (handle staked assets)
             base_asset = asset.replace('.STAKED', '')  # Remove .STAKED suffix for comparison
             if base_asset in existing_assets:
-                continue
+                # For staked assets, update the existing position with the exchange balance
+                existing_position = next((pos for pos in existing_positions if pos.asset == base_asset), None)
+                if existing_position and asset.endswith('.STAKED'):
+                    balance_diff = abs(balance - float(existing_position.quantity.value))
+                    
+                    # If there's a significant difference, update the position with exchange balance
+                    if balance_diff > max(balance * 0.001, 1.0):
+                        self._logger.info(
+                            f"Updating {base_asset} position with staked balance: "
+                            f"Database={existing_position.quantity.value:.6f}, "
+                            f"Exchange (staked)={balance:.6f}"
+                        )
+                        # Update the existing position quantity with the exchange balance
+                        from godzillabot.core.value_objects import Quantity
+                        existing_position.quantity = Quantity(Decimal(str(balance)))
+                    continue
+                else:
+                    # Regular non-staked asset, only skip if balances match closely
+                    if existing_position:
+                        balance_diff = abs(balance - float(existing_position.quantity.value))
+                        if balance_diff < max(balance * 0.001, 1.0):
+                            continue
             
             # Create virtual position for this holding
             # Use current market price as entry price (since we don't have trade history)

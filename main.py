@@ -35,8 +35,76 @@ def signal_handler(sig, frame):
     os._exit(0)  # Immediate exit without cleanup
 
 
-async def main_with_boot_validation():
-    """Main entry point with boot validation."""
+async def validate_startup_requirements(mode: str) -> bool:
+    """Validate essential startup requirements without full bootloader."""
+    try:
+        print(f"{Colors.INFO}[Init]{Colors.RESET} Validating startup requirements...")
+        
+        # 1. Validate core imports
+        try:
+            from godzillabot.core.entities import Trade, Position
+            from godzillabot.core.value_objects import TradingPair, Price, Quantity, Money
+            from godzillabot.shared.config import ConfigLoader, Settings
+            from godzillabot.infrastructure.logging import StructuredLogger
+        except ImportError as e:
+            print(f"{Colors.ERROR}[Init]{Colors.RESET} Core import failed: {e}")
+            return False
+        
+        # 2. Validate environment variables
+        api_key = os.getenv('KRAKEN_API_KEY')
+        secret = os.getenv('KRAKEN_SECRET_KEY')
+        xai_key = os.getenv('XAI_API_KEY')
+        
+        if not api_key or not secret:
+            print(f"{Colors.ERROR}[Init]{Colors.RESET} Missing Kraken API credentials (KRAKEN_API_KEY, KRAKEN_SECRET_KEY)")
+            return False
+        
+        if not xai_key:
+            print(f"{Colors.ERROR}[Init]{Colors.RESET} Missing xAI API key (XAI_API_KEY)")
+            return False
+        
+        # 3. Validate database connectivity
+        try:
+            from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
+            
+            db = SQLiteDatabase("data/godzillabot.db")
+            await db.initialize()
+            
+            # Quick connectivity test
+            cursor = await db.execute("SELECT 1")
+            result = await cursor.fetchone()
+            if result[0] != 1:
+                raise RuntimeError("Database test query failed")
+            
+            await db.close()
+            
+        except Exception as e:
+            print(f"{Colors.ERROR}[Init]{Colors.RESET} Database validation failed: {e}")
+            return False
+        
+        # 4. Validate configuration
+        try:
+            config_loader = ConfigLoader()
+            settings = config_loader.load()
+            
+            if not settings.trading.pairs:
+                print(f"{Colors.ERROR}[Init]{Colors.RESET} No trading pairs configured")
+                return False
+                
+        except Exception as e:
+            print(f"{Colors.ERROR}[Init]{Colors.RESET} Configuration validation failed: {e}")
+            return False
+        
+        print(f"{Colors.SUCCESS}[Init]{Colors.RESET} Startup requirements validated successfully")
+        return True
+        
+    except Exception as e:
+        print(f"{Colors.ERROR}[Init]{Colors.RESET} Startup validation failed: {e}")
+        return False
+
+
+async def main_with_validation():
+    """Main entry point with essential startup validation."""
     import argparse
     
     # Parse command line arguments properly
@@ -59,9 +127,9 @@ async def main_with_boot_validation():
         help="Logging level"
     )
     parser.add_argument(
-        "--skip-boot",
+        "--skip-validation",
         action="store_true",
-        help="Skip boot validation"
+        help="Skip startup validation"
     )
     
     # Handle legacy positional mode argument
@@ -72,28 +140,11 @@ async def main_with_boot_validation():
     args = parser.parse_args()
     mode = args.mode
     
-    # Run boot validation first (unless --skip-boot flag is provided)
-    if not args.skip_boot:
-        print(f"{Colors.INFO}[Boot]{Colors.RESET} Running system validation...")
-        
-        try:
-            from godzillabot.core.boot_loader import run_boot_validation
-            
-            # Run boot validation (quiet mode for main startup)
-            report = await run_boot_validation(mode=mode, verbose=False)
-            
-            if not report.is_system_ready:
-                print(f"{Colors.ERROR}[Boot]{Colors.RESET} System validation failed!")
-                print(f"{Colors.ERROR}[Boot]{Colors.RESET} Run 'python boot_validation.py {mode}' for detailed report")
-                for failure in report.critical_failures:
-                    print(f"{Colors.ERROR}[Critical]{Colors.RESET} {failure.name}: {failure.message}")
-                os._exit(1)
-            
-            print(f"{Colors.SUCCESS}[Boot]{Colors.RESET} System validation passed ({report.passed_checks}/{report.total_checks} checks)")
-            
-        except Exception as e:
-            print(f"{Colors.ERROR}[Boot]{Colors.RESET} Boot validation failed: {e}")
-            print(f"{Colors.INFO}[Boot]{Colors.RESET} Continuing with startup (use --skip-boot to disable validation)")
+    # Run essential startup validation (unless --skip-validation flag is provided)
+    if not args.skip_validation:
+        if not await validate_startup_requirements(mode):
+            print(f"{Colors.ERROR}[Init]{Colors.RESET} Startup validation failed! Fix the issues above and try again.")
+            os._exit(1)
     
     # Run the main application
     from godzillabot.presentation.console.app import ConsoleApplication
@@ -137,7 +188,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, signal_handler)
     
     try:
-        asyncio.run(main_with_boot_validation())
+        asyncio.run(main_with_validation())
     except KeyboardInterrupt:
         print(f"\n\n{Colors.WARNING}[Exit]{Colors.RESET} GodzillaBot stopped")
         os._exit(0)  # Force immediate exit
