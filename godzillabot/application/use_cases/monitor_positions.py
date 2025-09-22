@@ -66,7 +66,7 @@ class MonitorPositionsUseCase:
         
         try:
             # Get all open positions
-            positions = await self._position_repo.find_by_status('OPEN')
+            positions = await self._position_repo.find_open_positions()
             
             for position in positions:
                 # Get current market price
