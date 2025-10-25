@@ -138,11 +138,7 @@ class TradingCycleOrchestrator:
         
         self._running = True
         
-        # Startup message with visual formatting
-        self._dual_logger.log_system_event(
-            "trading_cycle_startup",
-            "Trading Cycle starting with professional interface"
-        )
+        # Trading cycle will start with proper cycle numbering in _run_cycle()
         
         # Start the main cycle
         self._cycle_task = asyncio.create_task(self._run_cycle())
