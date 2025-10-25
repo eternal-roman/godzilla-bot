@@ -42,8 +42,9 @@ class DualLoggingAdapter:
         """Log trading cycle start with visual partitioning."""
         # Console: Clean user feedback
         self.console.info("")  # Visual separation
+        self.console.info("=" * 60)  # Top bar
         self.console.info(f"{Colors.SYSTEM}[Cycle {cycle_number}]{Colors.RESET} Starting trading cycle")
-        self.console.info("=" * 60)
+        self.console.info("=" * 60)  # Bottom bar
         
         # Background: Structured logging for analysis
         self._log_structured("cycle_started", {
@@ -99,8 +100,10 @@ class DualLoggingAdapter:
         order_type: str,
         status: str = "executed"
     ) -> None:
-        """Log trade execution with professional formatting."""
-        # Console: Clean user feedback
+        """Log trade execution with professional formatting and divider bar."""
+        # Console: Clean user feedback with divider
+        self.console.info("")  # Visual separation
+        self.console.info("─" * 60)  # Divider bar
         side_color = Colors.SUCCESS if side.upper() == 'BUY' else Colors.ERROR
         order_tag = f"[{side.upper()} | {order_type}]"
         
@@ -114,6 +117,8 @@ class DualLoggingAdapter:
                 f"{Colors.WARNING}{order_tag}{Colors.RESET} "
                 f"{status} - {volume:.8f} {pair}"
             )
+        
+        self.console.info("─" * 60)  # Bottom divider bar
         
         # Background: Structured logging for analysis
         self._log_structured("trade_executed", {
@@ -132,8 +137,10 @@ class DualLoggingAdapter:
         pair: Optional[str] = None,
         reasoning: Optional[str] = None
     ) -> None:
-        """Log AI decision with enhanced formatting."""
-        # Console: User-friendly decision display
+        """Log AI decision with enhanced formatting and divider bar."""
+        # Console: User-friendly decision display with divider
+        self.console.info("")  # Visual separation
+        self.console.info("─" * 60)  # Divider bar
         self.console.info(f"{Colors.INFO}[AI Decision]{Colors.RESET} Requesting trading decision...")
         
         # Decision display with action color coding
@@ -151,6 +158,8 @@ class DualLoggingAdapter:
         if reasoning:
             # Enhanced reasoning display with professional formatting
             self._display_reasoning(reasoning)
+        
+        self.console.info("─" * 60)  # Bottom divider bar
         
         # Background: Complete structured data  
         try:
@@ -219,8 +228,10 @@ class DualLoggingAdapter:
                         break
     
     def log_portfolio_update(self, total_value: float, pnl: float, positions: int) -> None:
-        """Log portfolio updates with clean formatting."""
-        # Console: Compact portfolio status
+        """Log portfolio updates with clean formatting and divider bar."""
+        # Console: Compact portfolio status with divider
+        self.console.info("")  # Visual separation
+        self.console.info("─" * 60)  # Divider bar
         pnl_color = Colors.SUCCESS if pnl >= 0 else Colors.ERROR
         pnl_sign = "+" if pnl >= 0 else ""
         
@@ -230,6 +241,7 @@ class DualLoggingAdapter:
             f"P&L: {pnl_color}{pnl_sign}${abs(pnl):,.2f}{Colors.RESET} | "
             f"Positions: {positions}"
         )
+        self.console.info("─" * 60)  # Bottom divider bar
         
         # Background: Detailed data
         self._log_structured("portfolio_updated", {
@@ -239,8 +251,11 @@ class DualLoggingAdapter:
         })
     
     def log_analysis_start(self, pair: str) -> None:
-        """Log analysis start with clean formatting."""
+        """Log analysis start with clean formatting and divider bar."""
+        self.console.info("")  # Visual separation
+        self.console.info("─" * 60)  # Divider bar
         self.console.info(f"{Colors.INFO}[Analysis]{Colors.RESET} Analyzing market conditions for {pair}...")
+        self.console.info("─" * 60)  # Bottom divider bar
         
         self._log_structured("analysis_started", {
             "pair": pair,
@@ -279,8 +294,10 @@ class DualLoggingAdapter:
         to_state: str,
         reason: str = ""
     ) -> None:
-        """Log workflow state transition with clean formatting."""
-        # Console: Clean workflow transition display
+        """Log workflow state transition with clean formatting and divider bar."""
+        # Console: Clean workflow transition display with divider
+        self.console.info("")  # Visual separation
+        self.console.info("─" * 60)  # Divider bar
         transition_arrow = "→"
         reason_text = f" | {reason}" if reason else ""
         
@@ -288,6 +305,7 @@ class DualLoggingAdapter:
             f"{Colors.INFO}[Workflow]{Colors.RESET} "
             f"{from_state} {transition_arrow} {to_state}{reason_text}"
         )
+        self.console.info("─" * 60)  # Bottom divider bar
         
         # Background: Structured workflow data
         self._log_structured("workflow_transition", {
