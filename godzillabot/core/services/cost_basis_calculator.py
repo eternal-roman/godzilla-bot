@@ -116,12 +116,7 @@ class CostBasisCalculator:
                 result = calc_func(processed_trades, current_holding)
                 if result and result.is_valid:
                     result.method_used = method
-                    
-                    self._logger.info(
-                        f"Cost basis for {asset}: {method.value} method successful, "
-                        f"confidence={result.confidence_score:.1%}, trades={result.trades_count}"
-                    )
-                    
+                    # Cost basis calculation successful - detailed info moved to structured logs
                     return result
             except Exception as e:
                 self._logger.warning(

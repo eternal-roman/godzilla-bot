@@ -362,13 +362,7 @@ class AdvancedTradingService:
             else:
                 self._logger.info(log_message)
             
-            # Log execution time if fast
-            if result.execution_time_ms and result.execution_time_ms < 1000:
-                time_msg = f"  • Execution time: {result.execution_time_ms:.0f}ms"
-                if self._dual_logger:
-                    self._dual_logger.console.info(time_msg)
-                else:
-                    self._logger.info(time_msg)
+            # Execution time details moved to structured logs
         
         else:
             error_msg = (

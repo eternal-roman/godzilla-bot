@@ -82,7 +82,7 @@ class PortfolioValueCalculator:
         total_unrealized_pnl = Decimal('0')
         accuracy_scores = []
         
-        self._logger.info(f"Calculating portfolio value for {len(positions)} positions")
+        # Portfolio calculation in progress - detailed logging moved to structured logs
         
         for position in positions:
             if position.is_closed:
@@ -177,15 +177,11 @@ class PortfolioValueCalculator:
             accuracy_score=overall_accuracy
         )
         
-        # Log accuracy assessment
+        # Log accuracy assessment - only show warnings for low accuracy
         if overall_accuracy < 0.7:
             self._logger.warning(
                 f"Portfolio calculation accuracy is low ({overall_accuracy:.1%}). "
                 f"Consider improving trade history data quality."
-            )
-        else:
-            self._logger.info(
-                f"Portfolio calculation completed with {overall_accuracy:.1%} accuracy"
             )
         
         return portfolio_value

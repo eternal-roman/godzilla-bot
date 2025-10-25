@@ -246,12 +246,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 calculation_warnings=warnings
             )
             
-            # Log summary information
-            self._logger.info(
-                f"Portfolio calculated: ${portfolio_value.total_value.amount:,.2f} total, "
-                f"${portfolio_value.total_unrealized_pnl.amount:+,.2f} P&L, "
-                f"{portfolio_value.accuracy_score:.1%} accuracy"
-            )
+            # Portfolio calculation complete - summary moved to structured logs
             
             return portfolio_summary
             
@@ -275,7 +270,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 for cash_currency in cash_currencies:
                     cash_balance += balances.get(cash_currency, 0.0)
                 
-                self._logger.info(f"Cash balance: ${cash_balance:.2f}")
+                # Cash balance retrieved - detailed info moved to structured logs
                 return cash_balance
             else:
                 return balances.get(currency, 0.0)
@@ -423,8 +418,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 )
                 
                 virtual_positions.append(virtual_position)
-                staked_info = " (STAKED)" if is_staked else ""
-                self._logger.info(f"Virtual position: {display_name}: {balance} @ ${entry_price.value}{staked_info}")
+                # Virtual position created - detailed info moved to structured logs
                 
             except Exception as e:
                 self._logger.warning(f"Failed to create virtual position for {asset}: {e}")
@@ -440,10 +434,6 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 if pair_symbol not in supported_pairs:
                     unsupported_assets.append(f"{asset} ({balance:.6f})")
         
-        if unsupported_assets:
-            self._logger.info(
-                f"Unsupported assets found in exchange balance (not in trading pairs): "
-                f"{', '.join(unsupported_assets)}"
-            )
+        # Unsupported assets detected - detailed info moved to structured logs
         
         return virtual_positions

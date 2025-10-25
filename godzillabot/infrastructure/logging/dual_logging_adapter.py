@@ -67,9 +67,9 @@ class DualLoggingAdapter:
     def log_market_data_fetch(self, pairs: list, success: bool = True) -> None:
         """Log market data fetch with clean formatting."""
         if success:
-            self.console.info(f"{Colors.INFO}[Market Data]{Colors.RESET} Fetched latest prices for {len(pairs)} pairs")
+            self.console.info(f"{Colors.INFO}[Market Data]{Colors.RESET} Updated {len(pairs)} pairs")
         else:
-            self.console.error(f"{Colors.ERROR}[Market Data]{Colors.RESET} Failed to fetch market data")
+            self.console.error(f"{Colors.ERROR}[Market Data]{Colors.RESET} Fetch failed")
         
         # Background logging
         self._log_structured("market_data_fetched", {

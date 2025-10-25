@@ -170,7 +170,6 @@ class AsyncEventBus:
     async def process_events(self) -> None:
         """Process events from the queue."""
         self._running = True
-        logger.info("[System] Event bus started processing events")
         
         try:
             while self._running:
@@ -276,7 +275,6 @@ class AsyncEventBus:
             self._shutdown_event.clear()
             self._running = True
             self._process_task = asyncio.create_task(self.process_events())
-            logger.info("[System] Event bus started")
     
     async def shutdown(self, timeout: float = 1.0) -> None:
         """Aggressively shutdown the event bus to prevent hanging.

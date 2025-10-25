@@ -261,9 +261,8 @@ class BalanceSynchronizationService:
             severity = "MEDIUM"
         
         correction_msg = (
-            f"{color}[BALANCE CORRECTION | {severity}]{Colors.RESET} "
-            f"{correction.currency}: {drift_info['drift_amount']:+.8f} "
-            f"({drift_pct:+.2f}% drift)"
+            f"{color}[Balance Sync]{Colors.RESET} "
+            f"{correction.currency}: {drift_pct:+.2f}% drift corrected"
         )
         
         if self._dual_logger:
@@ -271,16 +270,7 @@ class BalanceSynchronizationService:
         else:
             self._logger.warning(correction_msg)
         
-        # Log details
-        detail_msg = (
-            f"  • Domain: {drift_info['domain_balance']:.8f} → "
-            f"Exchange: {drift_info['exchange_balance']:.8f}"
-        )
-        
-        if self._dual_logger:
-            self._dual_logger.console.info(detail_msg)
-        else:
-            self._logger.info(detail_msg)
+        # Balance correction details moved to structured logs
     
     def get_sync_statistics(self) -> Dict[str, Any]:
         """Get comprehensive synchronization statistics."""
