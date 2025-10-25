@@ -262,7 +262,9 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     # Load configuration
     config_loader = ConfigLoader()
     try:
-        settings = config_loader.load_from_file(config_file)
+        # Load from file first, then merge with environment variables
+        file_settings = config_loader.load_from_file(config_file)
+        settings = config_loader.load()  # This merges file + env overrides
     except FileNotFoundError:
         settings = config_loader.load()  # Use defaults with env overrides
     

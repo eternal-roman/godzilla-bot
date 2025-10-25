@@ -44,7 +44,7 @@ class Database:
         # Create tables
         await self._create_tables()
         
-        logger.info(f"Database initialized at {self.db_path}")
+        logger.info(f"[System] Database initialized at {self.db_path}")
     
     async def _create_tables(self) -> None:
         """Create database tables."""

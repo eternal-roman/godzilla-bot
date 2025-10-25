@@ -102,7 +102,57 @@ class TradingConstants:
             'default': 0.15  # 15% for other assets
         })
         
-        self._logger.info(f"Trading constants initialized: {self.get_summary()}")
+        self._logger.info("Trading constants initialized:")
+        self._log_configuration_summary()
+    
+    def _log_configuration_summary(self) -> None:
+        """Log trading configuration in a clean, readable format."""
+        # Confidence thresholds
+        self._logger.info(f"  Confidence Thresholds:")
+        self._logger.info(f"    • Minimum: {self.min_confidence:.1%}")
+        self._logger.info(f"    • High: {self.high_confidence:.1%}")
+        self._logger.info(f"    • Very High: {self.very_high_confidence:.1%}")
+        self._logger.info(f"    • Emergency Exit: {self.emergency_exit_confidence:.1%}")
+        
+        # Position limits
+        self._logger.info(f"  Position Limits:")
+        self._logger.info(f"    • Max Position Size: {self.max_position_size:.1%}")
+        self._logger.info(f"    • Min Position Size: {self.min_position_size:.1%}")
+        self._logger.info(f"    • Max Total Allocation: {self.max_total_allocation:.1%}")
+        self._logger.info(f"    • Min Cash Reserve: {self.min_cash_reserve:.1%}")
+        
+        # Risk parameters
+        self._logger.info(f"  Risk Parameters:")
+        self._logger.info(f"    • Stop Loss: {self.stop_loss_pct:.1%}")
+        self._logger.info(f"    • Take Profit: {self.take_profit_pct:.1%}")
+        self._logger.info(f"    • Trailing Stop: {self.trailing_stop_pct:.1%}")
+        self._logger.info(f"    • Max Drawdown: {self.max_drawdown_pct:.1%}")
+        self._logger.info(f"    • Daily Loss Limit: {self.daily_loss_limit_pct:.1%}")
+        
+        # Timing intervals
+        self._logger.info(f"  Timing Intervals:")
+        self._logger.info(f"    • Market Data: {self.market_data_interval_sec}s ({self.market_data_interval_sec//60}m)")
+        self._logger.info(f"    • AI Decisions: {self.ai_decision_interval_sec}s ({self.ai_decision_interval_sec//60}m)")
+        self._logger.info(f"    • Position Monitoring: {self.position_monitoring_interval_sec}s")
+        self._logger.info(f"    • Balance Sync: {self.balance_sync_interval_sec}s ({self.balance_sync_interval_sec//60}m)")
+        
+        # Portfolio caps
+        self._logger.info(f"  Portfolio Caps:")
+        for asset, cap in self._portfolio_caps.items():
+            self._logger.info(f"    • {asset}: {cap:.1%}")
+        
+        # Trading configuration
+        self._logger.info(f"  Trading Configuration:")
+        self._logger.info(f"    • Mode: {self.get_trading_mode()}")
+        self._logger.info(f"    • Live Trading: {self.is_live_trading()}")
+        self._logger.info(f"    • Pairs: {', '.join(self.get_trading_pairs())}")
+        self._logger.info(f"    • Intervals: {', '.join(self.get_trading_intervals())}")
+        
+        # AI configuration
+        self._logger.info(f"  AI Configuration:")
+        self._logger.info(f"    • Model: {self.get_ai_model()}")
+        self._logger.info(f"    • Temperature: {self.get_ai_temperature()}")
+        self._logger.info(f"    • Timeout: {self.get_ai_timeout()}s")
     
     # Confidence threshold properties
     @property

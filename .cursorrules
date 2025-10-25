@@ -1,0 +1,110 @@
+# GodzillaBot Cursor Rules
+
+## Documentation Consolidation Rule
+
+**CRITICAL**: Maintain only TWO essential documentation files:
+
+1. **README.md** - Current/future operations, setup, usage, troubleshooting
+2. **RESEARCH_AND_INTEGRATION.md** - Research, architecture decisions, integration history
+
+**FORBIDDEN**: Creating multiple documentation files, status documents, implementation guides, or analysis reports.
+
+**CONSOLIDATION STRATEGY**:
+- All operational information → README.md
+- All research/architecture information → RESEARCH_AND_INTEGRATION.md
+- Delete any additional .md files immediately
+- Update existing files instead of creating new ones
+
+**ENFORCEMENT**: Before creating any new .md file, ask: "Can this be consolidated into README.md or RESEARCH_AND_INTEGRATION.md instead?"
+
+## File Naming Convention Standards
+
+**DEFAULT PREFERENCE**: snake_case for all file names (e.g., trading_bot.py, config_models.py, development_history.md)
+
+**EXCEPTIONS** - Follow established standards/best practices when required:
+- Python packages: Use lowercase with underscores (snake_case) - MATCHES preference
+- Configuration files: Follow tool conventions (e.g., requirements.txt, setup.py, pyproject.toml)
+- Documentation: snake_case preferred (development_history.md, setup_instructions.md)
+- Build/packaging files: Follow tool standards (Dockerfile, Makefile, but prefer snake_case when possible)
+- Web assets: snake_case preferred over kebab-case unless framework requires otherwise
+- Database files: snake_case preferred
+- Log files: snake_case preferred
+- Test files: test_*.py format (snake_case)
+
+**AVOID**: camelCase, PascalCase, kebab-case in file names unless specifically required by external tools/frameworks
+
+**RATIONALE**: Consistency, readability, compatibility across platforms, aligns with Python conventions
+
+**APPLICATION**: Apply to all new files and consider renaming existing files during refactoring when safe to do so (check for import dependencies first)
+
+## Core Development Principles
+
+**FOCUS**: Fix existing code, not just generate new files. New files should only be created if they are necessary and critical for good design.
+
+**TESTING PHILOSOPHY**: NEVER just fix the tests, fix the underlying bugs. With any bug you find, add it to the list of conditions and cases you will test. The goal is to find and fix the underlying bug, NOT find and fix the test bugs. IF test bugs exist, obviously fix those, but don't conflate the two.
+
+**NEVER** create a simpler "test file" and modify that test file to get a passing test; the test files are intended to uncover critical flaws in the underlying code, so you can fix the underlying problems in the code. The goal of writing a test file is not to get a passing test, absent fixing the underlying code.
+
+## Environment Variables
+
+**ALWAYS** use this pattern for environment variables:
+```python
+load_dotenv()
+
+api_key = os.getenv('KRAKEN_API_KEY')
+secret = os.getenv('KRAKEN_SECRET_KEY')
+```
+
+## Portfolio Display Format
+
+**ENSURE** all portfolio formats and displays read in this organization format moving forward:
+
+```
+CURRENT PORTFOLIO:
+PORTFOLIO VALUE: $32600.58 ($6364.18 cash)
+
+HOLDINGS BREAKDOWN:
+• ADA.F: 15639.071936 ($14244.1606 USD @ $0.9108)
+  └─ Cost Basis: $0.9265 | Total Invested: $14490.04
+  └─ Current Value: $14244.16 | P&L: -1.7% ($-245.88) ⚠️ BELOW COST BASIS
+• BTC.F: 0.102062 ($11992.2441 USD @ $117499.1000)
+  └─ Cost Basis: $117702.3064 | Total Invested: $12012.98
+  └─ Current Value: $11992.24 | P&L: -0.2% ($-20.74) ⚠️ BELOW COST BASIS
+
+UNREALIZED P&L: $-266.62 ⚠️ AT LOSS
+```
+
+## Cost Basis Accounting
+
+**CRITICAL**: Always use FIFO (First In, First Out) cost basis accounting for all position calculations. The system must apply FIFO methodology to determine the cost basis of remaining holdings after sells. When calculating position cost basis: 1) Sort all buy transactions chronologically by timestamp 2) Apply sells to oldest purchases first (FIFO) 3) Calculate weighted average price only on remaining holdings after FIFO allocation 4) This ensures accurate cost basis for tax compliance and portfolio tracking.
+
+## Compilation Path
+
+**USE** this path for compiling code to exe's: `"C:\Program Files (x86)\Inno Setup 6\Compil32.exe"`
+
+## Error Prevention
+
+**COMMON ERRORS TO AVOID**:
+- 'charmap' codec can't encode character '\u274c' in position 3: character maps to <undefined> 
+- Using unicode symbols when requested not to
+- Don't assume that because you see transactions with no current balance they are invalid, if they aren't held currently then we CAN assume the balances should be zero, but the goal is to build a full transaction history of all transactions which net out to the current balances, not merely solving for the current holdings excluding all others.
+
+## Architecture Standards
+
+**EXCHANGE ADAPTERS**: Standardized all exchange adapters to return CCXT-compliant order format. KEY CHANGE: Return 'average': execution_price for successful orders, None for failed/pending orders. REMOVED HACKS: Reverted all null checks since root cause is fixed - executed_price will now be properly set when status='closed'. PATTERN: Always ensure data contracts match between infrastructure adapters and application layer expectations.
+
+**KRAKEN INTEGRATION**: For Kraken orders: BUY orders require take_profit > limit_price (entry) and stop_loss < limit_price. SELL orders require take_profit < limit_price and stop_loss > limit_price. CCXT with Kraken uses STANDARD symbols (BTC/USD, ADA/USD, ADA/BTC), NOT the internal Kraken format (XXBTZUSD, ADAUSD, ADAXXBT). CCXT handles the conversion to internal Kraken symbols automatically.
+
+**BALANCE MANAGEMENT**: The system uses unified domain balance management through TradingLedger domain logic instead of scattered adapter-level balance tracking. Balance validation flows through domain ledger automatically syncs with exchange balances on startup.
+
+## Logging Standards
+
+**SYSTEM TAGS**: All initialization messages must use `[System]` tags with `Colors.SYSTEM` formatting (purple). Never use `[Init]` tags - they should be `[System]` tags.
+
+**COLOR STANDARDS**:
+- **System Messages**: Purple `[System]`
+- **Success/Profit**: Green `[Success]`
+- **Errors/Losses**: Red `[Error]`
+- **Warnings**: Yellow `[Warning]`
+- **Info**: Blue `[Info]`
+- **Cleanup**: Light Blue `[Cleanup]`

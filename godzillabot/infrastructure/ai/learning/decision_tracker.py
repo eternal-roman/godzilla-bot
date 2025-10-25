@@ -112,7 +112,7 @@ class AIDecisionTracker:
         decision: Dict[str, Any],
         market_context: Dict[str, Any],
         portfolio_context: Dict[str, Any],
-        model_used: str = "grok-4-0709"
+        model_used: str = "grok-4-fast-reasoning"
     ) -> str:
         """Log an AI decision for future correlation.
         

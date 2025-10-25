@@ -85,7 +85,7 @@ class AIConfig:
     """AI service configuration."""
     
     provider: str = "xai"
-    model: str = "grok-4-0709"
+    model: str = "grok-4-fast-reasoning"
     api_key: Optional[str] = None
     temperature: float = 0.0
     max_tokens: int = 8192

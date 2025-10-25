@@ -16,7 +16,7 @@ from godzillabot.shared.constants import Colors
 class GrokAIAdapter:
     """Adapter for xAI Grok4 API."""
     
-    DEFAULT_MODEL = "grok-4-0709"
+    DEFAULT_MODEL = "grok-4-fast-reasoning"
     BASE_URL = "https://api.x.ai/v1"
     
     def __init__(
@@ -31,7 +31,7 @@ class GrokAIAdapter:
         
         Args:
             api_key: xAI API key
-            model: Model to use (default: grok-4-0709)
+            model: Model to use (default: grok-4-fast-reasoning)
             temperature: Temperature for responses (0 = deterministic)
             max_tokens: Maximum tokens in response
             timeout: Request timeout in seconds

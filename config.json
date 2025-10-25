@@ -11,7 +11,7 @@
   },
   "ai": {
     "provider": "xai",
-    "model": "grok-4-0709",
+    "model": "grok-4-fast-reasoning",
     "temperature": 0,
     "max_tokens": 8192,
     "timeout": 30

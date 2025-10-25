@@ -59,12 +59,12 @@ class ConsoleApplication:
             )
             
             # Initialize event bus
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting event bus...")
+            self._logger.system("Starting event bus...")
             self._event_bus = AsyncEventBus()
             await self._event_bus.start()
             
             # Initialize database
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Initializing database...")
+            self._logger.system("Initializing database...")
             db_path = "data/godzillabot.db"  # Default database path
             self._database = SQLiteDatabase(db_path)
             await self._database.initialize()
@@ -81,7 +81,7 @@ class ConsoleApplication:
             market_repo = SQLiteMarketDataRepository(self._database)
             
             # Initialize exchange service - ALL modes use real Kraken
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to Kraken...")
+            self._logger.system("Connecting to Kraken...")
             
             from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
             from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
@@ -109,7 +109,7 @@ class ConsoleApplication:
             await self._exchange_service.initialize()
             
             # Initialize AI service - ALL modes use real Grok AI
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Connecting to Grok AI...")
+            self._logger.system("Connecting to Grok AI...")
             
             from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
             from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
@@ -296,7 +296,7 @@ class ConsoleApplication:
             )
             
             # Initialize orchestrator
-            self._logger.info(f"{Colors.INFO}[Init]{Colors.RESET} Starting trading orchestrator with enhanced AI...")
+            self._logger.system("Starting trading orchestrator with enhanced AI...")
             
             cycle_config = TradingCycleConfig(
                 market_data_interval=self._settings.trading.data_fetch_interval,

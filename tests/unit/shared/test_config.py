@@ -122,7 +122,7 @@ class TestAIConfig:
         config = AIConfig()
         
         assert config.provider == "xai"
-        assert config.model == "grok-4-0709"
+        assert config.model == "grok-4-fast-reasoning"
         assert config.temperature == 0.0
         assert config.max_tokens == 8192
         assert config.timeout == 30.0

@@ -24,7 +24,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
         api_key: str,
         trading_constants: TradingConstants,
         decision_tracker: AIDecisionTracker,
-        model: str = "grok-4-0709",
+        model: str = "grok-4-fast-reasoning",
         temperature: float = 0.0,
         max_tokens: int = 8192,
         base_timeout: int = 160,
@@ -36,7 +36,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
             api_key: xAI API key
             trading_constants: Trading constants for configuration access
             decision_tracker: Decision tracker for learning
-            model: Model to use (default: grok-4-0709)
+            model: Model to use (default: grok-4-fast-reasoning)
             temperature: Temperature for responses (0 = deterministic)
             max_tokens: Maximum tokens in response
             base_timeout: Base request timeout in seconds

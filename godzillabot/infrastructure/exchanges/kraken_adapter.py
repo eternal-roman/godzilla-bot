@@ -2,6 +2,8 @@
 
 import asyncio
 import warnings
+import time
+import threading
 from typing import Dict, Any, Optional, List
 from decimal import Decimal
 from datetime import datetime
@@ -61,6 +63,10 @@ class KrakenExchangeAdapter:
         
         # Suppress Kraken close warnings during cleanup
         self._suppress_warnings = True
+        
+        # Nonce management for API calls
+        self._nonce_lock = threading.Lock()
+        self._last_nonce = 0
     
     def _fix_base64_padding(self, secret: str) -> str:
         """Fix base64 padding for Kraken API secret.
@@ -81,6 +87,23 @@ class KrakenExchangeAdapter:
             
         return secret
     
+    def _generate_nonce(self) -> int:
+        """Generate a unique nonce for API requests.
+        
+        Returns:
+            Unique nonce timestamp in milliseconds
+        """
+        with self._nonce_lock:
+            # Get current timestamp in milliseconds
+            current_nonce = int(time.time() * 1000)
+            
+            # Ensure nonce is always increasing
+            if current_nonce <= self._last_nonce:
+                current_nonce = self._last_nonce + 1
+            
+            self._last_nonce = current_nonce
+            return current_nonce
+    
     async def initialize(self) -> None:
         """Initialize the exchange connection."""
         if self._initialized:
@@ -92,10 +115,12 @@ class KrakenExchangeAdapter:
                 'apiKey': self._api_key,
                 'secret': self._api_secret,
                 'enableRateLimit': True,
-                'rateLimit': 1000,
+                'rateLimit': 3000,  # Increased rate limit to 3 seconds
                 'options': {
                     'adjustForTimeDifference': True,
-                    'recvWindow': 10000
+                    'recvWindow': 10000,
+                    'nonce': self._generate_nonce,  # Custom nonce generator
+                    'timeDifference': 0  # Let CCXT handle time sync
                 }
             })
             
@@ -162,33 +187,69 @@ class KrakenExchangeAdapter:
             raise RuntimeError("Kraken adapter not initialized or already closed. Call initialize() first.")
     
     async def get_balance(self, currency: Optional[str] = None) -> Dict[str, float]:
-        """Get account balances."""
+        """Get account balances with exact precision and retry logic for nonce errors."""
         self._ensure_initialized()
-        try:
-            balances = await self._exchange.fetch_balance()
-            result = {}
-            
-            for asset, balance_info in balances['total'].items():
-                if balance_info > 0:
-                    base_asset, suffix = KrakenAssetMapper.parse_balance_asset(asset)
-                    
-                    # Include all asset types: tradeable, staked, and others
-                    if suffix in ['', 'F', 'M', 'B', 'S']:  # Added 'S' for staked assets
-                        # For staked assets, use a special key to distinguish them
-                        asset_key = f"{base_asset}.STAKED" if suffix == 'S' else base_asset
+        max_retries = 3
+        retry_delay = 1
+        
+        for attempt in range(max_retries):
+            try:
+                # Add delay between requests to prevent nonce conflicts
+                if attempt > 0:
+                    await asyncio.sleep(retry_delay * attempt)
+                
+                balances = await self._exchange.fetch_balance()
+                result = {}
+                
+                # Use the 'total' field which contains the actual balances
+                total_balances = balances.get('total', {})
+                
+                for asset, balance_amount in total_balances.items():
+                    if isinstance(balance_amount, (int, float)) and balance_amount > 0:
+                        # Convert Kraken asset names to standard format
+                        base_asset, suffix = KrakenAssetMapper.parse_balance_asset(asset)
                         
-                        if asset_key not in result:
-                            result[asset_key] = 0.0
-                        result[asset_key] += float(balance_info)
-            
-            if currency:
-                return {currency: result.get(currency, 0.0)}
-            
-            return result
-            
-        except Exception as e:
-            self._logger.error(f"Failed to fetch balance: {e}")
-            raise
+                        # Include all asset types: tradeable, staked, and others
+                        if suffix in ['', 'F', 'M', 'B', 'S']:  # Added 'S' for staked assets
+                            # For staked assets, use a special key to distinguish them
+                            asset_key = f"{base_asset}.STAKED" if suffix == 'S' else base_asset
+                            
+                            if asset_key not in result:
+                                result[asset_key] = 0.0
+                            result[asset_key] += float(balance_amount)
+                
+                # Log the exact balances for debugging
+                self._logger.debug(f"Raw Kraken balances: {total_balances}")
+                self._logger.debug(f"Processed balances: {result}")
+                
+                if currency:
+                    return {currency: result.get(currency, 0.0)}
+                
+                return result
+                
+            except Exception as e:
+                error_msg = str(e)
+                
+                # Check for nonce-related errors
+                if "Invalid nonce" in error_msg or "EAPI:Invalid nonce" in error_msg:
+                    self._logger.warning(f"Nonce error on attempt {attempt + 1}/{max_retries}: {e}")
+                    if attempt < max_retries - 1:
+                        # Wait longer and regenerate nonce
+                        await asyncio.sleep(retry_delay * (attempt + 1))
+                        # Force nonce regeneration by updating exchange options
+                        if self._exchange:
+                            self._exchange.options['nonce'] = self._generate_nonce
+                        continue
+                    else:
+                        self._logger.error(f"Failed to fetch balance after {max_retries} attempts: {e}")
+                        raise
+                else:
+                    # Non-nonce error, don't retry
+                    self._logger.error(f"Failed to fetch balance: {e}")
+                    raise
+        
+        # This should never be reached, but just in case
+        raise Exception("Unexpected error in balance fetch")
     
     async def get_market_data(self, pair: TradingPair) -> MarketData:
         """Get current market data for a trading pair."""
@@ -335,7 +396,7 @@ class KrakenExchangeAdapter:
             raise
     
     async def get_trade_history(self, symbol: Optional[str] = None, since: Optional[int] = None, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-        """Get historical trades from Kraken.
+        """Get historical trades from Kraken with retry logic for nonce errors.
         
         Args:
             symbol: Trading pair symbol (e.g., 'BTC/USD')
@@ -346,44 +407,72 @@ class KrakenExchangeAdapter:
             List of trade dictionaries with CCXT standard format
         """
         self._ensure_initialized()
-        try:
-            # Fetch trades from Kraken
-            trades = await self._exchange.fetch_my_trades(symbol, since, limit)
-            
-            # Convert Kraken asset names to standard format
-            standardized_trades = []
-            for trade in trades:
-                # Extract symbol parts
-                if '/' in trade['symbol']:
-                    base, quote = trade['symbol'].split('/')
-                    base = KrakenAssetMapper.from_kraken(base)
-                    quote = KrakenAssetMapper.from_kraken(quote)
-                    standardized_symbol = f"{base}/{quote}"
-                else:
-                    standardized_symbol = trade['symbol']
+        max_retries = 3
+        retry_delay = 2
+        
+        for attempt in range(max_retries):
+            try:
+                # Add delay between requests to prevent nonce conflicts
+                if attempt > 0:
+                    await asyncio.sleep(retry_delay * attempt)
                 
-                standardized_trade = {
-                    'id': trade['id'],
-                    'order': trade.get('order'),
-                    'symbol': standardized_symbol,
-                    'type': trade.get('type'),
-                    'side': trade['side'],
-                    'amount': trade['amount'],
-                    'price': trade['price'],
-                    'cost': trade['cost'],
-                    'fee': trade.get('fee', {}),
-                    'timestamp': trade['timestamp'],
-                    'datetime': trade['datetime'],
-                    'info': trade.get('info', {})
-                }
-                standardized_trades.append(standardized_trade)
-            
-            self._logger.info(f"{Colors.INFO}[Trade History]{Colors.RESET} Fetched {len(standardized_trades)} trades")
-            return standardized_trades
-            
-        except Exception as e:
-            self._logger.error(f"Failed to fetch trade history: {e}")
-            raise
+                # Fetch trades from Kraken
+                trades = await self._exchange.fetch_my_trades(symbol, since, limit)
+                
+                # Convert Kraken asset names to standard format
+                standardized_trades = []
+                for trade in trades:
+                    # Extract symbol parts
+                    if '/' in trade['symbol']:
+                        base, quote = trade['symbol'].split('/')
+                        base = KrakenAssetMapper.from_kraken(base)
+                        quote = KrakenAssetMapper.from_kraken(quote)
+                        standardized_symbol = f"{base}/{quote}"
+                    else:
+                        standardized_symbol = trade['symbol']
+                    
+                    standardized_trade = {
+                        'id': trade['id'],
+                        'order': trade.get('order'),
+                        'symbol': standardized_symbol,
+                        'type': trade.get('type'),
+                        'side': trade['side'],
+                        'amount': trade['amount'],
+                        'price': trade['price'],
+                        'cost': trade['cost'],
+                        'fee': trade.get('fee', {}),
+                        'timestamp': trade['timestamp'],
+                        'datetime': trade['datetime'],
+                        'info': trade.get('info', {})
+                    }
+                    standardized_trades.append(standardized_trade)
+                
+                self._logger.info(f"{Colors.INFO}[Trade History]{Colors.RESET} Fetched {len(standardized_trades)} trades")
+                return standardized_trades
+                
+            except Exception as e:
+                error_msg = str(e)
+                
+                # Check for nonce-related errors
+                if "Invalid nonce" in error_msg or "EAPI:Invalid nonce" in error_msg:
+                    self._logger.warning(f"Nonce error on attempt {attempt + 1}/{max_retries}: {e}")
+                    if attempt < max_retries - 1:
+                        # Wait longer and regenerate nonce
+                        await asyncio.sleep(retry_delay * (attempt + 1))
+                        # Force nonce regeneration by updating exchange options
+                        if self._exchange:
+                            self._exchange.options['nonce'] = self._generate_nonce
+                        continue
+                    else:
+                        self._logger.error(f"Failed to fetch trade history after {max_retries} attempts: {e}")
+                        raise
+                else:
+                    # Non-nonce error, don't retry
+                    self._logger.error(f"Failed to fetch trade history: {e}")
+                    raise
+        
+        # This should never be reached, but just in case
+        raise Exception("Unexpected error in trade history fetch")
 
 
 @asynccontextmanager

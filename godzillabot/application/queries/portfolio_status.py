@@ -137,6 +137,24 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
             logger=logger
         )
     
+    def _get_supported_trading_pairs(self) -> List[str]:
+        """Get list of supported trading pairs from configuration."""
+        try:
+            from godzillabot.shared.config import ConfigLoader
+            config_loader = ConfigLoader()
+            settings = config_loader.load_from_file('config.json')
+            return settings.trading.pairs
+        except Exception as e:
+            # Fallback to default pairs if config unavailable
+            return ["BTC/USD", "ADA/USD", "ADA/BTC"]
+    
+    def _parse_asset_name(self, asset: str) -> tuple[str, str]:
+        """Parse asset name into base asset and suffix."""
+        parts = asset.split('.')
+        base = parts[0]
+        suffix = parts[1] if len(parts) > 1 else ''
+        return base, suffix
+    
     async def handle(self, query: PortfolioQuery) -> PortfolioSummary:
         """Handle portfolio status query with accurate calculations."""
         try:
@@ -372,6 +390,18 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 
                 # For staked assets, use the base asset for market data
                 trading_asset = base_asset
+                
+                # Check if this asset is supported for trading (has configured pairs)
+                supported_pairs = self._get_supported_trading_pairs()
+                pair_symbol = f"{trading_asset}/{base_currency}"
+                
+                if pair_symbol not in supported_pairs:
+                    self._logger.info(
+                        f"Asset {trading_asset} not in supported trading pairs ({supported_pairs}), "
+                        f"skipping virtual position creation. Balance: {balance:.6f} {trading_asset}"
+                    )
+                    continue
+                
                 pair = TradingPair(trading_asset, base_currency)
                 market_data = await self._market_data_repo.get_latest(pair)
                 
@@ -399,5 +429,21 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
             except Exception as e:
                 self._logger.warning(f"Failed to create virtual position for {asset}: {e}")
                 continue
+        
+        # Log summary of unsupported assets
+        unsupported_assets = []
+        for asset, balance in all_balances.items():
+            if balance > 0 and asset not in ['USD', 'USDT']:
+                base_asset, suffix = self._parse_asset_name(asset)
+                pair_symbol = f"{base_asset}/{base_currency}"
+                supported_pairs = self._get_supported_trading_pairs()
+                if pair_symbol not in supported_pairs:
+                    unsupported_assets.append(f"{asset} ({balance:.6f})")
+        
+        if unsupported_assets:
+            self._logger.info(
+                f"Unsupported assets found in exchange balance (not in trading pairs): "
+                f"{', '.join(unsupported_assets)}"
+            )
         
         return virtual_positions

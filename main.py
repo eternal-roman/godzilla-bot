@@ -38,7 +38,7 @@ def signal_handler(sig, frame):
 async def validate_startup_requirements(mode: str) -> bool:
     """Validate essential startup requirements without full bootloader."""
     try:
-        print(f"{Colors.INFO}[Init]{Colors.RESET} Validating startup requirements...")
+        print(f"{Colors.SYSTEM}[System]{Colors.RESET} Validating startup requirements...")
         
         # 1. Validate core imports
         try:
@@ -47,7 +47,7 @@ async def validate_startup_requirements(mode: str) -> bool:
             from godzillabot.shared.config import ConfigLoader, Settings
             from godzillabot.infrastructure.logging import StructuredLogger
         except ImportError as e:
-            print(f"{Colors.ERROR}[Init]{Colors.RESET} Core import failed: {e}")
+            print(f"{Colors.ERROR}[System]{Colors.RESET} Core import failed: {e}")
             return False
         
         # 2. Validate environment variables
@@ -56,11 +56,11 @@ async def validate_startup_requirements(mode: str) -> bool:
         xai_key = os.getenv('XAI_API_KEY')
         
         if not api_key or not secret:
-            print(f"{Colors.ERROR}[Init]{Colors.RESET} Missing Kraken API credentials (KRAKEN_API_KEY, KRAKEN_SECRET_KEY)")
+            print(f"{Colors.ERROR}[System]{Colors.RESET} Missing Kraken API credentials (KRAKEN_API_KEY, KRAKEN_SECRET_KEY)")
             return False
         
         if not xai_key:
-            print(f"{Colors.ERROR}[Init]{Colors.RESET} Missing xAI API key (XAI_API_KEY)")
+            print(f"{Colors.ERROR}[System]{Colors.RESET} Missing xAI API key (XAI_API_KEY)")
             return False
         
         # 3. Validate database connectivity
@@ -79,7 +79,7 @@ async def validate_startup_requirements(mode: str) -> bool:
             await db.close()
             
         except Exception as e:
-            print(f"{Colors.ERROR}[Init]{Colors.RESET} Database validation failed: {e}")
+            print(f"{Colors.ERROR}[System]{Colors.RESET} Database validation failed: {e}")
             return False
         
         # 4. Validate configuration
@@ -88,18 +88,18 @@ async def validate_startup_requirements(mode: str) -> bool:
             settings = config_loader.load()
             
             if not settings.trading.pairs:
-                print(f"{Colors.ERROR}[Init]{Colors.RESET} No trading pairs configured")
+                print(f"{Colors.ERROR}[System]{Colors.RESET} No trading pairs configured")
                 return False
                 
         except Exception as e:
-            print(f"{Colors.ERROR}[Init]{Colors.RESET} Configuration validation failed: {e}")
+            print(f"{Colors.ERROR}[System]{Colors.RESET} Configuration validation failed: {e}")
             return False
         
-        print(f"{Colors.SUCCESS}[Init]{Colors.RESET} Startup requirements validated successfully")
+        print(f"{Colors.SUCCESS}[System]{Colors.RESET} Startup requirements validated successfully")
         return True
         
     except Exception as e:
-        print(f"{Colors.ERROR}[Init]{Colors.RESET} Startup validation failed: {e}")
+        print(f"{Colors.ERROR}[System]{Colors.RESET} Startup validation failed: {e}")
         return False
 
 
@@ -143,7 +143,7 @@ async def main_with_validation():
     # Run essential startup validation (unless --skip-validation flag is provided)
     if not args.skip_validation:
         if not await validate_startup_requirements(mode):
-            print(f"{Colors.ERROR}[Init]{Colors.RESET} Startup validation failed! Fix the issues above and try again.")
+            print(f"{Colors.ERROR}[System]{Colors.RESET} Startup validation failed! Fix the issues above and try again.")
             os._exit(1)
     
     # Run the main application

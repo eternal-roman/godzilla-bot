@@ -23,7 +23,7 @@ class TestGrokAIAdapter:
         """Create adapter instance."""
         return GrokAIAdapter(
             api_key='test_api_key',
-            model='grok-4-0709',
+            model='grok-4-fast-reasoning',
             temperature=0.0,
             max_tokens=8192,
             timeout=30
@@ -268,7 +268,7 @@ class TestGrokAIAdapter:
     
     def test_model_configuration(self, adapter):
         """Test model configuration."""
-        assert adapter._model == 'grok-4-0709'
+        assert adapter._model == 'grok-4-fast-reasoning'
         assert adapter._temperature == 0.0
         assert adapter._max_tokens == 8192
         assert adapter._timeout == 30
