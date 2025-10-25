@@ -250,7 +250,7 @@ class PortfolioValueCalculator:
             for detail in portfolio.position_details:
                 # Main position line - EXACT user format
                 lines.append(
-                    f"• {detail.asset}: {detail.amount:.6f} "
+                    f"└─ {detail.asset}: {detail.amount:.6f} "
                     f"(${detail.current_value.amount:,.4f} USD @ ${detail.current_price.value:.4f})"
                 )
                 

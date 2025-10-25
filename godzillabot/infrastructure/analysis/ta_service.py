@@ -73,19 +73,30 @@ class TechnicalAnalysisService:
         spread = ask - bid
         spread_pct = (spread / current_price) * 100 if current_price > 0 else 0
         
-        # Generate stable analysis based on spread and pair type (no random values)
-        if spread_pct < 0.1:  # Tight spread = stable
-            base_rsi = 50.0  # Neutral RSI
+        # Calculate actual technical indicators from market data
+        # Use VWAP as primary indicator for trend determination
+        vwap_value = float(market_data.vwap_24h.value) if market_data.vwap_24h else current_price
+        
+        # Calculate price position relative to VWAP
+        price_vs_vwap_pct = ((current_price - vwap_value) / vwap_value) * 100
+        
+        # Determine trend based on VWAP analysis
+        if price_vs_vwap_pct > 1.0:
+            trend = 'uptrend'
+            base_rsi = min(70.0, 50.0 + abs(price_vs_vwap_pct) * 2)  # Scale RSI with VWAP deviation
+        elif price_vs_vwap_pct < -1.0:
+            trend = 'downtrend'
+            base_rsi = max(30.0, 50.0 - abs(price_vs_vwap_pct) * 2)  # Scale RSI with VWAP deviation
+        else:
             trend = 'sideways'
-            volatility = 0.02
-        elif spread_pct > 0.5:  # Wide spread = volatile
-            base_rsi = 50.0  # Neutral RSI even for volatile
-            trend = 'volatile'
-            volatility = 0.08
-        else:  # Normal spread
-            base_rsi = 52.0  # Slightly bullish
-            trend = 'sideways'  # Stable trend
-            volatility = 0.04  # Moderate volatility
+            base_rsi = 50.0  # Neutral when near VWAP
+        
+        # Calculate volatility based on actual price range
+        if market_data.high_24h and market_data.low_24h:
+            price_range = market_data.high_24h.value - market_data.low_24h.value
+            volatility = price_range / current_price if current_price > 0 else 0.02
+        else:
+            volatility = spread_pct / 100  # Use spread as volatility proxy
         
         # Set realistic price levels based on current price
         if pair.base == 'BTC':
@@ -111,33 +122,47 @@ class TechnicalAnalysisService:
             'volatility': volatility,
             'adx': 25.0,  # Stable trend strength instead of random
             'current_price': current_price,
-            'spread_percentage': spread_pct
+            'spread_percentage': spread_pct,
+            # VWAP Analysis - Priority Indicators
+            'vwap_24h': float(market_data.vwap_24h.value) if market_data.vwap_24h else current_price,
+            'price_vs_vwap': self._calculate_price_vs_vwap(current_price, market_data.vwap_24h),
+            'vwap_trend': self._determine_vwap_trend(current_price, market_data.vwap_24h),
+            'vwap_signal': self._get_vwap_signal(current_price, market_data.vwap_24h)
         }
     
     def _generate_mock_analysis(self, pair: TradingPair, timeframes: List[str]) -> Dict[str, Any]:
-        """Generate stable mock technical analysis (non-random for consistency)."""
+        """Generate VWAP-based mock technical analysis."""
         
-        # Generate stable mock data based on pair (no random flip-flopping)
+        # Set realistic price levels based on pair type
         if pair.base == 'BTC':
-            base_rsi = 55.0  # Neutral-bullish
-            base_trend = 'sideways'  # Stable trend
             support = 115000.0
             resistance = 120000.0
         elif pair.base == 'ADA' and pair.quote == 'USD':
-            base_rsi = 52.0  # Slightly bullish
-            base_trend = 'sideways'  # Stable trend
             support = 0.85
             resistance = 0.95
         elif pair.base == 'ADA' and pair.quote == 'BTC':
-            base_rsi = 50.0  # Neutral
-            base_trend = 'sideways'  # Stable trend
             support = 0.000007
             resistance = 0.000008
         else:
-            base_rsi = 50.0
-            base_trend = 'sideways'
             support = 1.0
             resistance = 1.1
+        
+        # Generate VWAP-based analysis instead of hardcoded values
+        # Use current price as VWAP proxy for mock data
+        mock_vwap = support + (resistance - support) * 0.52  # Slightly above mid-range
+        current_price = support + (resistance - support) * 0.5  # Mid-range price
+        price_vs_vwap_pct = ((current_price - mock_vwap) / mock_vwap) * 100
+        
+        # Calculate RSI based on VWAP position
+        if price_vs_vwap_pct > 0.5:
+            base_rsi = min(65.0, 50.0 + abs(price_vs_vwap_pct) * 3)
+            base_trend = 'uptrend'
+        elif price_vs_vwap_pct < -0.5:
+            base_rsi = max(35.0, 50.0 - abs(price_vs_vwap_pct) * 3)
+            base_trend = 'downtrend'
+        else:
+            base_rsi = 50.0
+            base_trend = 'sideways'
         
         return {
             'rsi': base_rsi,
@@ -147,7 +172,12 @@ class TechnicalAnalysisService:
             'resistance': resistance,
             'volume_trend': 'stable',  # Consistent volume trend
             'volatility': 0.03,  # Low, stable volatility
-            'adx': 25.0  # Moderate trend strength
+            'adx': 25.0,  # Moderate trend strength
+            # VWAP Analysis - Priority Indicators (Mock data)
+            'vwap_24h': support + (resistance - support) * 0.52,  # Slightly above mid-range
+            'price_vs_vwap': 'ABOVE',  # Mock: price above VWAP
+            'vwap_trend': 'BULLISH',  # Mock: bullish VWAP trend
+            'vwap_signal': 'BUY'  # Mock: VWAP suggests buy
         }
     
     def _get_safe_defaults(self) -> Dict[str, Any]:
@@ -567,3 +597,53 @@ class TechnicalAnalysisService:
                 )
         
         return results
+    
+    def _calculate_price_vs_vwap(self, current_price: float, vwap_24h: Optional[Price]) -> str:
+        """Calculate price position relative to VWAP."""
+        if not vwap_24h:
+            return "N/A"
+        
+        vwap_value = float(vwap_24h.value)
+        price_diff_pct = ((current_price - vwap_value) / vwap_value) * 100
+        
+        if price_diff_pct > 1.0:
+            return "ABOVE"
+        elif price_diff_pct < -1.0:
+            return "BELOW"
+        else:
+            return "NEAR"
+    
+    def _determine_vwap_trend(self, current_price: float, vwap_24h: Optional[Price]) -> str:
+        """Determine VWAP trend based on price position."""
+        if not vwap_24h:
+            return "N/A"
+        
+        vwap_value = float(vwap_24h.value)
+        price_diff_pct = ((current_price - vwap_value) / vwap_value) * 100
+        
+        if price_diff_pct > 0.5:
+            return "BULLISH"
+        elif price_diff_pct < -0.5:
+            return "BEARISH"
+        else:
+            return "NEUTRAL"
+    
+    def _get_vwap_signal(self, current_price: float, vwap_24h: Optional[Price]) -> str:
+        """Get VWAP-based trading signal."""
+        if not vwap_24h:
+            return "HOLD"
+        
+        vwap_value = float(vwap_24h.value)
+        price_diff_pct = ((current_price - vwap_value) / vwap_value) * 100
+        
+        # VWAP Trading Rules
+        if price_diff_pct > 2.0:  # Price significantly above VWAP
+            return "BUY"  # Momentum continuation
+        elif price_diff_pct < -2.0:  # Price significantly below VWAP
+            return "SELL"  # Mean reversion opportunity
+        elif price_diff_pct > 0.5:  # Price moderately above VWAP
+            return "BUY"  # Bullish bias
+        elif price_diff_pct < -0.5:  # Price moderately below VWAP
+            return "SELL"  # Bearish bias
+        else:
+            return "HOLD"  # Near VWAP, wait for direction

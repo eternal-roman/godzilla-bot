@@ -58,7 +58,7 @@ class PortfolioSummary:
             for pos in self.positions:
                 # Main position line - EXACT user format
                 lines.append(
-                    f"• {pos.asset}: {pos.quantity.value:.6f} "
+                    f"└─ {pos.asset}: {pos.quantity.value:.6f} "
                     f"(${pos.current_value.amount:,.4f} USD @ ${pos.current_price.value:.4f})"
                 )
                 

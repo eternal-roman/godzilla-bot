@@ -31,6 +31,7 @@ class ConsoleFormatter(logging.Formatter):
         r'\[Market Data\]': Colors.INFO,
         r'\[AI Decision\]': Colors.INFO,
         r'\[Analysis\]': Colors.INFO,
+        r'\[Workflow\]': Colors.INFO,
         r'\[Portfolio\]': Colors.INFO,
         r'\[Trade Executed\]': Colors.SUCCESS,
         r'\[System\]': Colors.SYSTEM,

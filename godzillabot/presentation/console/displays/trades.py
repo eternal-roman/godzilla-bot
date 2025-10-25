@@ -146,7 +146,7 @@ class TradeDisplay(EventHandler):
         print(f"\n{Colors.INFO}[Recent Trades]{Colors.RESET}")
         for trade_info in self._recent_trades:
             print(
-                f"• {trade_info['executed_at'].strftime('%H:%M:%S')} - "
+                f"└─ {trade_info['executed_at'].strftime('%H:%M:%S')} - "
                 f"${trade_info['price'].value:,.2f}"
             )
     

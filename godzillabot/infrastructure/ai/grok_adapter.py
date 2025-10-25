@@ -89,9 +89,8 @@ class GrokAIAdapter:
                 # Also log reasoning if available
                 reasoning = parsed_decision.get('reasoning')
                 if reasoning:
-                    # Truncate reasoning for basic logger
-                    short_reasoning = reasoning[:100] + "..." if len(reasoning) > 100 else reasoning
-                    self._logger.info(f"  • Reasoning: {short_reasoning}")
+                    # Show full reasoning without truncation
+                    self._logger.info(f"  └─ Reasoning: {reasoning}")
                 
                 return parsed_decision
                 

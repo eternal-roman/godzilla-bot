@@ -64,6 +64,18 @@ class DualLoggingAdapter:
             "timestamp": datetime.now().isoformat()
         })
     
+    def log_cycle_wait(self, cycle_number: int, wait_seconds: int) -> None:
+        """Log cycle wait period with proper formatting."""
+        # Console: Clean wait message with proper formatting
+        self.console.info(f"{Colors.SYSTEM}[Cycle {cycle_number}]{Colors.RESET} Next trading cycle in {wait_seconds} seconds...")
+        
+        # Background: Structured logging
+        self._log_structured("cycle_wait_started", {
+            "cycle_number": cycle_number,
+            "wait_seconds": wait_seconds,
+            "timestamp": datetime.now().isoformat()
+        })
+    
     def log_market_data_fetch(self, pairs: list, success: bool = True) -> None:
         """Log market data fetch with clean formatting."""
         if success:
@@ -134,7 +146,7 @@ class DualLoggingAdapter:
         )
         
         if pair:
-            self.console.info(f"  • Target: {pair}")
+            self.console.info(f"  └─ Target: {pair}")
         
         if reasoning:
             # Enhanced reasoning display with professional formatting
@@ -165,41 +177,46 @@ class DualLoggingAdapter:
             return Colors.WARNING
     
     def _display_reasoning(self, reasoning: str) -> None:
-        """Display AI reasoning with professional formatting."""
-        if len(reasoning) <= 150:
-            # Short reasoning - display in full
-            self.console.info(f"  • Reasoning: {reasoning}")
-        else:
-            # Long reasoning - display with better formatting
-            lines = reasoning.split('\n')
-            first_line = lines[0]
-            
-            if len(first_line) > 120:
-                # For very long single lines, show more content
-                preview = first_line[:117] + "..."
-                self.console.info(f"  • Reasoning: {preview}")
-            else:
-                # Show first line
-                self.console.info(f"  • Reasoning: {first_line}")
-                
-                # For multi-line reasoning, show second line too if reasonable length
-                if len(lines) > 1:
-                    second_line = lines[1].strip()
-                    if second_line and len(second_line) <= 100:
-                        self.console.info(f"    └─ {second_line}")
-                        if len(lines) > 2:
-                            self.console.info(f"    └─ (Analysis continues with {len(lines)-2} additional points...)")
+        """Display AI reasoning with proper formatting and no truncation."""
+        if not reasoning:
+            self.console.info("  └─ Reasoning: No reasoning provided")
+            return
+        
+        # Split reasoning into logical parts for better readability
+        lines = reasoning.split('\n')
+        first_line = lines[0].strip()
+        
+        # Always show first line in full
+        self.console.info(f"  └─ Reasoning: {first_line}")
+        
+        # Show additional lines if they exist
+        if len(lines) > 1:
+            for i, line in enumerate(lines[1:], 1):
+                line = line.strip()
+                if line:  # Skip empty lines
+                    if i <= 3:  # Show up to 3 additional lines for readability
+                        self.console.info(f"    └─ {line}")
                     else:
-                        # Second line too long, just indicate continuation
-                        self.console.info(f"    └─ (Analysis continues with {len(lines)-1} additional points...)")
-                        
-                # For single long line, show more preview
-                elif len(reasoning) > len(first_line) + 20:
-                    remaining_text = reasoning[len(first_line):].strip()
-                    if remaining_text:
-                        # Show a meaningful chunk of the continuation
-                        preview_chunk = remaining_text[:80] + "..." if len(remaining_text) > 80 else remaining_text
-                        self.console.info(f"    └─ {preview_chunk}")
+                        # If more than 3 additional lines, show count
+                        remaining = len([l for l in lines[i+1:] if l.strip()])
+                        if remaining > 0:
+                            self.console.info(f"    └─ (Analysis continues with {remaining} additional points...)")
+                        break
+        
+        # If it's a single long line, break it into readable chunks
+        elif len(first_line) > 120:
+            # Split long single line at sentence boundaries or commas
+            import re
+            sentences = re.split(r'[.!?]\s+|,\s+', first_line)
+            if len(sentences) > 1:
+                for i, sentence in enumerate(sentences[1:], 1):
+                    if sentence.strip() and i <= 3:  # Show up to 3 additional sentence parts
+                        self.console.info(f"    └─ {sentence.strip()}")
+                    elif sentence.strip() and i > 3:
+                        remaining = len([s for s in sentences[i+1:] if s.strip()])
+                        if remaining > 0:
+                            self.console.info(f"    └─ (Continues with {remaining} additional points...)")
+                        break
     
     def log_portfolio_update(self, total_value: float, pnl: float, positions: int) -> None:
         """Log portfolio updates with clean formatting."""
@@ -243,7 +260,7 @@ class DualLoggingAdapter:
         signal_icon = "▲" if signal == 'BUY' else "▼" if signal == 'SELL' else "━"
         
         self.console.info(
-            f"  • {pair}: {condition} | "
+            f"  └─ {pair}: {condition} | "
             f"{signal_color}{signal_icon} {signal}{Colors.RESET} "
             f"(Confidence: {confidence:.1%})"
         )
@@ -254,6 +271,30 @@ class DualLoggingAdapter:
             "condition": condition,
             "signal": signal,
             "confidence": confidence
+        })
+    
+    def log_workflow_transition(
+        self,
+        from_state: str,
+        to_state: str,
+        reason: str = ""
+    ) -> None:
+        """Log workflow state transition with clean formatting."""
+        # Console: Clean workflow transition display
+        transition_arrow = "→"
+        reason_text = f" | {reason}" if reason else ""
+        
+        self.console.info(
+            f"{Colors.INFO}[Workflow]{Colors.RESET} "
+            f"{from_state} {transition_arrow} {to_state}{reason_text}"
+        )
+        
+        # Background: Structured workflow data
+        self._log_structured("workflow_transition", {
+            "from_state": from_state,
+            "to_state": to_state,
+            "reason": reason,
+            "timestamp": datetime.now().isoformat()
         })
     
     def log_error(self, error_type: str, message: str, service: str = "") -> None:
@@ -358,7 +399,7 @@ class ConsoleLogger:
                 current_price = pos.get('current_price', 0)
                 
                 lines.append(
-                    f"• {asset}: {amount:.6f} "
+                    f"└─ {asset}: {amount:.6f} "
                     f"(${current_value:,.4f} USD @ ${current_price:.4f})"
                 )
                 

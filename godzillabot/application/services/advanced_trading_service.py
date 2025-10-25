@@ -307,7 +307,7 @@ class AdvancedTradingService:
             self._logger.info(log_message)
         
         # Log fee information
-        fee_msg = f"  • Estimated fees: ${fee_analysis.total_round_trip_fee.amount:.2f} ({fee_analysis.fee_percentage:.3f}%)"
+        fee_msg = f"  └─ Estimated fees: ${fee_analysis.total_round_trip_fee.amount:.2f} ({fee_analysis.fee_percentage:.3f}%)"
         
         if self._dual_logger:
             self._dual_logger.console.info(fee_msg)
@@ -322,7 +322,7 @@ class AdvancedTradingService:
             if order_config.take_profit:
                 risk_parts.append(f"TP: ${float(order_config.take_profit):,.4f}")
             
-            risk_msg = f"  • Risk management: {' | '.join(risk_parts)}"
+            risk_msg = f"  └─ Risk management: {' | '.join(risk_parts)}"
             
             if self._dual_logger:
                 self._dual_logger.console.info(risk_msg)

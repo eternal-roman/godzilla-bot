@@ -112,7 +112,7 @@ class TradingCycleOrchestrator:
         self._enhanced_data_service = enhanced_data_service
         self._multi_stage_ai = multi_stage_ai
         
-        self._state_machine = TradingStateMachine()
+        self._state_machine = TradingStateMachine(dual_logger=self._dual_logger)
         self._context = TradingContext(cycle_number=0, start_time=datetime.now())
         
         # Dual logging setup for professional interface
@@ -262,7 +262,7 @@ class TradingCycleOrchestrator:
                 # Show price summary
                 for pair_str, data in market_data.items():
                     self._dual_logger.console.info(
-                        f"  • {pair_str}: ${data.last.value:,.8f} "
+                        f"  └─ {pair_str}: ${data.last.value:,.8f} "
                         f"(Spread: {data.calculate_spread_percentage().value:.3f}%)"
                     )
                 
@@ -464,11 +464,10 @@ class TradingCycleOrchestrator:
                 f"{Colors.WARNING}[HOLD]{Colors.RESET} Action: HOLD | Confidence: 0.0%"
             )
             self._dual_logger.console.info(
-                f"  • Target: {fallback_decision['pair']}"
+                f"  └─ Target: {fallback_decision['pair']}"
             )
-            self._dual_logger.console.info(
-                f"  • Reasoning: {fallback_decision['reasoning'][:100]}{'...' if len(fallback_decision['reasoning']) > 100 else ''}"
-            )
+            # Show full reasoning without truncation
+            self._display_full_reasoning(fallback_decision['reasoning'])
             
             # Continue to evaluation rather than jumping to monitoring
             # This allows the system to properly evaluate the fallback decision
@@ -490,7 +489,7 @@ class TradingCycleOrchestrator:
             self._dual_logger.console.info(
                 f"{action_color}[{action}]{Colors.RESET} Action: {action} | Confidence: {confidence:.1%}"
             )
-            self._dual_logger.console.info(f"  • Target: {pair_symbol}")
+            self._dual_logger.console.info(f"  └─ Target: {pair_symbol}")
             
             # Full reasoning without truncation, with proper formatting
             self._display_full_reasoning(reasoning)
@@ -502,7 +501,7 @@ class TradingCycleOrchestrator:
     def _display_full_reasoning(self, reasoning: str) -> None:
         """Display AI reasoning with proper formatting and no truncation."""
         if not reasoning:
-            self._dual_logger.console.info("  • Reasoning: No reasoning provided")
+            self._dual_logger.console.info("  └─ Reasoning: No reasoning provided")
             return
         
         # Split reasoning into logical parts for better readability
@@ -510,7 +509,7 @@ class TradingCycleOrchestrator:
         first_line = lines[0].strip()
         
         # Always show first line in full
-        self._dual_logger.console.info(f"  • Reasoning: {first_line}")
+        self._dual_logger.console.info(f"  └─ Reasoning: {first_line}")
         
         # Show additional lines if they exist
         if len(lines) > 1:
@@ -775,5 +774,6 @@ class TradingCycleOrchestrator:
         # Each cycle includes: market data → market analysis → AI decision → execution → position monitoring
         base_interval = self._config.position_monitoring_interval
         
-        self._dual_logger.console.info(f"\n[Cycle] Next trading cycle in {base_interval} seconds...")
+        # Use proper cycle logging with consistent formatting
+        self._dual_logger.log_cycle_wait(self._context.cycle_number, base_interval)
         await asyncio.sleep(base_interval)

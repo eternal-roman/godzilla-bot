@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Optional, Dict, Any
 
 from godzillabot.infrastructure.logging import StructuredLogger
+from godzillabot.infrastructure.logging.dual_logging_adapter import DualLoggingAdapter
 
 
 class TradingState(Enum):
@@ -79,15 +80,17 @@ class TradingStateMachine:
         TradingState.SHUTDOWN: []  # Terminal state
     }
     
-    def __init__(self, initial_state: TradingState = TradingState.IDLE):
+    def __init__(self, initial_state: TradingState = TradingState.IDLE, dual_logger: Optional[DualLoggingAdapter] = None):
         """Initialize state machine.
         
         Args:
             initial_state: Starting state
+            dual_logger: Optional dual logging adapter for consistent formatting
         """
         self._current_state = initial_state
         self._state_history = []
         self._logger = StructuredLogger(__name__)
+        self._dual_logger = dual_logger
         
         # Record initial state
         self._state_history.append(
@@ -174,12 +177,21 @@ class TradingStateMachine:
         from_desc = state_descriptions.get(transition.from_state, transition.from_state.value)
         to_desc = state_descriptions.get(transition.to_state, transition.to_state.value)
         
-        self._logger.info(
-            f"[Workflow] {transition.from_state.value} → {transition.to_state.value} | {to_desc}",
-            from_state=transition.from_state.value,
-            to_state=transition.to_state.value,
-            reason=reason
-        )
+        # Use dual logger for consistent formatting if available
+        if self._dual_logger:
+            self._dual_logger.log_workflow_transition(
+                from_state=transition.from_state.value,
+                to_state=transition.to_state.value,
+                reason=reason
+            )
+        else:
+            # Fallback to structured logger
+            self._logger.info(
+                f"[Workflow] {transition.from_state.value} → {transition.to_state.value} | {to_desc}",
+                from_state=transition.from_state.value,
+                to_state=transition.to_state.value,
+                reason=reason
+            )
         
         return True
     

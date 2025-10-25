@@ -195,34 +195,37 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
         for pair_str, analysis in market_analysis.items():
             prompt_parts.extend([
                 f"\n{pair_str} - Detailed Analysis:",
-                f"• Market Condition: {analysis.condition.value}",
-                f"• Technical Signal: {analysis.signal.value}",
-                f"• Confidence Level: {analysis.confidence:.1%}",
-                f"• Analysis Summary: {analysis.analysis}"
+                f"└─ Market Condition: {analysis.condition.value}",
+                f"└─ Technical Signal: {analysis.signal.value}",
+                f"└─ Confidence Level: {analysis.confidence:.1%}",
+                f"└─ Analysis Summary: {analysis.analysis}"
             ])
             
             # Add technical indicators if available
             if analysis.technical_indicators:
                 indicators = analysis.technical_indicators
                 prompt_parts.extend([
-                    f"• Technical Indicators:",
-                    f"  - RSI: {indicators.get('rsi', 'N/A')}",
-                    f"  - MACD Signal: {indicators.get('macd_signal', 'N/A')}",
-                    f"  - Trend: {indicators.get('trend', 'N/A')}",
-                    f"  - Support: ${indicators.get('support', 'N/A')}",
-                    f"  - Resistance: ${indicators.get('resistance', 'N/A')}",
-                    f"  - Volatility: {indicators.get('volatility', 'N/A'):.3f}"
+                    f"└─ Technical Indicators:",
+                    f"    └─ VWAP (24h): ${indicators.get('vwap_24h', 'N/A')} - PRIORITY INDICATOR",
+                    f"    └─ Current Price vs VWAP: {indicators.get('price_vs_vwap', 'N/A')}",
+                    f"    └─ VWAP Trend: {indicators.get('vwap_trend', 'N/A')}",
+                    f"    └─ RSI: {indicators.get('rsi', 'N/A')}",
+                    f"    └─ MACD Signal: {indicators.get('macd_signal', 'N/A')}",
+                    f"    └─ Trend: {indicators.get('trend', 'N/A')}",
+                    f"    └─ Support: ${indicators.get('support', 'N/A')}",
+                    f"    └─ Resistance: ${indicators.get('resistance', 'N/A')}",
+                    f"    └─ Volatility: {indicators.get('volatility', 'N/A'):.3f}"
                 ])
         
         # Portfolio status section with accurate cost basis
         prompt_parts.extend([
             "",
             "CURRENT PORTFOLIO STATUS:",
-            f"• Total Portfolio Value: ${portfolio_status.total_value.amount:,.2f}",
-            f"• Available Cash: ${portfolio_status.cash_balance.amount:,.2f}",
-            f"• Invested Amount: ${getattr(portfolio_status, 'invested_value', portfolio_status.cash_balance).amount:,.2f}",
-            f"• Current P&L: ${portfolio_status.total_unrealized_pnl.amount:+,.2f} ({portfolio_status.total_unrealized_pnl_percentage.value:+.1f}%)",
-            f"• Active Positions: {len(portfolio_status.positions)}"
+            f"└─ Total Portfolio Value: ${portfolio_status.total_value.amount:,.2f}",
+            f"└─ Available Cash: ${portfolio_status.cash_balance.amount:,.2f}",
+            f"└─ Invested Amount: ${getattr(portfolio_status, 'invested_value', portfolio_status.cash_balance).amount:,.2f}",
+            f"└─ Current P&L: ${portfolio_status.total_unrealized_pnl.amount:+,.2f} ({portfolio_status.total_unrealized_pnl_percentage.value:+.1f}%)",
+            f"└─ Active Positions: {len(portfolio_status.positions)}"
         ])
         
         # Detailed position information
@@ -231,7 +234,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
             for pos in portfolio_status.positions:
                 pnl_status = "PROFITABLE" if pos.is_profitable else "AT LOSS"
                 prompt_parts.append(
-                    f"• {pos.asset}: {pos.quantity.value:.6f} units | "
+                    f"└─ {pos.asset}: {pos.quantity.value:.6f} units | "
                     f"Entry: ${pos.entry_price.value:,.4f} | Current: ${pos.current_price.value:,.4f} | "
                     f"P&L: {pos.unrealized_pnl_percentage.value:+.1f}% (${pos.unrealized_pnl.amount:+,.2f}) - {pnl_status}"
                 )
@@ -244,7 +247,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
             ])
             for trade in trading_history[-5:]:
                 prompt_parts.append(
-                    f"• {trade.get('timestamp', 'Unknown')}: {trade.get('action', 'N/A')} "
+                    f"└─ {trade.get('timestamp', 'Unknown')}: {trade.get('action', 'N/A')} "
                     f"{trade.get('pair', 'N/A')} | Result: {trade.get('result', 'N/A')}"
                 )
         
@@ -252,28 +255,28 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
         prompt_parts.extend([
             "",
             "MARKET CONDITION SUMMARY:",
-            f"• Overall Market Volatility: {market_context.get('avg_volatility', 0.0):.3f}",
-            f"• Dominant Trend: {market_context.get('overall_trend', 'UNKNOWN')}",
-            f"• Market Sentiment: {market_context.get('sentiment', 'NEUTRAL')}",
-            f"• Risk Assessment: {market_context.get('risk_level', 'MEDIUM')}"
+            f"└─ Overall Market Volatility: {market_context.get('avg_volatility', 0.0):.3f}",
+            f"└─ Dominant Trend: {market_context.get('overall_trend', 'UNKNOWN')}",
+            f"└─ Market Sentiment: {market_context.get('sentiment', 'NEUTRAL')}",
+            f"└─ Risk Assessment: {market_context.get('risk_level', 'MEDIUM')}"
         ])
         
         # Trading constraints and rules
         prompt_parts.extend([
             "",
             "TRADING CONSTRAINTS & RULES:",
-            f"• Minimum Confidence Required: {self._constants.min_confidence:.1%}",
-            f"• Maximum Position Size: {self._constants.max_position_size:.1%} of portfolio",
-            f"• Maximum Cash Deployment: {self._constants.max_total_allocation:.1%}",
-            f"• Must Maintain Cash Reserve: {self._constants.min_cash_reserve:.1%}",
+            f"└─ Minimum Confidence Required: {self._constants.min_confidence:.1%}",
+            f"└─ Maximum Position Size: {self._constants.max_position_size:.1%} of portfolio",
+            f"└─ Maximum Cash Deployment: {self._constants.max_total_allocation:.1%}",
+            f"└─ Must Maintain Cash Reserve: {self._constants.min_cash_reserve:.1%}",
         ])
         
         # Asset-specific caps
-        prompt_parts.append("• Asset-Specific Portfolio Caps:")
+        prompt_parts.append("└─ Asset-Specific Portfolio Caps:")
         for pair_str in market_analysis.keys():
             base_asset = pair_str.split('/')[0]
             cap = self._constants.get_portfolio_cap(base_asset)
-            prompt_parts.append(f"  - {base_asset}: {cap:.1%} maximum allocation")
+            prompt_parts.append(f"    └─ {base_asset}: {cap:.1%} maximum allocation")
         
         # Decision request with specific format
         prompt_parts.extend([
@@ -294,13 +297,19 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
             "}",
             "",
             "DECISION CRITERIA:",
-            "• Only recommend trades with high confidence (>{:.1%})".format(self._constants.min_confidence),
-            "• Consider risk management with every recommendation",
-            "• Factor in current portfolio allocation and diversification",
-            "• Account for market volatility and trend strength",
-            "• Ensure recommendations respect position size limits",
-            "• Prioritize capital preservation over aggressive growth",
-            "• Consider fee impact on profitability",
+            "└─ PRIORITY: Always analyze VWAP (Volume Weighted Average Price) as primary indicator",
+            "└─ VWAP Analysis Rules:",
+            "    └─ Price ABOVE VWAP = Bullish bias, consider BUY opportunities",
+            "    └─ Price BELOW VWAP = Bearish bias, consider SELL opportunities", 
+            "    └─ Price NEAR VWAP = Neutral, wait for clear direction",
+            "    └─ VWAP acts as dynamic support/resistance level",
+            "└─ Only recommend trades with high confidence (>{:.1%})".format(self._constants.min_confidence),
+            "└─ Consider risk management with every recommendation",
+            "└─ Factor in current portfolio allocation and diversification",
+            "└─ Account for market volatility and trend strength",
+            "└─ Ensure recommendations respect position size limits",
+            "└─ Prioritize capital preservation over aggressive growth",
+            "└─ Consider fee impact on profitability",
             "",
             "RESPONSE: Provide ONLY the JSON object, no additional text."
         ])

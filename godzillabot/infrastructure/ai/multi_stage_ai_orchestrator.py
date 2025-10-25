@@ -285,7 +285,14 @@ PORTFOLIO STATUS:
 - Cash Available: ${portfolio_status.cash_balance.amount:,.2f}
 - Positions: {len(portfolio_status.positions)}
 
-TASK: Perform a QUICK assessment (15-30 seconds) and decide:
+TASK: Perform a QUICK assessment (15-30 seconds) focusing on VWAP analysis and decide:
+
+VWAP ANALYSIS PRIORITY:
+- Check current price vs VWAP (24h) position
+- Price ABOVE VWAP = Bullish bias, consider BUY opportunities
+- Price BELOW VWAP = Bearish bias, consider SELL opportunities  
+- Price NEAR VWAP = Neutral, wait for clear direction
+- VWAP acts as dynamic support/resistance level
 
 RESPONSE FORMAT (JSON only):
 {{
@@ -336,13 +343,21 @@ PORTFOLIO STATUS:
 - Cash Available: ${portfolio_status.cash_balance.amount:,.2f}
 - Positions: {len(portfolio_status.positions)}
 
-TASK: Perform DEEP analysis considering:
-1. Multi-timeframe technical analysis
-2. Market structure and momentum
-3. Risk/reward assessment
-4. Position sizing optimization
-5. Entry/exit strategy
-6. Market context and correlations
+TASK: Perform DEEP analysis considering VWAP as PRIMARY indicator:
+1. VWAP Analysis (PRIORITY): Comprehensive price vs VWAP analysis
+2. Multi-timeframe technical analysis
+3. Market structure and momentum
+4. Risk/reward assessment
+5. Position sizing optimization
+6. Entry/exit strategy
+7. Market context and correlations
+
+VWAP TRADING RULES:
+- Price significantly ABOVE VWAP (>2%) = Strong BUY signal
+- Price moderately ABOVE VWAP (0.5-2%) = BUY bias
+- Price NEAR VWAP (±0.5%) = HOLD, wait for direction
+- Price moderately BELOW VWAP (-0.5% to -2%) = SELL bias  
+- Price significantly BELOW VWAP (<-2%) = Strong SELL signal
 
 RESPONSE FORMAT (JSON only):
 {{
