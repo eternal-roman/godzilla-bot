@@ -112,9 +112,6 @@ class TradingCycleOrchestrator:
         self._enhanced_data_service = enhanced_data_service
         self._multi_stage_ai = multi_stage_ai
         
-        self._state_machine = TradingStateMachine(dual_logger=self._dual_logger)
-        self._context = TradingContext(cycle_number=0, start_time=datetime.now())
-        
         # Dual logging setup for professional interface
         self._structured_logger = StructuredLogger(__name__ + ".structured")
         self._console_logger = StructuredLogger(__name__ + ".console")
@@ -123,6 +120,10 @@ class TradingCycleOrchestrator:
             console_logger=self._console_logger
         )
         self._console_logger_helper = ConsoleLogger(self._dual_logger)
+        
+        # Initialize state machine with dual logger
+        self._state_machine = TradingStateMachine(dual_logger=self._dual_logger)
+        self._context = TradingContext(cycle_number=0, start_time=datetime.now())
         
         # Standard logger for system messages
         self._logger = StructuredLogger(__name__)
