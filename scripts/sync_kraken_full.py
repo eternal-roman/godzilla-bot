@@ -5,12 +5,23 @@ Full Kraken History Sync
 Backs up database, purges all data, and reloads complete trade history from Kraken API.
 Uses FIFO cost basis accounting for position calculations.
 
-Kraken API:
-- TradesHistory endpoint returns max 50 trades per call
-- Uses 'ofs' (offset) parameter for pagination
-- Historical data available for ~90 days by default
-- Can use 'start' and 'end' timestamps for specific ranges
-- Rate limit: ~15 calls per second (tier 2)
+Kraken API Rate Limits (REST API Private Endpoints):
+- Counter-based system with tier levels
+- Starts at 0, increases with each call (cost varies by endpoint)
+- Decreases at rate determined by verification tier:
+  * Starter: 0.33/sec (max counter: 15)
+  * Intermediate: 1/sec (max counter: 20) 
+  * Pro: 2/sec (max counter: 20)
+- Balance/Trades endpoints: cost 1-2 points each
+- load_markets: Public endpoint, separate limit (1/sec)
+- fetch_balance: Private endpoint, costs 1 point
+- fetch_my_trades: Private endpoint, costs 2 points
+
+Best Practices:
+- Wait 3-5 seconds between initialization attempts
+- Use 2-3 second delays between private API calls
+- Implement exponential backoff on rate limit errors
+- Never run multiple sync operations simultaneously
 """
 
 import asyncio
@@ -306,145 +317,153 @@ class KrakenFullSync:
         print(f"  Rate limiting: {self.rate_limit_delay}s delay between API calls")
         
         # Wait before starting to avoid rate limit from previous calls
-        print(f"\n{Colors.INFO}[System] Waiting 5 seconds to avoid rate limits...{Colors.RESET}")
-        await asyncio.sleep(5.0)
+        # Kraken uses a counter system that decays over time
+        # Waiting 10 seconds ensures counter has decreased significantly
+        print(f"\n{Colors.INFO}[System] Waiting 10 seconds to allow Kraken rate limit counter to decrease...{Colors.RESET}")
+        print(f"  (Kraken's rate limit counter decreases over time - this prevents initialization errors)")
+        await asyncio.sleep(10.0)
         
         all_trades = []
         
-        try:
-            async with managed_kraken_adapter(api_key, api_secret) as exchange:
-                # Get all available markets
-                print(f"\n{Colors.INFO}[Step 1/4] Loading markets from Kraken...{Colors.RESET}")
-                markets = await exchange._exchange.load_markets()
-                print(f"  [OK] Loaded {len(markets)} total markets")
-                
-                # Filter for USD/USDT/USDC and crypto pairs only (exclude other fiat currencies)
-                allowed_quote_currencies = {'USD', 'USDT', 'USDC'}
-                crypto_assets = {'BTC', 'ETH', 'ADA', 'LTC', 'XRP', 'SOL', 'DOT', 'LINK', 'MATIC', 
-                                'AVAX', 'UNI', 'ATOM', 'XLM', 'ALGO', 'VET', 'FIL', 'TRX', 'ETC'}
-                
-                filtered_pairs = []
-                for symbol in markets.keys():
-                    if '/' not in symbol:
-                        continue
+        # Retry logic for initialization (separate from fetch retries)
+        max_init_retries = 3
+        init_retry_delay = 15.0  # 15 seconds between init attempts
+        
+        for init_attempt in range(max_init_retries):
+            try:
+                async with managed_kraken_adapter(api_key, api_secret) as exchange:
+                    # Get all available markets
+                    print(f"\n{Colors.INFO}[Step 1/4] Loading markets from Kraken...{Colors.RESET}")
+                    markets = await exchange._exchange.load_markets()
+                    print(f"  [OK] Loaded {len(markets)} total markets")
                     
-                    base, quote = symbol.split('/')
+                    # Filter for USD/USDT/USDC and crypto pairs only (exclude other fiat currencies)
+                    allowed_quote_currencies = {'USD', 'USDT', 'USDC'}
+                    crypto_assets = {'BTC', 'ETH', 'ADA', 'LTC', 'XRP', 'SOL', 'DOT', 'LINK', 'MATIC', 
+                                    'AVAX', 'UNI', 'ATOM', 'XLM', 'ALGO', 'VET', 'FIL', 'TRX', 'ETC'}
                     
-                    # Include if quote is USD/USDT/USDC
-                    if quote in allowed_quote_currencies:
-                        filtered_pairs.append(symbol)
-                    # Include crypto-to-crypto pairs (both base and quote are crypto)
-                    elif quote in crypto_assets and base in crypto_assets:
-                        filtered_pairs.append(symbol)
-                
-                print(f"  [OK] Filtered to {len(filtered_pairs)} USD/USDT/USDC/crypto pairs (excluded {len(markets) - len(filtered_pairs)} non-USD fiat pairs)")
-                
-                # Priority pairs based on known holdings (scanned first)
-                priority_pairs = [
-                    'BTC/USD', 'ETH/USD', 'ADA/USD', 'ADA/BTC',
-                    'LTC/USD', 'XRP/USD', 'MF/USD', 'LINK/USD'
-                ]
-                
-                # Combine priority pairs first, then remaining filtered pairs
-                priority_set = set(priority_pairs)
-                remaining_pairs = [p for p in filtered_pairs if p not in priority_set]
-                all_pairs = priority_pairs + remaining_pairs
-                
-                print(f"\n{Colors.INFO}[Step 2/4] Scanning {len(all_pairs)} trading pairs for history...{Colors.RESET}")
-                print(f"  Priority pairs: {len(priority_pairs)}")
-                print(f"  Additional pairs: {len(remaining_pairs)}")
-                
-                pairs_with_trades = 0
-                total_fetched = 0
-                pairs_scanned = 0
-                
-                for pair in all_pairs:
-                    # Skip if not in markets (priority pair might not exist)
-                    if pair not in markets:
+                    filtered_pairs = []
+                    for symbol in markets.keys():
+                        if '/' not in symbol:
+                            continue
+                        
+                        base, quote = symbol.split('/')
+                        
+                        # Include if quote is USD/USDT/USDC
+                        if quote in allowed_quote_currencies:
+                            filtered_pairs.append(symbol)
+                        # Include crypto-to-crypto pairs (both base and quote are crypto)
+                        elif quote in crypto_assets and base in crypto_assets:
+                            filtered_pairs.append(symbol)
+                    
+                    print(f"  [OK] Filtered to {len(filtered_pairs)} USD/USDT/USDC/crypto pairs (excluded {len(markets) - len(filtered_pairs)} non-USD fiat pairs)")
+                    
+                    # Priority pairs based on known holdings (scanned first)
+                    priority_pairs = [
+                        'BTC/USD', 'ETH/USD', 'ADA/USD', 'ADA/BTC',
+                        'LTC/USD', 'XRP/USD', 'MF/USD', 'LINK/USD'
+                    ]
+                    
+                    # Combine priority pairs first, then remaining filtered pairs
+                    priority_set = set(priority_pairs)
+                    remaining_pairs = [p for p in filtered_pairs if p not in priority_set]
+                    all_pairs = priority_pairs + remaining_pairs
+                    
+                    print(f"\n{Colors.INFO}[Step 2/4] Scanning {len(all_pairs)} trading pairs for history...{Colors.RESET}")
+                    print(f"  Priority pairs: {len(priority_pairs)}")
+                    print(f"  Additional pairs: {len(remaining_pairs)}")
+                    
+                    pairs_with_trades = 0
+                    total_fetched = 0
+                    pairs_scanned = 0
+                    
+                    for pair in all_pairs:
+                        # Skip if not in markets (priority pair might not exist)
+                        if pair not in markets:
+                            pairs_scanned += 1
+                            print(f"  [{pairs_scanned}/{len(all_pairs)}] {pair}: Not available in markets")
+                            continue
+                        
                         pairs_scanned += 1
-                        print(f"  [{pairs_scanned}/{len(all_pairs)}] {pair}: Not available in markets")
-                        continue
-                    
-                    pairs_scanned += 1
-                    print(f"  [{pairs_scanned}/{len(all_pairs)}] {pair}...", end=' ', flush=True)
-                    
-                    pair_trades = []
-                    offset = 0
-                    batch_size = 50
-                    batch_count = 0
-                    
-                    while True:
-                        try:
-                            # Rate limiting: delay between API calls
-                            if batch_count > 0:
-                                print(f" [Waiting {self.rate_limit_delay}s]", end='', flush=True)
-                                await asyncio.sleep(self.rate_limit_delay)
-                            
-                            # Fetch batch with offset
-                            batch = await exchange._exchange.fetch_my_trades(
-                                symbol=pair,
-                                since=None,  # From beginning
-                                limit=batch_size,
-                                params={'ofs': offset}
-                            )
-                            
-                            if not batch:
-                                break
-                            
-                            pair_trades.extend(batch)
-                            batch_count += 1
-                            offset += batch_size
-                            
-                            # Show progress for pairs with data
-                            if batch_count == 1:
-                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Fetching batch {batch_count} ({len(pair_trades)} trades)...", end='', flush=True)
-                            else:
-                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Batch {batch_count} ({len(pair_trades)} trades)...", end='', flush=True)
-                            
-                            # Stop if we got fewer than batch_size (no more data)
-                            if len(batch) < batch_size:
-                                break
-                            
-                            # Safety limit: max 10,000 trades per pair
-                            if offset >= 10000:
-                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: LIMIT REACHED ({len(pair_trades)} trades)", end='', flush=True)
-                                break
+                        print(f"  [{pairs_scanned}/{len(all_pairs)}] {pair}...", end=' ', flush=True)
+                        
+                        pair_trades = []
+                        offset = 0
+                        batch_size = 50
+                        batch_count = 0
+                        
+                        while True:
+                            try:
+                                # Rate limiting: delay between API calls
+                                if batch_count > 0:
+                                    print(f" [Waiting {self.rate_limit_delay}s]", end='', flush=True)
+                                    await asyncio.sleep(self.rate_limit_delay)
                                 
-                        except Exception as e:
-                            error_msg = str(e).lower()
-                            
-                            # Handle rate limit errors with backoff
-                            if 'rate limit' in error_msg or 'ddosprotection' in error_msg:
-                                retry_delay = 10.0  # 10 second delay for rate limits
-                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: {Colors.WARNING}RATE LIMIT{Colors.RESET} - Waiting {retry_delay:.0f}s...", end='', flush=True)
-                                await asyncio.sleep(retry_delay)
-                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Retrying...", end='', flush=True)
-                                continue  # Retry same request
-                            
-                            # Some pairs may not have trades or may error
-                            if offset == 0:  # No trades at all for this pair
-                                break
-                            else:
-                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: ERROR at offset {offset}", end='', flush=True)
-                                self.logger.warning(f"Error fetching {pair} at offset {offset}: {e}")
-                                break
-                    
-                    if pair_trades:
-                        # Deduplicate before adding
-                        existing_ids = {t.get('id') for t in all_trades}
-                        new_trades = [t for t in pair_trades if t.get('id') not in existing_ids]
-                        all_trades.extend(new_trades)
+                                # Fetch batch with offset
+                                batch = await exchange._exchange.fetch_my_trades(
+                                    symbol=pair,
+                                    since=None,  # From beginning
+                                    limit=batch_size,
+                                    params={'ofs': offset}
+                                )
+                                
+                                if not batch:
+                                    break
+                                
+                                pair_trades.extend(batch)
+                                batch_count += 1
+                                offset += batch_size
+                                
+                                # Show progress for pairs with data
+                                if batch_count == 1:
+                                    print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Fetching batch {batch_count} ({len(pair_trades)} trades)...", end='', flush=True)
+                                else:
+                                    print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Batch {batch_count} ({len(pair_trades)} trades)...", end='', flush=True)
+                                
+                                # Stop if we got fewer than batch_size (no more data)
+                                if len(batch) < batch_size:
+                                    break
+                                
+                                # Safety limit: max 10,000 trades per pair
+                                if offset >= 10000:
+                                    print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: LIMIT REACHED ({len(pair_trades)} trades)", end='', flush=True)
+                                    break
+                                    
+                            except Exception as e:
+                                error_msg = str(e).lower()
+                                
+                                # Handle rate limit errors with backoff
+                                if 'rate limit' in error_msg or 'ddosprotection' in error_msg:
+                                    retry_delay = 10.0  # 10 second delay for rate limits
+                                    print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: {Colors.WARNING}RATE LIMIT{Colors.RESET} - Waiting {retry_delay:.0f}s...", end='', flush=True)
+                                    await asyncio.sleep(retry_delay)
+                                    print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Retrying...", end='', flush=True)
+                                    continue  # Retry same request
+                                
+                                # Some pairs may not have trades or may error
+                                if offset == 0:  # No trades at all for this pair
+                                    break
+                                else:
+                                    print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: ERROR at offset {offset}", end='', flush=True)
+                                    self.logger.warning(f"Error fetching {pair} at offset {offset}: {e}")
+                                    break
                         
-                        pairs_with_trades += 1
-                        total_fetched += len(new_trades)
+                        if pair_trades:
+                            # Deduplicate before adding
+                            existing_ids = {t.get('id') for t in all_trades}
+                            new_trades = [t for t in pair_trades if t.get('id') not in existing_ids]
+                            all_trades.extend(new_trades)
+                            
+                            pairs_with_trades += 1
+                            total_fetched += len(new_trades)
+                            
+                            print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: {Colors.SUCCESS}✓{Colors.RESET} {len(pair_trades)} trades ({len(new_trades)} new, {len(pair_trades) - len(new_trades)} duplicates)")
+                        else:
+                            print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: No trades")
                         
-                        print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: {Colors.SUCCESS}✓{Colors.RESET} {len(pair_trades)} trades ({len(new_trades)} new, {len(pair_trades) - len(new_trades)} duplicates)")
-                    else:
-                        print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: No trades")
-                    
-                    # Show cumulative progress every 10 pairs
-                    if pairs_scanned % 10 == 0:
-                        print(f"  {Colors.INFO}[Progress] {pairs_scanned}/{len(all_pairs)} pairs scanned, {pairs_with_trades} with trades, {len(all_trades)} total trades so far{Colors.RESET}")
+                        # Show cumulative progress every 10 pairs
+                        if pairs_scanned % 10 == 0:
+                            print(f"  {Colors.INFO}[Progress] {pairs_scanned}/{len(all_pairs)} pairs scanned, {pairs_with_trades} with trades, {len(all_trades)} total trades so far{Colors.RESET}")
                 
                 print(f"\n{Colors.SUCCESS}  [OK] Scanned {pairs_scanned} pairs, found trades in {pairs_with_trades} pairs{Colors.RESET}")
                 
@@ -479,21 +498,36 @@ class KrakenFullSync:
                 for symbol, count in sorted(symbol_counts.items(), key=lambda x: x[1], reverse=True):
                     print(f"    - {symbol}: {count} trades")
                 
+                # Success! Return the trades
                 return final_trades
+                    
+            except Exception as e:
+                error_msg = str(e).lower()
                 
-        except Exception as e:
-            error_msg = str(e).lower()
-            
-            # Handle rate limit errors during initialization
-            if 'rate limit' in error_msg or 'ddosprotection' in error_msg:
-                print(f"{Colors.ERROR}  [X] Rate limit exceeded during Kraken API initialization{Colors.RESET}")
-                print(f"{Colors.WARNING}  [Tip] Wait 30-60 seconds before retrying{Colors.RESET}")
-                print(f"{Colors.WARNING}  [Tip] Kraken has strict rate limits - avoid running multiple sync operations simultaneously{Colors.RESET}")
-            else:
-                print(f"{Colors.ERROR}  [X] Failed to fetch history: {e}{Colors.RESET}")
-                import traceback
-                traceback.print_exc()
-            return []
+                # Handle rate limit errors during initialization with retry
+                if 'rate limit' in error_msg or 'ddosprotection' in error_msg:
+                    if init_attempt < max_init_retries - 1:
+                        print(f"\n{Colors.WARNING}[Warning] Rate limit exceeded on initialization attempt {init_attempt + 1}/{max_init_retries}{Colors.RESET}")
+                        print(f"  Kraken's rate limit counter needs time to decrease")
+                        print(f"  Waiting {init_retry_delay:.0f} seconds before retry {init_attempt + 2}/{max_init_retries}...")
+                        await asyncio.sleep(init_retry_delay)
+                        continue  # Retry
+                    else:
+                        print(f"\n{Colors.ERROR}[X] Rate limit exceeded after {max_init_retries} initialization attempts{Colors.RESET}")
+                        print(f"{Colors.WARNING}[Tip] Wait 60-120 seconds before retrying the sync{Colors.RESET}")
+                        print(f"{Colors.WARNING}[Tip] Avoid running multiple operations simultaneously{Colors.RESET}")
+                        print(f"{Colors.WARNING}[Tip] If you just ran this, Kraken's counter hasn't fully reset{Colors.RESET}")
+                        return []
+                else:
+                    # Non-rate-limit error, don't retry
+                    print(f"{Colors.ERROR}  [X] Failed to fetch history: {e}{Colors.RESET}")
+                    import traceback
+                    traceback.print_exc()
+                    return []
+        
+        # If we exit loop without returning, something went wrong
+        print(f"{Colors.ERROR}[X] Failed to initialize after {max_init_retries} attempts{Colors.RESET}")
+        return []
     
     def _get_date_range(self, trades: List[Dict]) -> str:
         """Get date range of trades."""
