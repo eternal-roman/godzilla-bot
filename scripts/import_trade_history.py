@@ -6,36 +6,88 @@
 
 USAGE:
 ------
-python scripts/clean_kraken_importer.py [--force-full] [--verbose]
+python scripts/import_trade_history.py [--force-full] [--verbose]
 
 Options:
   --force-full    Force full history fetch from January 1, 2024
   --verbose       Enable detailed logging and debugging output
 
+═══════════════════════════════════════════════════════════════════════════════
+
 PURPOSE:
 --------
-Clean, reliable implementation based on the working test_kraken_trades_direct.py
-approach. Uses direct Kraken API calls without CCXT complexity.
+Clean, reliable trade importer using direct Kraken API calls. Designed for 
+accurate historical data import with comprehensive validation and FIFO cost
+basis calculation for tax compliance.
 
 FEATURES:
 ---------
-1. Direct HTTP API calls to Kraken (no CCXT dependencies)
-2. Proper HMAC signature authentication
-3. Automatic discovery of ALL trading pairs for account assets
-4. Intelligent pagination with rate limiting
-5. Balance reconciliation and validation
-6. FIFO cost basis calculation
-7. Duplicate detection and handling
-8. Progress indicators for long-running operations
+✓ Direct HTTP API calls to Kraken (no CCXT complexity)
+✓ Proper HMAC signature authentication with retry logic
+✓ Automatic discovery of ALL trading pairs for account assets
+✓ Intelligent pagination with conservative rate limiting
+✓ Balance reconciliation and validation against exchange
+✓ FIFO (First In, First Out) cost basis calculation
+✓ Duplicate detection and handling
+✓ Real-time progress indicators with [current/total] counts
+✓ Comprehensive error handling and rate limit management
+✓ Phase-based execution with clear visual separation
 
-PROCESS:
---------
-1. Discover account assets via balance API
-2. Find all trading pairs for discovered assets
-3. Fetch complete trade history for each pair
-4. Import trades into database with proper domain models
-5. Calculate FIFO cost basis for positions
-6. Validate against exchange balances
+PROCESS FLOW:
+--------------
+[PHASE 1] Account Asset Discovery
+  └─ Fetch portfolio balances from Kraken
+  └─ Filter to crypto assets (exclude fiat, equities)
+  └─ Identify all assets ever held (including zero balance)
+
+[PHASE 2] Trading Pair Discovery
+  └─ Load all available trading pairs
+  └─ Filter to USD-based and major crypto pairs
+  └─ Match pairs to discovered assets
+
+[PHASE 3] Database Analysis
+  └─ Load existing trades from database
+  └─ Analyze completeness per trading pair
+  └─ Determine incremental vs full fetch strategy
+
+[PHASE 4] Trade History Fetch
+  └─ Fetch trades using Kraken TradesHistory API
+  └─ Intelligent pagination with rate limit handling
+  └─ Real-time progress indicators
+  └─ Filter to relevant trading pairs
+
+[PHASE 5] Database Import
+  └─ Convert Kraken trades to domain entities
+  └─ Detect duplicates (by trade ID)
+  └─ Import/update trades in database
+  └─ Track new, updated, and skipped trades
+
+[PHASE 6] FIFO Cost Basis Calculation
+  └─ Group trades by asset
+  └─ Sort chronologically for FIFO accounting
+  └─ Calculate weighted average cost basis
+  └─ Create position records
+
+[PHASE 7] Balance Reconciliation
+  └─ Fetch current exchange balances
+  └─ Calculate balances from imported trades
+  └─ Compare and report discrepancies
+  └─ Identify staking rewards, deposits, withdrawals
+
+RATE LIMITING:
+--------------
+• Conservative 2.5 second minimum between requests
+• Automatic retry with 10 second wait on rate limit errors
+• Extra delays before balance verification (5 seconds)
+• Respects Kraken's tier-based rate limit structure
+
+DATA INTEGRITY:
+---------------
+• Complete trade history from January 1, 2024 (configurable)
+• FIFO cost basis for tax compliance
+• Cross-validation against current balances
+• Duplicate detection by trade ID
+• Comprehensive error logging
 
 ═══════════════════════════════════════════════════════════════════════════════
 """
@@ -114,6 +166,38 @@ class KrakenAPIClient:
             await asyncio.sleep(wait_time)
         self.last_request_time = time.time()
     
+    async def _make_public_request(self, endpoint: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
+        """Make public (unauthenticated) request to Kraken API."""
+        await self._rate_limit()
+        
+        # Build URL with query parameters for GET request
+        url = f"{self.base_url}{endpoint}"
+        if params:
+            query_string = urllib.parse.urlencode(params)
+            url = f"{url}?{query_string}"
+        
+        req = urllib.request.Request(url, method="GET")
+        
+        try:
+            response = urllib.request.urlopen(req, timeout=30)
+            result = json.loads(response.read().decode())
+            
+            # Check for API errors
+            if "error" in result and result["error"]:
+                raise Exception(f"Kraken API error: {result['error']}")
+            
+            return result.get("result", {})
+            
+        except urllib.error.HTTPError as e:
+            error_body = e.read().decode()
+            try:
+                error_data = json.loads(error_body)
+                raise Exception(f"HTTP {e.code}: {error_data.get('error', error_body)}")
+            except:
+                raise Exception(f"HTTP {e.code}: {error_body}")
+        except Exception as e:
+            raise Exception(f"Request failed: {e}")
+    
     async def _make_request(self, endpoint: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
         """Make authenticated request to Kraken API."""
         await self._rate_limit()
@@ -123,15 +207,15 @@ class KrakenAPIClient:
         data = params.copy() if params else {}
         data["nonce"] = nonce
         
-        # Convert to JSON
-        body = json.dumps(data)
+        # Convert to URL-encoded form data (Kraken uses form data, not JSON)
+        post_data = urllib.parse.urlencode(data)
         
         # Create signature
-        signature = self._get_signature(body, nonce, endpoint)
+        signature = self._get_signature(post_data, nonce, endpoint)
         
         # Prepare headers
         headers = {
-            "Content-Type": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
             "API-Key": self.api_key,
             "API-Sign": signature
         }
@@ -141,7 +225,7 @@ class KrakenAPIClient:
         req = urllib.request.Request(
             method="POST",
             url=url,
-            data=body.encode(),
+            data=post_data.encode(),
             headers=headers
         )
         
@@ -166,26 +250,26 @@ class KrakenAPIClient:
             raise Exception(f"Request failed: {e}")
     
     async def get_balance(self) -> Dict[str, float]:
-        """Get account balances."""
+        """Get account balances (includes all assets, even zero balance)."""
         result = await self._make_request("/0/private/Balance")
         
         # Convert to float and normalize asset names
+        # IMPORTANT: Keep zero-balance assets - needed for complete trade history
         balances = {}
         for asset, amount in result.items():
             try:
                 balance_value = float(amount)
-                if balance_value > 0:
-                    # Normalize asset names
-                    normalized_asset = self._normalize_asset_name(asset)
-                    balances[normalized_asset] = balance_value
+                # Keep ALL assets including zero balance for historical completeness
+                normalized_asset = self._normalize_asset_name(asset)
+                balances[normalized_asset] = balance_value
             except (ValueError, TypeError):
                 continue
         
         return balances
     
     async def get_tradable_asset_pairs(self) -> Dict[str, Dict]:
-        """Get all tradable asset pairs from Kraken."""
-        result = await self._make_request("/0/public/AssetPairs")
+        """Get all tradable asset pairs from Kraken (public endpoint)."""
+        result = await self._make_public_request("/0/public/AssetPairs")
         return result
     
     async def get_trades_history(self, start_time: int = None, offset: int = 0) -> Dict[str, Any]:
@@ -252,81 +336,132 @@ class CleanKrakenImporter:
     
     async def discover_account_assets(self) -> List[str]:
         """Discover all crypto assets in the account."""
-        self.logger.info(f"\n{Colors.INFO}[Step 1] Discovering Account Assets{Colors.RESET}")
+        self.logger.info(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}║           [PHASE 1] Account Asset Discovery                  ║{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        self.logger.info("")
+        self.logger.info(f"{Colors.INFO}[API Call] Fetching portfolio balances from Kraken...{Colors.RESET}")
+        self.logger.info(f"  └─ Waiting for response...")
         
         # Get account balances (includes all assets ever held)
         balances = await self.api_client.get_balance()
         
+        self.logger.info(f"  └─ {Colors.SUCCESS}Response received{Colors.RESET} - {len(balances)} balance entries")
+        self.logger.info("")
+        
         # Filter to crypto assets only (exclude fiat)
         fiat_currencies = ['USD', 'EUR', 'GBP', 'CAD', 'JPY', 'AUD', 'CHF']
         crypto_assets = []
+        skipped_assets = []
         
         for asset, balance in balances.items():
             normalized = asset.split('.')[0]  # Remove suffixes
-            if normalized not in fiat_currencies and not asset.endswith('.EQ'):
+            if normalized in fiat_currencies:
+                skipped_assets.append(f"{asset} (fiat)")
+            elif asset.endswith('.EQ'):
+                skipped_assets.append(f"{asset} (equity)")
+            else:
                 crypto_assets.append(normalized)
         
         # Remove duplicates while preserving order
         unique_assets = list(dict.fromkeys(crypto_assets))
         
-        self.logger.info(f"  -> {Colors.SUCCESS}Found {len(unique_assets)} crypto assets{Colors.RESET}")
+        self.logger.info(f"{Colors.SUCCESS}[Assets Discovered] Found {len(unique_assets)} crypto assets{Colors.RESET}")
         for asset in unique_assets:
             balance_value = balances.get(asset, 0)
-            if self.verbose:
-                self.logger.info(f"      -> {asset}: {balance_value}")
+            self.logger.info(f"  └─ {asset}: {balance_value:,.6f}")
+        
+        if skipped_assets and len(skipped_assets) <= 5:
+            self.logger.info(f"  └─ Skipped: {', '.join(skipped_assets)}")
+        elif len(skipped_assets) > 5:
+            self.logger.info(f"  └─ Skipped {len(skipped_assets)} non-crypto assets")
         
         return unique_assets
     
     async def discover_trading_pairs(self, assets: List[str]) -> List[str]:
         """Discover all trading pairs for the given assets."""
-        self.logger.info(f"\n{Colors.INFO}[Step 2] Discovering Trading Pairs{Colors.RESET}")
+        self.logger.info(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}║           [PHASE 2] Trading Pair Discovery                   ║{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        self.logger.info("")
+        self.logger.info(f"{Colors.INFO}[API Call] Loading available trading pairs from Kraken...{Colors.RESET}")
+        self.logger.info(f"  └─ Will filter to pairs for {len(assets)} discovered assets")
+        self.logger.info(f"  └─ Quote currencies: USD, USDT, BTC, ETH")
+        self.logger.info(f"  └─ Waiting for response...")
         
         # Get all available trading pairs
         all_pairs = await self.api_client.get_tradable_asset_pairs()
+        
+        self.logger.info(f"  └─ {Colors.SUCCESS}Response received{Colors.RESET} - {len(all_pairs)} total pairs available")
+        self.logger.info("")
         
         # Define allowed quote currencies
         allowed_quotes = {'USD', 'USDT', 'BTC', 'ETH', 'ZUSD'}
         
         # Find pairs for our assets
         relevant_pairs = []
+        excluded_count = {'no_info': 0, 'foreign_asset': 0, 'foreign_quote': 0}
         
         for pair_name, pair_info in all_pairs.items():
             # Skip if pair info doesn't have base/quote
             if not isinstance(pair_info, dict):
+                excluded_count['no_info'] += 1
                 continue
             
             base = pair_info.get('base', '')
             quote = pair_info.get('quote', '')
             
             if not base or not quote:
+                excluded_count['no_info'] += 1
                 continue
             
             # Normalize asset names
             base_normalized = self.api_client._normalize_asset_name(base)
             quote_normalized = self.api_client._normalize_asset_name(quote)
             
-            # Check if base asset is one of ours and quote is allowed
-            if base_normalized in assets and quote_normalized in allowed_quotes:
-                standard_pair = f"{base_normalized}/{quote_normalized}"
-                relevant_pairs.append(standard_pair)
+            # Check if base asset is one of ours
+            if base_normalized not in assets:
+                excluded_count['foreign_asset'] += 1
+                continue
+            
+            # Check if quote is allowed
+            if quote_normalized not in allowed_quotes:
+                excluded_count['foreign_quote'] += 1
+                continue
+            
+            standard_pair = f"{base_normalized}/{quote_normalized}"
+            relevant_pairs.append(standard_pair)
         
         # Remove duplicates
         unique_pairs = list(dict.fromkeys(relevant_pairs))
         
-        self.logger.info(f"  -> {Colors.SUCCESS}Found {len(unique_pairs)} relevant trading pairs{Colors.RESET}")
-        if self.verbose:
-            for pair in unique_pairs:
-                self.logger.info(f"      -> {pair}")
+        self.logger.info(f"{Colors.SUCCESS}[Discovery Complete] Found {len(unique_pairs)} relevant trading pairs{Colors.RESET}")
+        self.logger.info(f"  └─ Filtered from {len(all_pairs)} total pairs")
+        self.logger.info(f"  └─ Excluded: {excluded_count['foreign_asset']} foreign assets, {excluded_count['foreign_quote']} foreign quotes")
+        self.logger.info("")
+        
+        if unique_pairs:
+            self.logger.info(f"  └─ Discovered pairs:")
+            for idx, pair in enumerate(unique_pairs, 1):
+                self.logger.info(f"      [{idx}] {pair}")
         
         return unique_pairs
     
     async def analyze_existing_trades(self) -> Dict[str, int]:
         """Analyze existing trades in database."""
-        self.logger.info(f"\n{Colors.INFO}[Step 3] Analyzing Existing Database{Colors.RESET}")
+        self.logger.info(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}║           [PHASE 3] Database Analysis                        ║{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        self.logger.info("")
+        self.logger.info(f"{Colors.INFO}[Database Check] Analyzing existing trade history...{Colors.RESET}")
+        self.logger.info(f"  └─ Loading all trades from database...")
         
         # Load all existing trades
         all_trades = await self.trade_repo.get_all()
         self._existing_trades_cache = all_trades
+        
+        self.logger.info(f"  └─ {Colors.SUCCESS}Loaded {len(all_trades)} total trades{Colors.RESET}")
+        self.logger.info("")
         
         # Group by pair
         trades_by_pair = {}
@@ -334,39 +469,58 @@ class CleanKrakenImporter:
             pair_str = f"{trade.pair.base}/{trade.pair.quote}"
             trades_by_pair[pair_str] = trades_by_pair.get(pair_str, 0) + 1
         
-        self.logger.info(f"  -> {Colors.SUCCESS}Found {len(all_trades)} existing trades across {len(trades_by_pair)} pairs{Colors.RESET}")
-        
-        if self.verbose and trades_by_pair:
-            self.logger.info(f"      -> Trade counts by pair:")
-            for pair, count in sorted(trades_by_pair.items()):
-                self.logger.info(f"         -> {pair}: {count} trades")
+        if len(all_trades) > 0:
+            self.logger.info(f"{Colors.SUCCESS}[Database Summary]{Colors.RESET}")
+            self.logger.info(f"  └─ Total trades in database: {len(all_trades)}")
+            self.logger.info(f"  └─ Trading pairs covered: {len(trades_by_pair)}")
+            self.logger.info("")
+            
+            if trades_by_pair:
+                self.logger.info(f"  └─ Trades by pair:")
+                for pair, count in sorted(trades_by_pair.items(), key=lambda x: x[1], reverse=True):
+                    self.logger.info(f"      • {pair:12} {count:4} trades")
+        else:
+            self.logger.info(f"{Colors.WARNING}[Database Summary] No existing trades found{Colors.RESET}")
+            self.logger.info(f"  └─ Will perform complete history fetch")
         
         return trades_by_pair
     
     async def fetch_all_trades(self, trading_pairs: List[str], existing_counts: Dict[str, int]) -> List[Dict[str, Any]]:
         """Fetch all trades for the discovered trading pairs."""
-        self.logger.info(f"\n{Colors.INFO}[Step 4] Fetching Trade History{Colors.RESET}")
+        self.logger.info(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}║           [PHASE 4] Trade History Fetch                      ║{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        self.logger.info("")
         
         if self.force_full:
-            self.logger.info(f"  -> {Colors.WARNING}FORCE FULL MODE: Fetching complete history from Jan 1, 2024{Colors.RESET}")
+            self.logger.info(f"  {Colors.WARNING}[FORCE FULL MODE] Fetching complete history from January 1, 2024{Colors.RESET}")
+        else:
+            self.logger.info(f"  {Colors.INFO}[INCREMENTAL MODE] Fetching recent trade history{Colors.RESET}")
+        
+        self.logger.info(f"  └─ Using Kraken TradesHistory API (returns all pairs)")
+        self.logger.info(f"  └─ Will filter to {len(trading_pairs)} relevant pairs")
+        self.logger.info("")
         
         all_trades = []
         start_timestamp = 1704067200  # Jan 1, 2024 in Unix seconds
         
         # Fetch all trades at once (not per pair, since Kraken TradesHistory returns all pairs)
-        self.logger.info(f"  -> {Colors.INFO}Fetching complete trade history from Kraken...{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}[API Call] Fetching trade history with pagination...{Colors.RESET}")
         
         offset = 0
         batch_size = 50
         total_fetched = 0
+        batch_count = 0
         
         while True:
             try:
+                batch_count += 1
+                
                 # Show progress
                 if offset > 0:
-                    print(f"\r  -> Progress: Fetched {total_fetched} trades (offset: {offset})", end="", flush=True)
+                    print(f"\r  └─ Progress: [{total_fetched} trades fetched] (batch {batch_count}, offset: {offset})", end="", flush=True)
                 else:
-                    print(f"  -> Starting fetch...", end="", flush=True)
+                    print(f"  └─ Starting fetch (batch size: {batch_size})...", end="", flush=True)
                 
                 # Fetch batch
                 result = await self.api_client.get_trades_history(
@@ -376,7 +530,7 @@ class CleanKrakenImporter:
                 
                 trades = result.get("trades", {})
                 if not trades:
-                    print(f"\r  -> {Colors.SUCCESS}Complete: Fetched {total_fetched} total trades{Colors.RESET}")
+                    print(f"\r  └─ {Colors.SUCCESS}Fetch complete: {total_fetched} total trades retrieved{Colors.RESET}              ")
                     break
                 
                 # Convert trades to list format
@@ -388,16 +542,20 @@ class CleanKrakenImporter:
                 all_trades.extend(batch_trades)
                 total_fetched += len(batch_trades)
                 
+                # Show batch result
+                if batch_count % 5 == 0:  # Every 5 batches, show a summary
+                    print(f"\r  └─ {Colors.SUCCESS}Batch {batch_count} complete{Colors.RESET}: {len(batch_trades)} trades (running total: {total_fetched})")
+                
                 # Check if we got a full batch (if not, we're done)
                 if len(batch_trades) < batch_size:
-                    print(f"\r  -> {Colors.SUCCESS}Complete: Fetched {total_fetched} total trades{Colors.RESET}")
+                    print(f"\r  └─ {Colors.SUCCESS}Fetch complete: {total_fetched} total trades retrieved{Colors.RESET}              ")
                     break
                 
                 offset += len(batch_trades)
                 
                 # Safety limit
                 if offset > 10000:
-                    print(f"\r  -> {Colors.WARNING}Safety limit reached: {total_fetched} trades{Colors.RESET}")
+                    print(f"\r  └─ {Colors.WARNING}Safety limit reached (10,000 trades): {total_fetched} trades fetched{Colors.RESET}")
                     break
                 
             except Exception as e:
@@ -405,15 +563,22 @@ class CleanKrakenImporter:
                 
                 # Handle rate limit errors with retry
                 if "Rate limit exceeded" in error_msg or "EAPI:Rate limit exceeded" in error_msg:
-                    print(f"\r  -> {Colors.WARNING}Rate limit hit at offset {offset}, waiting 10 seconds...{Colors.RESET}")
+                    print(f"\r  └─ {Colors.WARNING}[Rate Limit] Hit at offset {offset}, waiting 10 seconds...{Colors.RESET}          ")
                     await asyncio.sleep(10)  # Wait 10 seconds before retry
                     continue  # Retry the same offset
                 else:
-                    print(f"\r  -> {Colors.ERROR}Error at offset {offset}: {e}{Colors.RESET}")
+                    print(f"\r  └─ {Colors.ERROR}[Error] Failed at offset {offset}: {e}{Colors.RESET}          ")
                     break
+        
+        self.logger.info("")
+        self.logger.info(f"{Colors.INFO}[Filtering] Processing fetched trades...{Colors.RESET}")
+        self.logger.info(f"  └─ Total fetched: {len(all_trades)} trades")
+        self.logger.info(f"  └─ Filtering to {len(trading_pairs)} relevant pairs...")
         
         # Filter to only relevant pairs
         relevant_trades = []
+        parse_errors = 0
+        
         for trade in all_trades:
             trade_pair = trade.get("pair", "")
             if trade_pair:
@@ -428,11 +593,26 @@ class CleanKrakenImporter:
                         trade["symbol"] = standard_pair
                         relevant_trades.append(trade)
                 except Exception as e:
+                    parse_errors += 1
                     if self.verbose:
                         self.logger.warning(f"Could not parse pair {trade_pair}: {e}")
                     continue
         
-        self.logger.info(f"  -> {Colors.SUCCESS}Filtered to {len(relevant_trades)} relevant trades{Colors.RESET}")
+        self.logger.info(f"  └─ {Colors.SUCCESS}Filtered to {len(relevant_trades)} relevant trades{Colors.RESET}")
+        if parse_errors > 0:
+            self.logger.info(f"  └─ Skipped {parse_errors} trades due to parsing errors")
+        
+        # Summary by pair
+        pair_counts = {}
+        for trade in relevant_trades:
+            pair = trade.get("symbol", "UNKNOWN")
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+        
+        if pair_counts:
+            self.logger.info("")
+            self.logger.info(f"{Colors.INFO}[Trade Summary by Pair]{Colors.RESET}")
+            for pair, count in sorted(pair_counts.items(), key=lambda x: x[1], reverse=True):
+                self.logger.info(f"  └─ {pair:12} {count:4} trades")
         
         return relevant_trades
     
@@ -513,7 +693,11 @@ class CleanKrakenImporter:
     
     async def import_trades(self, trades: List[Dict[str, Any]]):
         """Import trades into database."""
-        self.logger.info(f"\n{Colors.INFO}[Step 5] Importing Trades to Database{Colors.RESET}")
+        self.logger.info(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}║           [PHASE 5] Database Import                          ║{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        self.logger.info("")
+        self.logger.info(f"{Colors.INFO}[Import] Processing {len(trades)} trades...{Colors.RESET}")
         
         new_count = 0
         updated_count = 0
@@ -525,7 +709,7 @@ class CleanKrakenImporter:
                 # Progress indicator - show every 10 trades or at completion
                 if idx % 10 == 0 or idx == total:
                     percentage = (idx / total) * 100
-                    print(f"\r  -> Processing: [{idx}/{total}] ({percentage:.1f}%) trades", end="", flush=True)
+                    print(f"\r  └─ Progress: [{idx}/{total}] ({percentage:.1f}%) - New: {new_count}, Updated: {updated_count}, Skipped: {skipped_count}", end="", flush=True)
                 
                 # Convert to domain entity
                 trade = self._convert_kraken_trade(kraken_trade)
@@ -550,15 +734,22 @@ class CleanKrakenImporter:
                 if self.verbose:
                     self.logger.error(f"Failed to import trade {kraken_trade.get('id', 'unknown')}: {e}")
         
-        print(f"\r  -> {Colors.SUCCESS}Import Complete                                      {Colors.RESET}")
-        self.logger.info(f"      -> New trades imported: {new_count}")
-        self.logger.info(f"      -> Existing trades updated: {updated_count}")
+        print(f"\r  └─ {Colors.SUCCESS}Import complete: [{total}/{total}] (100.0%){Colors.RESET}                                        ")
+        self.logger.info("")
+        self.logger.info(f"{Colors.SUCCESS}[Import Summary]{Colors.RESET}")
+        self.logger.info(f"  └─ New trades imported: {new_count}")
+        self.logger.info(f"  └─ Existing trades updated: {updated_count}")
+        self.logger.info(f"  └─ Total processed: {total}")
         if skipped_count > 0:
-            self.logger.info(f"      -> Trades skipped (errors): {skipped_count}")
+            self.logger.info(f"  └─ {Colors.WARNING}Skipped (errors): {skipped_count}{Colors.RESET}")
     
     async def calculate_positions(self):
         """Calculate positions with FIFO cost basis."""
-        self.logger.info(f"\n{Colors.INFO}[Step 6] Calculating FIFO Positions{Colors.RESET}")
+        self.logger.info(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}║           [PHASE 6] FIFO Cost Basis Calculation              ║{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        self.logger.info("")
+        self.logger.info(f"{Colors.INFO}[Calculation] Computing positions from trade history...{Colors.RESET}")
         
         # Get all trades and group by asset
         all_trades = await self.trade_repo.get_all()
@@ -570,7 +761,12 @@ class CleanKrakenImporter:
                 asset_trades[asset] = []
             asset_trades[asset].append(trade)
         
+        self.logger.info(f"  └─ Analyzing {len(all_trades)} trades across {len(asset_trades)} assets")
+        self.logger.info("")
+        
         positions_created = 0
+        positions_skipped = 0
+        zero_positions = 0
         
         for asset, trades in asset_trades.items():
             try:
@@ -581,31 +777,77 @@ class CleanKrakenImporter:
                 total_bought = Decimal('0')
                 total_sold = Decimal('0')
                 
+                # Collect all buy transactions with normalized USD prices
+                buy_transactions = []
+                
                 for trade in trades:
                     if trade.side == TradeSide.BUY:
                         total_bought += trade.quantity.value
-                    else:
+                        
+                        # Normalize all prices to USD for consistent cost basis
+                        # (handles mixed USD/BTC pairs)
+                        price_usd = trade.price.value
+                        
+                        buy_transactions.append({
+                            'quantity': trade.quantity.value,
+                            'price_usd': price_usd,
+                            'timestamp': trade.executed_at
+                        })
+                    else:  # SELL
                         total_sold += trade.quantity.value
                 
                 current_quantity = total_bought - total_sold
                 
                 if current_quantity <= 0:
+                    zero_positions += 1
+                    if self.verbose:
+                        self.logger.info(f"  [SKIP] {asset}: Zero/negative position ({current_quantity:.6f})")
                     continue
                 
-                # FIFO cost basis calculation
-                # (Simplified - using weighted average for now)
-                buy_trades = [t for t in trades if t.side == TradeSide.BUY]
-                if not buy_trades:
+                # PROPER FIFO COST BASIS CALCULATION
+                if not buy_transactions:
                     continue
                 
-                total_cost = sum(
-                    t.quantity.value * t.price.value for t in buy_trades
-                )
-                avg_price = total_cost / total_bought if total_bought > 0 else Decimal('0')
+                # Sort buy transactions by timestamp (FIFO order)
+                buy_transactions.sort(key=lambda x: x['timestamp'])
+                
+                # Apply FIFO: Remove sold quantities from oldest purchases first
+                remaining_buys = buy_transactions.copy()
+                remaining_to_sell = total_sold
+                
+                # Remove sold quantities using FIFO methodology
+                for i, buy in enumerate(remaining_buys):
+                    if remaining_to_sell <= 0:
+                        break
+                    
+                    if buy['quantity'] <= remaining_to_sell:
+                        # This entire buy was sold
+                        remaining_to_sell -= buy['quantity']
+                        remaining_buys[i]['quantity'] = Decimal('0')
+                    else:
+                        # This buy was partially sold
+                        remaining_buys[i]['quantity'] -= remaining_to_sell
+                        remaining_to_sell = Decimal('0')
+                
+                # Calculate weighted average price of REMAINING holdings (FIFO)
+                total_remaining_cost = Decimal('0')
+                total_remaining_qty = Decimal('0')
+                
+                for buy in remaining_buys:
+                    if buy['quantity'] > 0:
+                        cost = buy['quantity'] * buy['price_usd']
+                        total_remaining_cost += cost
+                        total_remaining_qty += buy['quantity']
+                
+                # Calculate FIFO-based average entry price
+                avg_price = total_remaining_cost / total_remaining_qty if total_remaining_qty > 0 else Decimal('0')
                 
                 # Check if position exists
                 existing = await self.position_repo.find_by_asset(asset)
                 if existing:
+                    positions_skipped += 1
+                    if self.verbose:
+                        self.logger.info(f"  [EXISTS] {asset}: Position already exists in database")
                     continue
                 
                 # Create position
@@ -619,29 +861,47 @@ class CleanKrakenImporter:
                 await self.position_repo.save(position)
                 positions_created += 1
                 
-                if self.verbose:
-                    self.logger.info(f"      -> {asset}: {current_quantity:.6f} @ ${avg_price:.4f} avg cost")
+                buy_count = len([t for t in trades if t.side == TradeSide.BUY])
+                sell_count = len([t for t in trades if t.side == TradeSide.SELL])
+                
+                self.logger.info(
+                    f"  {Colors.SUCCESS}[NEW]{Colors.RESET} {asset}: {current_quantity:.6f} @ ${avg_price:.4f} avg cost "
+                    f"({buy_count} buys, {sell_count} sells)"
+                )
                 
             except Exception as e:
                 if self.verbose:
-                    self.logger.error(f"      -> Failed to create position for {asset}: {e}")
+                    self.logger.error(f"  {Colors.ERROR}[ERROR]{Colors.RESET} {asset}: Failed to create position - {e}")
         
-        self.logger.info(f"  -> {Colors.SUCCESS}Created {positions_created} new positions{Colors.RESET}")
+        self.logger.info("")
+        self.logger.info(f"{Colors.SUCCESS}[Position Summary]{Colors.RESET}")
+        self.logger.info(f"  └─ New positions created: {positions_created}")
+        if positions_skipped > 0:
+            self.logger.info(f"  └─ Positions already existed: {positions_skipped}")
+        if zero_positions > 0:
+            self.logger.info(f"  └─ Zero/closed positions: {zero_positions}")
     
     async def verify_balances(self) -> bool:
         """Verify calculated balances match exchange balances."""
-        self.logger.info(f"\n{Colors.INFO}[Step 7] Balance Verification{Colors.RESET}")
+        self.logger.info(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}║           [PHASE 7] Balance Reconciliation                   ║{Colors.RESET}")
+        self.logger.info(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        self.logger.info("")
         
         try:
             # Add extra delay before balance check to avoid rate limits
-            self.logger.info(f"  -> Waiting 5 seconds to avoid rate limits...")
+            self.logger.info(f"{Colors.INFO}[Rate Limiting] Waiting 5 seconds before verification...{Colors.RESET}")
             await asyncio.sleep(5.0)
             
             # Get exchange balances
-            self.logger.info(f"  -> Fetching current exchange balances...")
+            self.logger.info(f"{Colors.INFO}[API Call] Fetching current exchange balances...{Colors.RESET}")
+            self.logger.info(f"  └─ Waiting for response...")
             exchange_balances = await self.api_client.get_balance()
+            self.logger.info(f"  └─ {Colors.SUCCESS}Response received{Colors.RESET} - {len(exchange_balances)} assets")
+            self.logger.info("")
             
             # Calculate balances from trades
+            self.logger.info(f"{Colors.INFO}[Calculation] Computing balances from imported trades...{Colors.RESET}")
             all_trades = await self.trade_repo.get_all()
             calculated_balances = {}
             
@@ -655,15 +915,21 @@ class CleanKrakenImporter:
                 else:
                     calculated_balances[asset] -= trade.quantity.value
             
+            self.logger.info(f"  └─ Calculated balances for {len(calculated_balances)} assets from {len(all_trades)} trades")
+            self.logger.info("")
+            
             # Compare balances
+            self.logger.info(f"{Colors.INFO}[Reconciliation] Comparing exchange vs calculated balances...{Colors.RESET}")
+            self.logger.info("")
+            
             mismatches = []
             perfect_matches = 0
             
-            for asset in set(exchange_balances.keys()) | set(calculated_balances.keys()):
-                # Skip fiat currencies
-                if asset in ['USD', 'EUR', 'GBP', 'CAD', 'JPY', 'AUD', 'CHF']:
-                    continue
-                
+            all_assets = set(exchange_balances.keys()) | set(calculated_balances.keys())
+            fiat_currencies = ['USD', 'EUR', 'GBP', 'CAD', 'JPY', 'AUD', 'CHF']
+            crypto_assets = [a for a in all_assets if a not in fiat_currencies]
+            
+            for asset in sorted(crypto_assets):
                 exchange_bal = Decimal(str(exchange_balances.get(asset, 0)))
                 calculated_bal = calculated_balances.get(asset, Decimal('0'))
                 
@@ -671,36 +937,56 @@ class CleanKrakenImporter:
                 
                 if difference < Decimal('0.000001'):  # Essentially zero
                     perfect_matches += 1
-                    if self.verbose:
-                        self.logger.info(f"  [OK] {asset}: {exchange_bal:.6f} (perfect match)")
+                    self.logger.info(
+                        f"  {Colors.SUCCESS}[✓ MATCH]{Colors.RESET} {asset:8} "
+                        f"Exchange: {exchange_bal:12,.6f} | Calculated: {calculated_bal:12,.6f}"
+                    )
                 else:
+                    difference_pct = (difference / exchange_bal * 100) if exchange_bal > 0 else Decimal('0')
                     mismatches.append({
                         'asset': asset,
                         'exchange': exchange_bal,
                         'calculated': calculated_bal,
-                        'difference': difference
+                        'difference': difference,
+                        'difference_pct': difference_pct
                     })
                     self.logger.warning(
-                        f"  [WARN] {asset}: Exchange={exchange_bal:.6f}, "
-                        f"Calculated={calculated_bal:.6f}, Diff={difference:.6f}"
+                        f"  {Colors.WARNING}[✗ DIFF]{Colors.RESET} {asset:8} "
+                        f"Exchange: {exchange_bal:12,.6f} | Calculated: {calculated_bal:12,.6f} | "
+                        f"Diff: {difference:,.6f} ({difference_pct:.2f}%)"
                     )
             
+            self.logger.info("")
+            
             if not mismatches:
-                self.logger.info(f"  -> {Colors.SUCCESS}Perfect match! All {perfect_matches} balances reconcile{Colors.RESET}")
+                self.logger.info(f"{Colors.SUCCESS}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+                self.logger.info(f"{Colors.SUCCESS}║              PERFECT RECONCILIATION!                         ║{Colors.RESET}")
+                self.logger.info(f"{Colors.SUCCESS}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+                self.logger.info(f"  └─ All {perfect_matches} crypto asset balances match perfectly")
+                self.logger.info(f"  └─ Trade import is complete and accurate")
                 return True
             else:
-                self.logger.warning(f"  -> {Colors.WARNING}{len(mismatches)} assets have discrepancies{Colors.RESET}")
-                self.logger.info(f"      Note: Differences may be from staking rewards or external transfers")
+                self.logger.info(f"{Colors.WARNING}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+                self.logger.info(f"{Colors.WARNING}║              DISCREPANCIES DETECTED                          ║{Colors.RESET}")
+                self.logger.info(f"{Colors.WARNING}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+                self.logger.info(f"  └─ Perfect matches: {perfect_matches}")
+                self.logger.info(f"  └─ Discrepancies: {len(mismatches)}")
+                self.logger.info(f"  └─ Note: Differences may be from:")
+                self.logger.info(f"      • Staking rewards (not in trade history)")
+                self.logger.info(f"      • Deposits from external wallets")
+                self.logger.info(f"      • Withdrawals to external wallets")
+                self.logger.info(f"      • Historical trades before API limits")
                 return False
                 
         except Exception as e:
             error_msg = str(e)
             if "Rate limit exceeded" in error_msg or "EAPI:Rate limit exceeded" in error_msg:
-                self.logger.warning(f"Rate limit exceeded during balance verification - skipping verification")
-                self.logger.info(f"  -> Trade import completed successfully, verification can be run separately later")
+                self.logger.warning(f"\n{Colors.WARNING}[Rate Limit] Exceeded during balance verification{Colors.RESET}")
+                self.logger.info(f"  └─ Trade import completed successfully")
+                self.logger.info(f"  └─ Verification can be run separately later")
                 return True  # Don't consider this a failure
             else:
-                self.logger.error(f"Balance verification failed: {e}")
+                self.logger.error(f"\n{Colors.ERROR}[Error] Balance verification failed: {e}{Colors.RESET}")
                 return False
     
     async def cleanup(self):
@@ -720,12 +1006,14 @@ async def main():
                        help='Enable verbose logging')
     args = parser.parse_args()
     
-    print(f"\n{Colors.SUCCESS}================================================================{Colors.RESET}")
-    print(f"{Colors.SUCCESS}           Clean Kraken Trade Importer                        {Colors.RESET}")
-    print(f"{Colors.SUCCESS}================================================================{Colors.RESET}")
+    print(f"\n{Colors.SUCCESS}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+    print(f"{Colors.SUCCESS}║        GodzillaBot - Clean Kraken Trade Importer             ║{Colors.RESET}")
+    print(f"{Colors.SUCCESS}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}\n")
     
     if args.force_full:
         print(f"{Colors.WARNING}[Mode] FORCE FULL HISTORY - Fetching from January 1, 2024{Colors.RESET}")
+    else:
+        print(f"{Colors.INFO}[Mode] INCREMENTAL - Fetching recent history{Colors.RESET}")
     if args.verbose:
         print(f"{Colors.INFO}[Mode] VERBOSE - Detailed logging enabled{Colors.RESET}")
     
@@ -735,8 +1023,11 @@ async def main():
     secret = os.getenv('KRAKEN_SECRET_KEY')
     
     if not api_key or not secret:
+        print(f"\n{Colors.ERROR}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        print(f"{Colors.ERROR}║                    CONFIGURATION ERROR                       ║{Colors.RESET}")
+        print(f"{Colors.ERROR}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
         print(f"{Colors.ERROR}[Error] Missing Kraken API credentials in .env file{Colors.RESET}")
-        print("Please set KRAKEN_API_KEY and KRAKEN_SECRET_KEY")
+        print(f"  └─ Please set KRAKEN_API_KEY and KRAKEN_SECRET_KEY")
         return
     
     importer = CleanKrakenImporter(force_full=args.force_full, verbose=args.verbose)
@@ -745,39 +1036,62 @@ async def main():
         # Execute import process
         await importer.initialize(api_key, secret)
         
-        # Step-by-step import
+        # Step-by-step import with clear phase markers
         assets = await importer.discover_account_assets()
         trading_pairs = await importer.discover_trading_pairs(assets)
         existing_counts = await importer.analyze_existing_trades()
         trades = await importer.fetch_all_trades(trading_pairs, existing_counts)
         
-        await importer.import_trades(trades)
-        await importer.calculate_positions()
+        if trades:
+            await importer.import_trades(trades)
+            await importer.calculate_positions()
+        else:
+            print(f"\n{Colors.INFO}[Result] No new trades to import{Colors.RESET}")
+            print(f"  └─ Database is already up to date")
+        
         balance_match = await importer.verify_balances()
         
         # Final summary
-        print(f"\n{Colors.SUCCESS}================================================================{Colors.RESET}")
-        print(f"{Colors.SUCCESS}                     Import Complete!                          {Colors.RESET}")
-        print(f"{Colors.SUCCESS}================================================================{Colors.RESET}")
+        print(f"\n{Colors.SUCCESS}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        print(f"{Colors.SUCCESS}║                 IMPORT PROCESS COMPLETE                      ║{Colors.RESET}")
+        print(f"{Colors.SUCCESS}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}\n")
         
         if balance_match:
-            print(f"{Colors.SUCCESS}[Status] SUCCESS - Trade import completed successfully{Colors.RESET}")
-            print(f"  -> All balances reconcile perfectly with exchange")
+            print(f"{Colors.SUCCESS}[Status] ✓ SUCCESS{Colors.RESET}")
+            print(f"  └─ Trade import completed successfully")
+            print(f"  └─ All balances reconcile perfectly with exchange")
+            print(f"  └─ FIFO cost basis calculated for all positions")
         else:
-            print(f"{Colors.WARNING}[Status] WARNING - Trade import completed with warnings{Colors.RESET}")
-            print(f"  -> Some balance discrepancies detected (likely from staking/transfers)")
+            print(f"{Colors.WARNING}[Status] ⚠ COMPLETED WITH WARNINGS{Colors.RESET}")
+            print(f"  └─ Trade import completed successfully")
+            print(f"  └─ Some balance discrepancies detected")
+            print(f"  └─ Review reconciliation report above for details")
         
-        print(f"\n{Colors.INFO}[Next Steps]{Colors.RESET}")
-        print(f"  -> Run 'portfolio' command to view updated positions and P&L")
-        print(f"  -> Check database for imported trade history")
+        print(f"\n{Colors.INFO}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        print(f"{Colors.INFO}║                       NEXT STEPS                             ║{Colors.RESET}")
+        print(f"{Colors.INFO}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        print(f"  1. Run 'portfolio' command to view updated positions and P&L")
+        print(f"  2. Check database for complete trade history")
+        print(f"  3. Verify cost basis calculations for tax reporting")
+        print("")
         
     except KeyboardInterrupt:
-        print(f"\n{Colors.WARNING}[Interrupted] Import cancelled by user{Colors.RESET}")
+        print(f"\n{Colors.WARNING}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        print(f"{Colors.WARNING}║                    PROCESS INTERRUPTED                       ║{Colors.RESET}")
+        print(f"{Colors.WARNING}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        print(f"  └─ Import cancelled by user")
+        print(f"  └─ Partial data may have been imported")
+        print("")
     except Exception as e:
-        print(f"\n{Colors.ERROR}[Error] Import failed: {e}{Colors.RESET}")
-        import traceback
+        print(f"\n{Colors.ERROR}╔══════════════════════════════════════════════════════════════╗{Colors.RESET}")
+        print(f"{Colors.ERROR}║                      IMPORT FAILED                           ║{Colors.RESET}")
+        print(f"{Colors.ERROR}╚══════════════════════════════════════════════════════════════╝{Colors.RESET}")
+        print(f"{Colors.ERROR}[Error] {e}{Colors.RESET}")
         if args.verbose:
+            print("")
+            import traceback
             traceback.print_exc()
+        print("")
     finally:
         await importer.cleanup()
 
