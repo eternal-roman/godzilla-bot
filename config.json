@@ -1,7 +1,7 @@
 {
   "trading": {
     "mode": "dry_run",
-    "pairs": ["BTC/USD", "ADA/BTC", "ADA/USD"],
+    "pairs": ["BTC/USD", "ETH/USD", "ADA/BTC", "ADA/USD"],
     "intervals": ["1h", "4h", "1d"],
     "confidence_threshold": 0.7,
     "query_interval": 2700,

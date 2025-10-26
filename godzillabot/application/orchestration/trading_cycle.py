@@ -34,6 +34,7 @@ from godzillabot.infrastructure.logging import (
     DualLoggingAdapter, 
     ConsoleLogger
 )
+from godzillabot.infrastructure.services.asset_discovery_service import AssetDiscoveryService
 from godzillabot.shared.constants import Colors
 from .trading_state import TradingState, TradingStateMachine
 
@@ -79,7 +80,8 @@ class TradingCycleOrchestrator:
         portfolio_handler: Optional[PortfolioHandler] = None,
         config: Optional[TradingCycleConfig] = None,
         enhanced_data_service: Optional[EnhancedMarketDataService] = None,
-        multi_stage_ai: Optional[MultiStageAIOrchestrator] = None
+        multi_stage_ai: Optional[MultiStageAIOrchestrator] = None,
+        asset_discovery_service: Optional[AssetDiscoveryService] = None
     ):
         """Initialize orchestrator.
         
@@ -111,6 +113,7 @@ class TradingCycleOrchestrator:
         # Enhanced AI-driven services
         self._enhanced_data_service = enhanced_data_service
         self._multi_stage_ai = multi_stage_ai
+        self._asset_discovery_service = asset_discovery_service
         
         # Dual logging setup for professional interface
         self._structured_logger = StructuredLogger(__name__ + ".structured")
@@ -230,15 +233,13 @@ class TradingCycleOrchestrator:
                 await self._handle_cycle_error(e)
     
     async def _fetch_market_data(self) -> None:
-        """Market data fetch with professional formatting."""
+        """Market data fetch with professional formatting and asset discovery."""
         try:
-            # Get trading pairs from settings
-            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+            # Discover new assets from portfolio before fetching market data
+            await self._discover_new_assets()
             
-            # Logging - start
-            self._dual_logger.console.info(
-                f"{Colors.INFO}[Market Data]{Colors.RESET} Fetching latest prices..."
-            )
+            # Get trading pairs from settings (may have been updated by asset discovery)
+            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
             
             # Fetch market data for each pair
             market_data = {}
@@ -272,6 +273,47 @@ class TradingCycleOrchestrator:
             self._dual_logger.log_error("market_data_fetch", str(e), "market_data")
             self._state_machine.transition_to(TradingState.ERROR, f"Market data fetch error: {str(e)}")
             raise
+    
+    async def _discover_new_assets(self) -> None:
+        """Discover new assets from portfolio and add them to trading pairs."""
+        if not self._asset_discovery_service:
+            return
+        
+        try:
+            # Get portfolio status to discover assets
+            portfolio_status = await self._get_portfolio_status()
+            if not portfolio_status:
+                return
+            
+            # Extract asset names from portfolio
+            portfolio_assets = []
+            for position in portfolio_status.positions:
+                portfolio_assets.append(position.asset)
+            
+            # Add cash balance as an asset if it's not USD
+            if portfolio_status.cash_balance.currency != "USD":
+                portfolio_assets.append(portfolio_status.cash_balance.currency)
+            
+            # Discover and add new assets
+            newly_added_pairs = await self._asset_discovery_service.discover_and_add_assets(
+                portfolio_assets=portfolio_assets,
+                base_currency="USD"
+            )
+            
+            # Reload settings if new pairs were added
+            if newly_added_pairs:
+                from godzillabot.shared.config import ConfigLoader
+                config_loader = ConfigLoader()
+                self._settings = config_loader.load_from_file('config.json')
+                
+                self._dual_logger.console.info(
+                    f"{Colors.SUCCESS}[Asset Discovery]{Colors.RESET} "
+                    f"Added {len(newly_added_pairs)} new trading pairs: {', '.join(newly_added_pairs)}"
+                )
+                
+        except Exception as e:
+            self._logger.warning(f"Asset discovery failed: {e}")
+            # Don't raise - asset discovery failure shouldn't stop trading cycle
     
     async def _analyze_markets(self) -> None:
         """Market analysis with clean visual display."""
@@ -331,46 +373,83 @@ class TradingCycleOrchestrator:
             
             # Use sophisticated multi-stage AI if available
             if self._multi_stage_ai and self._enhanced_data_service:
-                # Process all configured trading pairs
+                # Process all configured trading pairs with retry logic
                 for pair_symbol in self._settings.trading.pairs:
                     try:
                         trading_pair = TradingPair.from_symbol(pair_symbol)
+                        ai_result = None
+                        max_retries = 3
+                        retry_delay = 2.0  # seconds
                         
-                        # Perform intelligent multi-stage analysis for this pair
-                        ai_result = await self._multi_stage_ai.get_intelligent_trading_decision(
-                            pair=trading_pair,
-                            portfolio_status=portfolio_status,
-                            force_deep_analysis=False
-                        )
-                
+                        for attempt in range(max_retries):
+                            try:
+                                self._logger.info(f"Requesting AI decision for {pair_symbol} (attempt {attempt + 1}/{max_retries})")
+                                
+                                # Perform intelligent multi-stage analysis for this pair with timeout
+                                ai_result = await asyncio.wait_for(
+                                    self._multi_stage_ai.get_intelligent_trading_decision(
+                                        pair=trading_pair,
+                                        portfolio_status=portfolio_status,
+                                        force_deep_analysis=False
+                                    ),
+                                    timeout=30.0  # 30 seconds max per request
+                                )
+                                
+                                # Validate the result
+                                if ai_result and (ai_result.deep_analysis or ai_result.quick_assessment):
+                                    self._logger.info(f"Successfully received AI decision for {pair_symbol}")
+                                    break
+                                else:
+                                    raise ValueError("AI returned None or invalid result")
+                                    
+                            except asyncio.TimeoutError:
+                                error_msg = f"AI decision request timed out for {pair_symbol}"
+                                self._logger.warning(f"{error_msg} (attempt {attempt + 1}/{max_retries})")
+                                
+                                if attempt < max_retries - 1:
+                                    self._logger.info(f"Retrying AI decision for {pair_symbol} in {retry_delay}s...")
+                                    await asyncio.sleep(retry_delay)
+                                    retry_delay *= 1.5  # Exponential backoff
+                                else:
+                                    self._logger.error(f"All AI decision attempts timed out for {pair_symbol}")
+                                    raise asyncio.TimeoutError(error_msg)
+                                    
+                            except Exception as pair_error:
+                                self._logger.warning(f"AI decision attempt {attempt + 1} failed for {pair_symbol}: {pair_error}")
+                                
+                                if attempt < max_retries - 1:
+                                    self._logger.info(f"Retrying AI decision for {pair_symbol} in {retry_delay}s...")
+                                    await asyncio.sleep(retry_delay)
+                                    retry_delay *= 1.5  # Exponential backoff
+                                else:
+                                    self._logger.error(f"All AI decision attempts failed for {pair_symbol}")
+                                    raise pair_error
+                        
                         # Convert to standard decision format
-                        if ai_result.deep_analysis and hasattr(ai_result.deep_analysis, 'confidence'):
+                        if ai_result and ai_result.deep_analysis and hasattr(ai_result.deep_analysis, 'confidence'):
+                            deep_analysis = ai_result.deep_analysis
                             decision = {
-                                'action': ai_result.deep_analysis.action,
-                                'confidence': ai_result.deep_analysis.confidence,
-                                'reasoning': ai_result.deep_analysis.reasoning,
+                                'action': getattr(deep_analysis, 'action', 'HOLD'),
+                                'confidence': getattr(deep_analysis, 'confidence', 0.5),
+                                'reasoning': getattr(deep_analysis, 'reasoning', 'Deep analysis completed'),
                                 'pair': str(trading_pair),
-                                'strategy': ai_result.deep_analysis.strategy,
-                                'risk_assessment': ai_result.deep_analysis.risk_assessment,
-                                'position_sizing': ai_result.deep_analysis.position_sizing,
-                                'entry_exit_levels': ai_result.deep_analysis.entry_exit_levels
+                                'strategy': getattr(deep_analysis, 'strategy', 'unknown'),
+                                'risk_assessment': getattr(deep_analysis, 'risk_assessment', 'medium'),
+                                'position_sizing': getattr(deep_analysis, 'position_sizing', 'standard'),
+                                'entry_exit_levels': getattr(deep_analysis, 'entry_exit_levels', {})
                             }
-                        elif ai_result.quick_assessment and ai_result.quick_assessment.immediate_action and hasattr(ai_result.quick_assessment, 'confidence'):
+                        elif ai_result and ai_result.quick_assessment and ai_result.quick_assessment.immediate_action and hasattr(ai_result.quick_assessment, 'confidence'):
                             immediate = ai_result.quick_assessment.immediate_action
                             decision = {
-                                'action': immediate['action'],
+                                'action': immediate.get('action', 'HOLD'),
                                 'confidence': immediate.get('quick_confidence', ai_result.quick_assessment.confidence if ai_result.quick_assessment else 0.5),
                                 'reasoning': ai_result.quick_assessment.reasoning if ai_result.quick_assessment else 'Quick assessment completed',
                                 'pair': str(trading_pair),
                                 'urgency': immediate.get('urgency', 'medium')
                             }
                         else:
-                            decision = {
-                                'action': 'HOLD',
-                                'confidence': ai_result.quick_assessment.confidence if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'confidence')) else 0.5,
-                                'reasoning': ai_result.quick_assessment.reasoning if (ai_result.quick_assessment and hasattr(ai_result.quick_assessment, 'reasoning')) else 'Quick assessment recommends holding',
-                                'pair': str(trading_pair)
-                            }
+                            # This should not happen with retry logic, but keeping as safety
+                            raise ValueError("AI analysis returned invalid result after retries")
                         
                         # Store decision for this pair
                         all_decisions[pair_symbol] = {
@@ -379,18 +458,16 @@ class TradingCycleOrchestrator:
                         }
                         
                     except Exception as pair_error:
-                        self._logger.error(f"Failed to get AI decision for {pair_symbol}: {pair_error}")
-                        # Create fallback decision for this pair
-                        all_decisions[pair_symbol] = {
-                            'decision': {
-                                'action': 'HOLD',
-                                'confidence': 0.0,
-                                'reasoning': f"Failed to analyze {pair_symbol}: {str(pair_error)}",
-                                'pair': pair_symbol,
-                                'risk_assessment': 'high'
-                            },
-                            'ai_result': None
-                        }
+                        # If all retries failed for this pair, skip it and continue with others
+                        self._logger.error(f"Failed to get AI decision for {pair_symbol} after all retries: {pair_error}")
+                        self._logger.info(f"Skipping {pair_symbol} and continuing with other pairs...")
+                        continue
+                
+                # Check if we have any successful decisions
+                if not all_decisions:
+                    self._logger.error("No AI decisions were successfully obtained for any trading pairs")
+                    self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "AI analysis failed for all pairs")
+                    return
                 
                 # Store all decisions and select primary for execution
                 self._context.ai_decision = all_decisions
@@ -471,7 +548,6 @@ class TradingCycleOrchestrator:
     
     def _log_multi_pair_ai_decisions(self, all_decisions: Dict[str, Dict[str, Any]]) -> None:
         """Log AI decisions for all trading pairs with improved formatting."""
-        self._dual_logger.console.info(f"{Colors.INFO}[AI Decision]{Colors.RESET} Requesting trading decision...")
         
         for pair_symbol, pair_data in all_decisions.items():
             decision = pair_data.get('decision', {})
@@ -496,46 +572,41 @@ class TradingCycleOrchestrator:
                 self._dual_logger.console.info("")
     
     def _display_full_reasoning(self, reasoning: str) -> None:
-        """Display AI reasoning with proper formatting and no truncation."""
-        if not reasoning:
+        """Display AI reasoning with clean formatting and proper angle brackets."""
+        if not reasoning or reasoning is None:
             self._dual_logger.console.info("  └─ Reasoning: No reasoning provided")
             return
         
-        # Split reasoning into logical parts for better readability
-        lines = reasoning.split('\n')
-        first_line = lines[0].strip()
+        # Clean up the reasoning text
+        reasoning = str(reasoning).strip()
         
-        # Always show first line in full
-        self._dual_logger.console.info(f"  └─ Reasoning: {first_line}")
+        # Split by sentences (period, exclamation, question mark followed by space)
+        import re
+        sentences = re.split(r'[.!?]\s+', reasoning)
         
-        # Show additional lines if they exist
-        if len(lines) > 1:
-            for i, line in enumerate(lines[1:], 1):
-                line = line.strip()
-                if line:  # Skip empty lines
-                    if i <= 3:  # Show up to 3 additional lines for readability
-                        self._dual_logger.console.info(f"    └─ {line}")
-                    else:
-                        # If more than 3 additional lines, show count
-                        remaining = len([l for l in lines[i+1:] if l.strip()])
-                        if remaining > 0:
-                            self._dual_logger.console.info(f"    └─ (Analysis continues with {remaining} additional points...)")
-                        break
+        # Filter out empty sentences and clean them
+        clean_sentences = [s.strip() for s in sentences if s.strip()]
         
-        # If it's a single long line, break it into readable chunks
-        elif len(first_line) > 120:
-            # Split long single line at sentence boundaries or commas
-            import re
-            sentences = re.split(r'[.!?]\s+|,\s+', first_line)
-            if len(sentences) > 1:
-                for i, sentence in enumerate(sentences[1:], 1):
-                    if sentence.strip() and i <= 3:  # Show up to 3 additional sentence parts
-                        self._dual_logger.console.info(f"    └─ {sentence.strip()}")
-                    elif sentence.strip() and i > 3:
-                        remaining = len([s for s in sentences[i+1:] if s.strip()])
-                        if remaining > 0:
-                            self._dual_logger.console.info(f"    └─ (Continues with {remaining} additional points...)")
-                        break
+        if not clean_sentences:
+            self._dual_logger.console.info("  └─ Reasoning: No reasoning provided")
+            return
+        
+        # Display first sentence as main reasoning
+        first_sentence = clean_sentences[0]
+        if not first_sentence.endswith(('.', '!', '?')):
+            first_sentence += '.'
+        self._dual_logger.console.info(f"  └─ Reasoning: {first_sentence}")
+        
+        # Display additional sentences with angle brackets (up to 2 more for readability)
+        for i, sentence in enumerate(clean_sentences[1:3], 1):
+            if not sentence.endswith(('.', '!', '?')):
+                sentence += '.'
+            self._dual_logger.console.info(f"    └─ {sentence}")
+        
+        # If there are more sentences, show a summary
+        if len(clean_sentences) > 3:
+            remaining = len(clean_sentences) - 3
+            self._dual_logger.console.info(f"    └─ (Analysis continues with {remaining} additional points...)")
     
     async def _evaluate_and_execute(self) -> None:
         """Trade evaluation and execution for all trading pairs."""

@@ -26,6 +26,7 @@ from godzillabot.infrastructure.logging import (
     DualLoggingAdapter
 )
 from godzillabot.infrastructure.validation.calculation_validator import CalculationValidator
+from godzillabot.infrastructure.services.asset_discovery_service import AssetDiscoveryService
 
 # AI services
 from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
@@ -409,6 +410,29 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     
     container.register_singleton(AdvancedTradingService, factory=create_advanced_trading_service)
     
+    # Register asset discovery service early to avoid circular dependencies
+    def create_asset_discovery_service():
+        try:
+            market_data_repo = container.get(MarketDataRepository)
+            exchange_service = container.get('ExchangeService')
+            config_loader = container.get(ConfigLoader)
+            logger = StructuredLogger("godzillabot.asset_discovery")
+            
+            logger.debug("Creating AssetDiscoveryService with all dependencies")
+            service = AssetDiscoveryService(
+                market_data_repo=market_data_repo,
+                exchange_service=exchange_service,
+                config_loader=config_loader,
+                logger=logger
+            )
+            logger.debug("AssetDiscoveryService created successfully")
+            return service
+        except Exception as e:
+            logger.error(f"Failed to create AssetDiscoveryService: {e}")
+            raise
+    
+    container.register_singleton(AssetDiscoveryService, factory=create_asset_discovery_service)
+    
     # Register portfolio query handler with cost basis support
     def create_portfolio_handler():
         position_repo = container.get(PositionRepository)
@@ -425,11 +449,25 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
                 # Get all trades to find ones involving this asset
                 all_trades = await trade_repo.get_all()
                 
+                # Debug logging for trade retrieval
+                logger.debug(f"Retrieved {len(all_trades)} total trades from database")
+                
                 # Filter trades where the base asset matches the requested asset
                 relevant_trades = [
                     trade for trade in all_trades 
                     if trade.pair.base == asset and trade.status.value.lower() in ['executed', 'closed', 'filled']
                 ]
+                
+                # Debug logging for trade filtering
+                logger.debug(f"Found {len(relevant_trades)} relevant trades for {asset} after status filtering")
+                
+                # If no trades found with strict status filtering, try with more lenient filtering
+                if not relevant_trades:
+                    relevant_trades = [
+                        trade for trade in all_trades 
+                        if trade.pair.base == asset
+                    ]
+                    logger.warning(f"No trades found for {asset} with strict status filtering. Found {len(relevant_trades)} with lenient filtering.")
                 
                 # Convert trades to trade history format expected by cost basis calculator
                 trade_history = []
@@ -480,13 +518,23 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             market_data = await exchange_service.get_market_data(TradingPair('BTC', 'USD'))
             return Decimal(str(market_data.last.value))
         
+        # Debug logging for portfolio handler creation
+        logger = StructuredLogger("portfolio_handler_creation")
+        try:
+            asset_discovery_service = container.get(AssetDiscoveryService)
+            logger.debug(f"Retrieved AssetDiscoveryService: {asset_discovery_service is not None}")
+        except Exception as e:
+            logger.error(f"Failed to get AssetDiscoveryService: {e}")
+            asset_discovery_service = None
+        
         return PortfolioHandler(
             position_repo=position_repo,
             market_data_repo=market_data_repo,
             cost_basis_calculator=cost_basis_calculator,
             get_balance_fn=exchange_service.get_balance,
             get_trade_history_fn=get_trade_history,
-            get_btc_usd_rate_fn=get_btc_usd_rate
+            get_btc_usd_rate_fn=get_btc_usd_rate,
+            asset_discovery_service=asset_discovery_service
         )
     
     # Register unified portfolio handler
@@ -565,7 +613,8 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
                 position_monitoring_interval=trading_constants.position_monitoring_interval_sec
             ),
             enhanced_data_service=container.get(EnhancedMarketDataService),
-            multi_stage_ai=container.get(MultiStageAIOrchestrator)
+            multi_stage_ai=container.get(MultiStageAIOrchestrator),
+            asset_discovery_service=container.get(AssetDiscoveryService)
         )
     
     container.register_singleton(TradingCycleOrchestrator, factory=create_trading_orchestrator)
@@ -668,6 +717,8 @@ def register_integrated_services(container: DIContainer) -> None:
     container.register_singleton(TradingLedger)
     container.register_singleton(CalculationValidator)
     container.register_singleton(AIDecisionTracker)
+    
+    # Asset discovery service already registered in main container setup
     
     # Register dual logging
     def create_dual_logger():

@@ -138,7 +138,10 @@ class PortfolioValueCalculator:
             accuracy_scores.append(confidence_score)
             
             # Log individual confidence scores for debugging
-            self._logger.info(f"{position.asset} cost basis: method={cost_basis_method}, confidence={confidence_score:.1%}")
+            if confidence_score < 0.5:  # Low confidence - use warning
+                self._logger.warning(f"{position.asset} cost basis: method={cost_basis_method}, confidence={confidence_score:.1%}")
+            else:  # High confidence - use info
+                self._logger.info(f"{position.asset} cost basis: method={cost_basis_method}, confidence={confidence_score:.1%}")
             
             # Determine position status
             status = self._determine_position_status(pnl_pct, current_price.value, avg_entry_price)
@@ -202,8 +205,11 @@ class PortfolioValueCalculator:
             trade_history = await self._get_trade_history_fn(asset)
             
             if not trade_history:
-                self._logger.debug(f"No trade history available for {asset}")
+                self._logger.warning(f"No trade history available for {asset} - using fallback cost basis")
                 return None
+            
+            # Debug logging for trade history
+            self._logger.debug(f"Retrieved {len(trade_history)} trade records for {asset}")
             
             # Calculate cost basis using comprehensive algorithm
             return await self._cost_basis_calculator.calculate_position_cost_basis(

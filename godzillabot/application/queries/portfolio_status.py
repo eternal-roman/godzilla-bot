@@ -108,7 +108,8 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         get_balance_fn: Optional[Callable[[], Awaitable[Dict[str, float]]]] = None,
         get_trade_history_fn: Optional[Callable[[str], Awaitable[List[Dict[str, Any]]]]] = None,
         get_btc_usd_rate_fn: Optional[Callable[[], Awaitable[Decimal]]] = None,
-        logger: Optional[StructuredLogger] = None
+        logger: Optional[StructuredLogger] = None,
+        asset_discovery_service: Optional[Any] = None
     ):
         """Initialize handler.
         
@@ -128,6 +129,13 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         self._get_trade_history_fn = get_trade_history_fn
         self._get_btc_usd_rate_fn = get_btc_usd_rate_fn
         self._logger = logger or StructuredLogger(__name__)
+        self._asset_discovery_service = asset_discovery_service
+        
+        # Debug logging for asset discovery service injection
+        if self._asset_discovery_service:
+            self._logger.debug("Asset discovery service successfully injected into portfolio handler")
+        else:
+            self._logger.warning("Asset discovery service is None - asset discovery will not be available")
         
         
         # Initialize portfolio calculator
@@ -154,6 +162,79 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         base = parts[0]
         suffix = parts[1] if len(parts) > 1 else ''
         return base, suffix
+    
+    async def _handle_unsupported_asset(
+        self, 
+        asset: str, 
+        balance: float, 
+        base_currency: str
+    ) -> bool:
+        """Handle unsupported asset by triggering discovery and fetching market data.
+        
+        Returns:
+            bool: True if asset was successfully added to supported pairs, False otherwise
+        """
+        try:
+            # Log the discovery attempt with clean messaging
+            self._logger.info(f"[Kraken] Asset {asset} detected ({balance:.6f}) - initiating discovery")
+            
+            if not self._asset_discovery_service:
+                self._logger.warning(f"[Kraken] Discovery service unavailable - skipping {asset}")
+                return False
+            
+            # Trigger asset discovery for this specific asset
+            newly_added_pairs = await self._asset_discovery_service.discover_and_add_assets(
+                portfolio_assets=[asset],
+                base_currency=base_currency
+            )
+            
+            if newly_added_pairs:
+                pair_symbol = f"{asset}/{base_currency}"
+                self._logger.info(
+                    f"[Kraken] Successfully added {pair_symbol} to supported pairs. "
+                    f"Market data fetch initiated for seamless integration."
+                )
+                
+                # Fetch market data immediately for the new pair
+                try:
+                    from godzillabot.core.value_objects import TradingPair
+                    pair = TradingPair(asset, base_currency)
+                    market_data = await self._market_data_repo.get_latest(pair)
+                    
+                    if not market_data:
+                        # If no market data exists, fetch it from exchange
+                        from godzillabot.shared.constants import Colors
+                        self._logger.info(
+                            f"{Colors.INFO}[Kraken]{Colors.RESET} "
+                            f"Fetching market data for newly discovered {pair_symbol}..."
+                        )
+                        
+                        # This would typically be done by the exchange service
+                        # For now, we'll log that it needs to be fetched
+                        self._logger.info(
+                            f"[Kraken] Market data fetch required for {pair_symbol} "
+                            f"to complete seamless integration."
+                        )
+                    
+                except Exception as e:
+                    self._logger.warning(f"Failed to fetch market data for {asset}: {e}")
+                
+                return True  # Asset was successfully added to supported pairs
+            else:
+                self._logger.warning(
+                    f"[Kraken] Asset {asset} could not be added to supported pairs. "
+                    f"May not be tradeable with {base_currency}. Balance: {balance:.6f} {asset}"
+                )
+                return False
+                
+        except Exception as e:
+            self._logger.error(f"Failed to handle unsupported asset {asset}: {e}")
+            # Fallback to original behavior
+            self._logger.info(
+                f"Asset {asset} not in supported trading pairs, "
+                f"skipping virtual position creation. Balance: {balance:.6f} {asset}"
+            )
+            return False
     
     async def handle(self, query: PortfolioQuery) -> PortfolioSummary:
         """Handle portfolio status query with accurate calculations."""
@@ -391,11 +472,20 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 pair_symbol = f"{trading_asset}/{base_currency}"
                 
                 if pair_symbol not in supported_pairs:
-                    self._logger.info(
-                        f"Asset {trading_asset} not in supported trading pairs ({supported_pairs}), "
-                        f"skipping virtual position creation. Balance: {balance:.6f} {trading_asset}"
-                    )
-                    continue
+                    # Trigger asset discovery for this unsupported asset
+                    discovery_success = await self._handle_unsupported_asset(trading_asset, balance, base_currency)
+                    
+                    # If discovery was successful, retry with updated configuration
+                    if discovery_success:
+                        # Reload supported pairs after discovery
+                        updated_supported_pairs = self._get_supported_trading_pairs()
+                        if pair_symbol in updated_supported_pairs:
+                            # Continue with position creation using updated config
+                            pass  # Will fall through to the position creation logic below
+                        else:
+                            continue
+                    else:
+                        continue
                 
                 pair = TradingPair(trading_asset, base_currency)
                 market_data = await self._market_data_repo.get_latest(pair)

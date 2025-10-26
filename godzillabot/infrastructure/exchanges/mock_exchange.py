@@ -1,4 +1,4 @@
-"""Mock exchange adapter for testing and backtesting."""
+"""Mock exchange adapter for testing and backtesting with real market data."""
 
 from typing import Dict, Any, List, Optional
 from datetime import datetime
@@ -11,34 +11,37 @@ from godzillabot.shared.constants import Colors
 
 
 class MockExchangeAdapter:
-    """Mock exchange adapter for backtesting."""
+    """Mock exchange adapter for backtesting with real market data."""
     
-    def __init__(self):
-        """Initialize mock exchange."""
+    def __init__(self, real_exchange_adapter=None):
+        """Initialize mock exchange with real market data source.
+        
+        Args:
+            real_exchange_adapter: Real exchange adapter for market data (required)
+        """
+        if not real_exchange_adapter:
+            raise ValueError("MockExchangeAdapter requires a real exchange adapter for market data")
+            
         self._logger = StructuredLogger(__name__)
+        self._real_exchange = real_exchange_adapter
         self._balances = {
             'USD': 10000.0,
             'BTC': 0.0,
+            'ETH': 0.0,
             'ADA': 0.0
         }
         self._orders = []
         self._order_id_counter = 1000
         
-        # Mock market prices with realistic values
-        self._prices = {
-            'BTC/USD': 117500.0,  # Current BTC price range
-            'ADA/USD': 0.9108,    # Current ADA price
-            'ADA/BTC': 0.00000775  # ADA/BTC ratio (requires high precision)
-        }
-        
         self._logger.info(
-            f"{Colors.INFO}[Mock Exchange]{Colors.RESET} Initialized with $10,000 USD"
+            f"{Colors.INFO}[Mock Exchange]{Colors.RESET} Initialized with $10,000 USD and real market data"
         )
     
     async def initialize(self) -> None:
-        """Initialize mock exchange."""
+        """Initialize mock exchange and real exchange adapter."""
+        await self._real_exchange.initialize()
         self._logger.info(
-            f"{Colors.SUCCESS}[Mock Exchange]{Colors.RESET} Connected (Mock Mode)"
+            f"{Colors.SUCCESS}[Mock Exchange]{Colors.RESET} Connected (Mock Mode with Real Market Data)"
         )
     
     async def get_balance(self, currency: Optional[str] = None) -> Dict[str, float]:
@@ -51,7 +54,7 @@ class MockExchangeAdapter:
             Balance dictionary
         """
         # Ensure all required currencies exist
-        required_currencies = ['USD', 'BTC', 'ADA']
+        required_currencies = ['USD', 'BTC', 'ETH', 'ADA']
         for curr in required_currencies:
             if curr not in self._balances:
                 self._balances[curr] = 0.0
@@ -61,44 +64,49 @@ class MockExchangeAdapter:
         return self._balances.copy()
     
     async def get_market_data(self, pair: TradingPair) -> MarketData:
-        """Get mock market data.
+        """Get real market data from underlying exchange.
         
         Args:
             pair: Trading pair
             
         Returns:
-            Market data
+            Real market data from exchange
+            
+        Raises:
+            ValueError: If market data cannot be fetched
         """
-        symbol = f"{pair.base}/{pair.quote}"
-        if symbol not in self._prices:
-            raise ValueError(f"No market data available for {symbol}. Mock exchange only supports: {list(self._prices.keys())}")
-        base_price = self._prices[symbol]
-        
-        # Add some random variation
-        variation = random.uniform(-0.01, 0.01)
-        current_price = base_price * (1 + variation)
-        
-        # Create realistic bid/ask spread
-        spread = current_price * 0.001  # 0.1% spread
-        bid = current_price - spread/2
-        ask = current_price + spread/2
-        
-        # Mock 24h data
-        high_24h = current_price * 1.02
-        low_24h = current_price * 0.98
-        volume = random.uniform(100, 1000)
-        
-        return MarketData(
-            pair=pair,
-            timestamp=datetime.now(),
-            bid=Price(bid),
-            ask=Price(ask),
-            last=Price(current_price),
-            volume=Volume(volume),
-            high_24h=Price(high_24h),
-            low_24h=Price(low_24h),
-            vwap_24h=Price(current_price)
-        )
+        try:
+            # Fetch real market data from underlying exchange
+            real_market_data = await self._real_exchange.get_market_data(pair)
+            
+            # Add small random variation for backtesting realism (±0.1%)
+            variation = random.uniform(-0.001, 0.001)
+            current_price = real_market_data.last.value * (1 + variation)
+            
+            # Create realistic bid/ask spread around real price
+            spread = current_price * 0.001  # 0.1% spread
+            bid = current_price - spread/2
+            ask = current_price + spread/2
+            
+            # Use real volume and 24h data with small variations
+            volume_variation = random.uniform(0.95, 1.05)
+            volume = real_market_data.volume.value * volume_variation
+            
+            return MarketData(
+                pair=pair,
+                timestamp=datetime.now(),
+                bid=Price(bid),
+                ask=Price(ask),
+                last=Price(current_price),
+                volume=Volume(volume),
+                high_24h=real_market_data.high_24h,
+                low_24h=real_market_data.low_24h,
+                vwap_24h=real_market_data.vwap_24h
+            )
+            
+        except Exception as e:
+            self._logger.error(f"Failed to fetch real market data for {pair}: {e}")
+            raise ValueError(f"Cannot fetch real market data for {pair}. Mock exchange requires real market data: {e}")
     
     async def create_order(
         self,

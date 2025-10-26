@@ -55,8 +55,8 @@ class KrakenExchangeAdapter:
     def __init__(self, api_key: str, api_secret: str):
         """Initialize Kraken adapter."""
         self._api_key = api_key
+        self._logger = StructuredLogger(__name__)  # Initialize logger first
         self._api_secret = self._fix_base64_padding(api_secret)  # Fix padding
-        self._logger = StructuredLogger(__name__)
         self._exchange = None
         self._initialized = False
         self._closed = False
@@ -77,14 +77,31 @@ class KrakenExchangeAdapter:
         Returns:
             API secret with proper base64 padding
         """
+        import base64
+        
         # Remove any whitespace
         secret = secret.strip()
         
-        # Add padding if needed
-        padding_needed = 4 - (len(secret) % 4)
-        if padding_needed != 4:
-            secret += "=" * padding_needed
+        # Test if the secret can be decoded as-is
+        try:
+            base64.b64decode(secret, validate=True)
+            # If it decodes successfully, return as-is
+            return secret
+        except Exception:
+            # If decoding fails, add proper padding
+            if len(secret) % 4 != 0:
+                padding_needed = 4 - (len(secret) % 4)
+                secret += "=" * padding_needed
             
+            # Validate the result
+            try:
+                base64.b64decode(secret, validate=True)
+                return secret
+            except Exception as e:
+                # If still invalid, log the issue but return the original
+                self._logger.warning(f"Could not fix base64 padding for API secret: {e}")
+                return secret.strip()
+        
         return secret
     
     def _generate_nonce(self) -> int:
@@ -127,7 +144,6 @@ class KrakenExchangeAdapter:
             await self._exchange.load_markets()
             await self._exchange.fetch_balance()
             self._initialized = True
-            self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Kraken connection established")
         except Exception as e:
             self._logger.error(f"{Colors.ERROR}[Exchange]{Colors.RESET} Failed to initialize Kraken: {e}")
             # Clean up on failure

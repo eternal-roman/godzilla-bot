@@ -117,16 +117,12 @@ class MultiStageAIOrchestrator:
         
         try:
             self._logger.info(f"Starting intelligent analysis for {pair}")
-            if self._dual_logger:
-                self._dual_logger.console.info(f"[AI Analysis] Starting intelligent analysis for {pair}")
             
             # Stage 1: Collect comprehensive market data
-            self._log_stage("Collecting comprehensive market data")
             market_data = await self._enhanced_data_service.get_comprehensive_market_data(pair)
             data_quality_score = self._assess_data_quality(market_data)
             
             # Stage 2: Quick assessment
-            self._log_stage("Performing quick AI assessment")
             quick_result = await self._perform_quick_assessment(market_data, portfolio_status)
             
             analysis_result = AIAnalysisResult(
@@ -140,7 +136,6 @@ class MultiStageAIOrchestrator:
             # Stage 3: Conditional deep analysis
             if (quick_result.decision == QuickDecision.DEEP_ANALYSIS or force_deep_analysis):
                 estimated_time = quick_result.estimated_deep_analysis_time or 60
-                self._log_stage(f"Performing deep AI analysis (estimated: {estimated_time}s)")
                 
                 deep_result = await self._perform_deep_analysis(
                     market_data, portfolio_status, quick_result, estimated_time
@@ -488,12 +483,6 @@ Respond with JSON only.
             score -= 0.1
         
         return max(0.0, score)
-    
-    def _log_stage(self, message: str) -> None:
-        """Log analysis stage."""
-        self._logger.info(message)
-        if self._dual_logger:
-            self._dual_logger.console.info(f"[AI Stage] {message}")
     
     def _log_final_result(self, result: AIAnalysisResult) -> None:
         """Log final analysis result."""

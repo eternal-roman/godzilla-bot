@@ -116,7 +116,15 @@ class CostBasisCalculator:
                 result = calc_func(processed_trades, current_holding)
                 if result and result.is_valid:
                     result.method_used = method
-                    # Cost basis calculation successful - detailed info moved to structured logs
+                    
+                    # Debug logging for low confidence scores
+                    if result.confidence_score < 0.5:
+                        self._logger.warning(
+                            f"Low confidence cost basis for {asset}: method={method.value}, "
+                            f"confidence={result.confidence_score:.1%}, trades_count={result.trades_count}, "
+                            f"current_holding={current_holding}"
+                        )
+                    
                     return result
             except Exception as e:
                 self._logger.warning(
@@ -142,6 +150,9 @@ class CostBasisCalculator:
     ) -> List[TradeRecord]:
         """Process raw trade history into standardized format."""
         processed_trades = []
+        
+        # Debug logging for trade history processing
+        self._logger.debug(f"Processing {len(raw_trades)} raw trades for {asset}")
         
         for trade in raw_trades:
             try:
@@ -210,6 +221,14 @@ class CostBasisCalculator:
         
         # Sort by timestamp (oldest first)
         processed_trades.sort(key=lambda t: t.timestamp)
+        
+        # Debug logging for processed trades
+        buy_trades = [t for t in processed_trades if t.side == 'buy']
+        sell_trades = [t for t in processed_trades if t.side == 'sell']
+        self._logger.debug(
+            f"Processed {len(processed_trades)} trades for {asset}: "
+            f"{len(buy_trades)} buys, {len(sell_trades)} sells"
+        )
         
         return processed_trades
     
