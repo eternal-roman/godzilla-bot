@@ -188,21 +188,21 @@ class TradingCycleOrchestrator:
                     self._dual_logger.log_cycle_start(self._context.cycle_number)
                     
                     # Execute cycle steps - start with fetching market data
-                    self._state_machine.transition_to(TradingState.FETCHING_MARKET_DATA, "Starting market data fetch")
+                    self._state_machine.transition_to(TradingState.FETCHING_MARKET_DATA, "Fetching market data")
                     await self._fetch_market_data()
                     
                     # Visual partition between activities
                     self._dual_logger.console.info("")
                     
                     if self._should_analyze_market():
-                        self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Starting market analysis")
+                        self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Analyzing market")
                         await self._analyze_markets()
                         
                         # Visual partition
                         self._dual_logger.console.info("")
                         
                         # Always request AI decision after market analysis - this is the core of the trading cycle
-                        self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Market analysis complete, requesting AI decision")
+                        self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Requesting AI decision")
                         await self._request_ai_decision()
                         
                         # Wait for AI response and then evaluate/execute - cycle doesn't proceed until AI responds
@@ -214,7 +214,7 @@ class TradingCycleOrchestrator:
                     # State transition to MONITORING_POSITIONS handled by _evaluate_and_execute or error handlers
                     # Only transition if not already in MONITORING_POSITIONS state
                     if self._state_machine.current_state != TradingState.MONITORING_POSITIONS:
-                        self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Starting position monitoring")
+                        self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Monitoring positions")
                     await self._monitor_positions()
                     
                     # Cycle completion
@@ -320,7 +320,7 @@ class TradingCycleOrchestrator:
         """Sophisticated multi-stage AI decision request for all configured trading pairs."""
         try:
             if not self._context.market_analysis:
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No market analysis available, monitoring positions")
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No analysis, monitoring")
                 return
             
             # Get portfolio status for AI context
@@ -541,10 +541,10 @@ class TradingCycleOrchestrator:
         """Trade evaluation and execution for all trading pairs."""
         try:
             # Transition to evaluation state
-            self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "Evaluating AI decisions")
+            self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "Evaluating decisions")
             
             if not self._context.ai_decision:
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No AI decisions available, monitoring positions")
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No decisions, monitoring")
                 return
             
             # Handle both new multi-pair format and legacy single decision format
@@ -592,18 +592,18 @@ class TradingCycleOrchestrator:
                         f"{Colors.WARNING}[Decision]{Colors.RESET} "
                         f"Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
                     )
-                    self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Confidence below threshold, monitoring positions")
+                    self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Low confidence, monitoring")
                     return
                 
                 # Execute trade if action is BUY or SELL
                 if action in ['BUY', 'SELL']:
                     await self._execute_trade(decision)
                 
-                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Trade evaluation complete, monitoring positions")
+                self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Evaluation complete")
             
         except Exception as e:
             self._dual_logger.log_error("trade_execution", str(e), "trading")
-            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, f"Trade execution error: {str(e)}, monitoring positions")
+            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, f"Execution error: {str(e)}")
     
     async def _execute_trade(self, decision: Dict[str, Any]) -> None:
         """Trade execution with visual feedback."""
@@ -695,11 +695,11 @@ class TradingCycleOrchestrator:
                     for alert in alerts:
                         self._dual_logger.console.warning(f"Position Alert: {alert.message}")
             
-            self._state_machine.transition_to(TradingState.IDLE, "Position monitoring complete, returning to idle")
+            self._state_machine.transition_to(TradingState.IDLE, "Monitoring complete")
             
         except Exception as e:
             self._dual_logger.log_error("position_monitoring", str(e), "monitoring")
-            self._state_machine.transition_to(TradingState.IDLE, f"Position monitoring error: {str(e)}, returning to idle")
+            self._state_machine.transition_to(TradingState.IDLE, f"Monitoring error: {str(e)}")
     
     def _display_portfolio(self, portfolio_status) -> None:
         """Display portfolio with professional formatting."""
@@ -751,7 +751,7 @@ class TradingCycleOrchestrator:
             await asyncio.sleep(self._config.error_cooldown_seconds)
             self._context.consecutive_errors = 0
         
-        self._state_machine.transition_to(TradingState.IDLE, "Error handled, returning to idle")
+        self._state_machine.transition_to(TradingState.IDLE, "Error handled")
     
     def _should_analyze_market(self) -> bool:
         """Check if market analysis should be performed."""
