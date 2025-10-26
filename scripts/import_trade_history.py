@@ -42,32 +42,78 @@ class TradeHistoryImporter:
         self.trade_repo = SQLiteTradeRepository(self.db)
         self.position_repo = SQLitePositionRepository(self.db)
         
+    async def discover_trading_pairs(self, exchange) -> List[str]:
+        """Discover all trading pairs for assets we currently hold."""
+        try:
+            self.logger.info("[System] Discovering trading pairs from current portfolio balances...")
+            
+            # Fetch current balances
+            balance_response = await exchange._exchange.fetch_balance()
+            balances = balance_response.get('total', {})
+            
+            # Filter to assets with non-zero balances
+            held_assets = [asset for asset, amount in balances.items() if float(amount) > 0]
+            
+            self.logger.info(f"[System] Found {len(held_assets)} assets with balances:")
+            for asset in held_assets:
+                self.logger.info(f"  • {asset}: {balances[asset]}")
+            
+            # Load all available markets
+            markets = await exchange._exchange.load_markets()
+            available_pairs = list(markets.keys())
+            
+            # Find all trading pairs for our held assets
+            discovered_pairs = []
+            for asset in held_assets:
+                # Skip fiat currencies
+                if asset in ['USD', 'EUR', 'GBP', 'CAD', 'JPY']:
+                    continue
+                
+                # Find all pairs where this asset is the base
+                asset_pairs = [
+                    pair for pair in available_pairs 
+                    if pair.startswith(f"{asset}/")
+                ]
+                
+                if asset_pairs:
+                    discovered_pairs.extend(asset_pairs)
+                    self.logger.info(f"  → {asset}: {len(asset_pairs)} trading pairs ({', '.join(asset_pairs)})")
+                else:
+                    self.logger.warning(f"  → {asset}: No trading pairs found")
+            
+            # Remove duplicates while preserving order
+            discovered_pairs = list(dict.fromkeys(discovered_pairs))
+            
+            self.logger.info(f"[System] Discovered {len(discovered_pairs)} unique trading pairs to fetch")
+            
+            return discovered_pairs
+            
+        except Exception as e:
+            self.logger.error(f"Failed to discover trading pairs: {e}")
+            # Fallback to common pairs if discovery fails
+            self.logger.warning("[Warning] Using fallback pair list")
+            return ['BTC/USD', 'ADA/USD', 'ADA/BTC', 'ETH/USD', 'MF/USD']
+    
     async def fetch_kraken_trades(self, api_key: str, api_secret: str) -> List[Dict[str, Any]]:
         """Fetch ALL historical trades from Kraken with proper pagination."""
         all_trades = []
         
         async with managed_kraken_adapter(api_key, api_secret) as exchange:
             try:
-                self.logger.info("[System] Fetching complete trade history from Kraken with pagination...")
+                self.logger.info("[System] Fetching complete trade history from Kraken...")
                 
                 # STRATEGY: Use Kraken's native pagination with 'ofs' (offset) parameter
                 # Kraken API returns trades in batches, we need to keep fetching until we get all
                 
-                # First, get ALL available trading pairs from the exchange
-                markets = await exchange._exchange.load_markets()
-                available_pairs = list(markets.keys())
+                # Discover pairs dynamically based on current portfolio
+                priority_pairs = await self.discover_trading_pairs(exchange)
                 
-                self.logger.info(f"[System] Found {len(available_pairs)} trading pairs available")
+                if not priority_pairs:
+                    self.logger.warning("[Warning] No trading pairs discovered, nothing to fetch")
+                    return []
                 
-                # Focus on pairs we actually have balances for
-                priority_pairs = ['BTC/USD', 'ADA/USD', 'ADA/BTC', 'ETH/USD', 'MF/USD']
-                
-                for pair in priority_pairs:
-                    if pair not in available_pairs:
-                        self.logger.warning(f"[Warning] {pair} not available in exchange markets")
-                        continue
-                    
-                    self.logger.info(f"[System] Fetching complete history for {pair}...")
+                for pair_idx, pair in enumerate(priority_pairs, 1):
+                    self.logger.info(f"[System] [{pair_idx}/{len(priority_pairs)}] Fetching complete history for {pair}...")
                     
                     # Kraken pagination: use offset to fetch all pages
                     offset = 0
@@ -86,13 +132,17 @@ class TradeHistoryImporter:
                             
                             if not batch:
                                 # No more trades
+                                if len(pair_trades) == 0:
+                                    self.logger.info(f"  → No trades found for {pair}")
                                 break
                             
                             pair_trades.extend(batch)
                             
+                            # Show progress with status indicator
+                            status = f"{Colors.SUCCESS}✓{Colors.RESET}" if batch else "○"
                             self.logger.info(
-                                f"  → Fetched batch at offset {offset}: {len(batch)} trades "
-                                f"(total: {len(pair_trades)})"
+                                f"  → {status} Batch {offset//batch_size + 1}: {len(batch)} trades fetched "
+                                f"(total: {len(pair_trades)} for {pair})"
                             )
                             
                             # If we got fewer trades than batch_size, we're done
@@ -121,11 +171,9 @@ class TradeHistoryImporter:
                         all_trades.extend(new_trades)
                         
                         self.logger.info(
-                            f"  ✓ {pair}: {len(pair_trades)} total trades "
-                            f"({len(new_trades)} new, {len(pair_trades) - len(new_trades)} duplicates)"
+                            f"  {Colors.SUCCESS}✓{Colors.RESET} {pair}: {len(pair_trades)} total trades fetched "
+                            f"({len(new_trades)} unique, {len(pair_trades) - len(new_trades)} duplicates filtered)"
                         )
-                    else:
-                        self.logger.info(f"  ✓ {pair}: No trades found")
                 
                 # Final deduplication
                 unique_trades = {}
@@ -143,29 +191,46 @@ class TradeHistoryImporter:
                     symbol_counts[symbol] = symbol_counts.get(symbol, 0) + 1
                 
                 self.logger.info("")
-                self.logger.info("[System] Trade History Summary:")
-                self.logger.info(f"  Total unique trades: {len(final_trades)}")
+                self.logger.info(f"{Colors.INFO}[Trade History Fetch Summary]{Colors.RESET}")
+                self.logger.info(f"  Total unique trades fetched: {Colors.SUCCESS}{len(final_trades)}{Colors.RESET}")
+                self.logger.info(f"  Breakdown by trading pair:")
                 for symbol, count in sorted(symbol_counts.items()):
-                    self.logger.info(f"  • {symbol}: {count} trades")
+                    self.logger.info(f"    • {symbol}: {count} trades")
                 
-                # Verify ADA data completeness
-                ada_trades = [t for t in final_trades if 'ADA' in t.get('symbol', '')]
-                if ada_trades:
-                    ada_bought = sum(float(t.get('amount', 0)) for t in ada_trades if t.get('side') == 'buy')
-                    ada_sold = sum(float(t.get('amount', 0)) for t in ada_trades if t.get('side') == 'sell')
-                    ada_net = ada_bought - ada_sold
+                # Verify data completeness by asset
+                self.logger.info("")
+                self.logger.info(f"{Colors.INFO}[Asset Analysis]{Colors.RESET}")
+                
+                # Group trades by base asset
+                asset_analysis = {}
+                for trade in final_trades:
+                    symbol = trade.get('symbol', '')
+                    if '/' not in symbol:
+                        continue
                     
-                    self.logger.info("")
-                    self.logger.info("[ADA Analysis]")
-                    self.logger.info(f"  Total ADA bought: {ada_bought:,.2f}")
-                    self.logger.info(f"  Total ADA sold: {ada_sold:,.2f}")
-                    self.logger.info(f"  Net from trades: {ada_net:,.2f}")
+                    base_asset = symbol.split('/')[0]
+                    if base_asset not in asset_analysis:
+                        asset_analysis[base_asset] = {'bought': 0, 'sold': 0}
                     
-                    # Note: Don't assume missing = error, could be staking rewards
-                    self.logger.info(f"  Note: Any difference from exchange balance may be from:")
-                    self.logger.info(f"    • Staking rewards (not trades)")
-                    self.logger.info(f"    • Deposits/withdrawals from other exchanges")
-                    self.logger.info(f"    • Older trades before API history limit")
+                    amount = float(trade.get('amount', 0))
+                    if trade.get('side') == 'buy':
+                        asset_analysis[base_asset]['bought'] += amount
+                    else:
+                        asset_analysis[base_asset]['sold'] += amount
+                
+                # Display analysis for each asset
+                for asset, data in sorted(asset_analysis.items()):
+                    net = data['bought'] - data['sold']
+                    self.logger.info(f"  {asset}:")
+                    self.logger.info(f"    Bought: {data['bought']:,.6f}")
+                    self.logger.info(f"    Sold: {data['sold']:,.6f}")
+                    self.logger.info(f"    Net from trades: {net:,.6f}")
+                
+                self.logger.info("")
+                self.logger.info(f"  {Colors.WARNING}Note:{Colors.RESET} Any difference from exchange balance may be from:")
+                self.logger.info(f"    • Staking rewards (not trades)")
+                self.logger.info(f"    • Deposits/withdrawals from other exchanges")
+                self.logger.info(f"    • Older trades before API history limit")
                 
                 return final_trades
                 
@@ -259,12 +324,21 @@ class TradeHistoryImporter:
             raise
     
     async def import_trades(self, trades: List[Dict[str, Any]]):
-        """Import trades into database."""
-        imported_count = 0
+        """Import/update trades in database."""
+        new_count = 0
+        updated_count = 0
         skipped_count = 0
+        error_count = 0
+        total = len(trades)
         
-        for kraken_trade in trades:
+        self.logger.info(f"[System] Processing {total} trades...")
+        
+        for idx, kraken_trade in enumerate(trades, 1):
             try:
+                # Progress indicator every 10 trades
+                if idx % 10 == 0 or idx == total:
+                    self.logger.info(f"  → Progress: [{idx}/{total}] trades processed")
+                
                 # Convert to domain entity
                 trade = self.convert_to_domain_trade(kraken_trade)
                 
@@ -275,21 +349,35 @@ class TradeHistoryImporter:
                 
                 # Check if trade already exists
                 existing_trade = await self.trade_repo.get(trade.id)
+                
                 if existing_trade:
-                    skipped_count += 1
-                    continue
+                    # Update existing trade to ensure data is current
+                    await self.trade_repo.save(trade)
+                    updated_count += 1
+                else:
+                    # Save new trade
+                    await self.trade_repo.save(trade)
+                    new_count += 1
                 
-                # Save trade
-                await self.trade_repo.save(trade)
-                imported_count += 1
-                
-                self.logger.debug(f"Imported trade: {trade.side.value} {trade.quantity.value} {trade.pair.base} @ ${trade.price.value}")
+                self.logger.debug(
+                    f"{'Updated' if existing_trade else 'Imported'} trade: "
+                    f"{trade.side.value} {trade.quantity.value} {trade.pair.base} @ ${trade.price.value}"
+                )
                 
             except Exception as e:
+                error_count += 1
                 self.logger.error(f"Failed to import trade {kraken_trade.get('id', 'unknown')}: {e}")
                 continue
         
-        self.logger.info(f"Import complete: {imported_count} new trades imported, {skipped_count} skipped (already exist)")
+        # Final summary
+        self.logger.info("")
+        self.logger.info(f"{Colors.SUCCESS}[Import Summary]{Colors.RESET}")
+        self.logger.info(f"  • New trades imported: {new_count}")
+        self.logger.info(f"  • Existing trades updated: {updated_count}")
+        self.logger.info(f"  • Skipped (conversion failed): {skipped_count}")
+        if error_count > 0:
+            self.logger.info(f"  • Errors: {error_count}")
+        self.logger.info(f"  • Total processed: {total}")
     
     async def create_positions_from_trades(self):
         """Create position records from imported trades."""
