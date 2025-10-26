@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from enum import Enum
 from decimal import Decimal
 
 from godzillabot.core.value_objects import (
@@ -12,25 +11,12 @@ from godzillabot.core.value_objects import (
 from godzillabot.core.entities import (
     Trade, TradeSide, TradeStatus, Position, OrderType
 )
+from godzillabot.core.enums import OrderSide, ExecutionStatus
 from godzillabot.core.repositories import TradeRepository, PositionRepository, TransactionRepository, BalanceRepository
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from godzillabot.core.events import TradeExecutedEvent, PositionOpenedEvent
 from godzillabot.core.balance import Transaction, TradingLedger
 from godzillabot.infrastructure.logging import StructuredLogger, LogContext
-
-
-class OrderSide(Enum):
-    """Order side (buy/sell)."""
-    BUY = "BUY"
-    SELL = "SELL"
-
-
-class ExecutionStatus(Enum):
-    """Trade execution status."""
-    SUCCESS = "SUCCESS"
-    FAILED = "FAILED"
-    PENDING = "PENDING"
-    PARTIAL = "PARTIAL"
 
 
 class ExecutionError(Exception):

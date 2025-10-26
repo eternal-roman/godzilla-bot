@@ -45,6 +45,7 @@ class ExecutionStatus(Enum):
     """Trade execution status."""
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
+    PENDING = "PENDING"
     PARTIAL = "PARTIAL"
 
 
@@ -81,13 +82,6 @@ class TradingState(Enum):
     MONITORING_POSITIONS = "MONITORING_POSITIONS"
     ERROR = "ERROR"
     SHUTDOWN = "SHUTDOWN"
-
-
-class AIConfidenceLevel(Enum):
-    """AI confidence level enumeration."""
-    LOW = "LOW"
-    MEDIUM = "MEDIUM"
-    HIGH = "HIGH"
 
 
 class TimeInForce(Enum):

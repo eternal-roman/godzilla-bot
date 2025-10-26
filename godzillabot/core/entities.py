@@ -22,7 +22,7 @@ from .events import (
     PositionClosedEvent,
     PositionUpdatedEvent,
 )
-from .enums import TradeSide, TradeStatus, OrderType, PositionStatus, OrderSide
+from .enums import TradeSide, TradeStatus, OrderType, PositionStatus
 
 
 

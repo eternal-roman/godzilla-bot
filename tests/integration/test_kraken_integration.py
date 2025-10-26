@@ -10,7 +10,7 @@ from godzillabot.infrastructure.exchanges.kraken_adapter import (
     KrakenAssetMapper
 )
 from godzillabot.core.value_objects import TradingPair, Price, Quantity, Volume
-from godzillabot.core.entities_ext import MarketData
+from godzillabot.core.entities import MarketData
 
 
 class TestKrakenAssetMapper:

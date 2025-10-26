@@ -15,8 +15,9 @@ from godzillabot.core.value_objects import (
     TradingPair, Price, Quantity, Money, TradeId
 )
 from godzillabot.core.entities import (
-    Trade, TradeSide, TradeStatus, Position, OrderType, OrderSide
+    Trade, TradeSide, TradeStatus, Position, OrderType
 )
+from godzillabot.core.enums import OrderSide
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from godzillabot.core.events import TradeExecutedEvent, PositionOpenedEvent
 

@@ -5,7 +5,7 @@ from unittest.mock import Mock, AsyncMock
 from datetime import datetime
 
 from godzillabot.application.commands.base import (
-    Command, CommandHandler, CommandBus, CommandError
+    Command, CommandHandler, CommandBus, CommandError, ValidationError
 )
 from godzillabot.application.commands.place_trade import (
     PlaceTradeCommand, PlaceTradeCommandHandler
@@ -14,10 +14,11 @@ from godzillabot.application.commands.close_position import (
     ClosePositionCommand, ClosePositionCommandHandler, ClosePositionResult
 )
 from godzillabot.application.use_cases.execute_trade import (
-    ExecuteTradeUseCase, TradeExecutionResult, ExecutionStatus, OrderSide
+    ExecuteTradeUseCase, TradeExecutionResult, ExecutionStatus
 )
 from godzillabot.core.value_objects import TradingPair, Price, Quantity, Money
 from godzillabot.core.entities import OrderType, Position
+from godzillabot.core.enums import OrderSide
 from godzillabot.core.repositories import PositionRepository
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 
