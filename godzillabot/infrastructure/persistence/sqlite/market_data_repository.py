@@ -115,3 +115,94 @@ class SQLiteMarketDataRepository(MarketDataRepository):
             low_24h=Price(row['low_24h']) if row['low_24h'] else None,
             vwap_24h=Price(row['vwap_24h']) if row['vwap_24h'] else None
         )
+    
+    async def get_recent_ohlcv(
+        self,
+        pair: TradingPair,
+        timeframe: str = "1h",
+        limit: int = 200
+    ) -> List[dict]:
+        """Get recent OHLCV candlestick data for technical analysis.
+        
+        Args:
+            pair: The trading pair
+            timeframe: Timeframe/interval (e.g., '1m', '5m', '1h', '4h', '1d')
+            limit: Maximum number of candles to return
+            
+        Returns:
+            List of OHLCV dictionaries with keys: timestamp, open, high, low, close, volume
+            Ordered by timestamp ascending (oldest first)
+        """
+        query = """
+            SELECT timestamp, open, high, low, close, volume
+            FROM ohlcv_data
+            WHERE pair_base = ? AND pair_quote = ? AND timeframe = ?
+            ORDER BY timestamp ASC
+            LIMIT ?
+        """
+        
+        rows = await self._db.fetchall(
+            query,
+            (pair.base, pair.quote, timeframe, limit)
+        )
+        
+        # Convert rows to dictionaries
+        ohlcv_list = []
+        for row in rows:
+            ohlcv_list.append({
+                'timestamp': datetime.fromisoformat(row['timestamp']),
+                'open': float(row['open']),
+                'high': float(row['high']),
+                'low': float(row['low']),
+                'close': float(row['close']),
+                'volume': float(row['volume'])
+            })
+        
+        return ohlcv_list
+    
+    async def save_ohlcv(
+        self,
+        pair: TradingPair,
+        timeframe: str,
+        ohlcv_data: List[dict]
+    ) -> None:
+        """Save OHLCV candlestick data to the repository.
+        
+        Args:
+            pair: The trading pair
+            timeframe: Timeframe/interval (e.g., '1m', '5m', '1h', '4h', '1d')
+            ohlcv_data: List of OHLCV dictionaries with keys: timestamp, open, high, low, close, volume
+        """
+        if not ohlcv_data:
+            return
+        
+        query = """
+            INSERT OR REPLACE INTO ohlcv_data (
+                pair_base, pair_quote, timeframe, timestamp,
+                open, high, low, close, volume
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+        
+        parameters = []
+        for candle in ohlcv_data:
+            # Handle timestamp conversion
+            timestamp = candle['timestamp']
+            if isinstance(timestamp, datetime):
+                timestamp_str = timestamp.isoformat()
+            else:
+                timestamp_str = timestamp
+            
+            parameters.append((
+                pair.base,
+                pair.quote,
+                timeframe,
+                timestamp_str,
+                float(candle['open']),
+                float(candle['high']),
+                float(candle['low']),
+                float(candle['close']),
+                float(candle['volume'])
+            ))
+        
+        await self._db.executemany(query, parameters)
+        await self._db.commit()

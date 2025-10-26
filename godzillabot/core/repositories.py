@@ -246,6 +246,42 @@ class MarketDataRepository(ABC):
             Number of records deleted
         """
         pass
+    
+    @abstractmethod
+    async def get_recent_ohlcv(
+        self,
+        pair: TradingPair,
+        timeframe: str = "1h",
+        limit: int = 200
+    ) -> List[dict]:
+        """Get recent OHLCV candlestick data for technical analysis.
+        
+        Args:
+            pair: The trading pair
+            timeframe: Timeframe/interval (e.g., '1m', '5m', '1h', '4h', '1d')
+            limit: Maximum number of candles to return
+            
+        Returns:
+            List of OHLCV dictionaries with keys: timestamp, open, high, low, close, volume
+            Ordered by timestamp ascending (oldest first)
+        """
+        pass
+    
+    @abstractmethod
+    async def save_ohlcv(
+        self,
+        pair: TradingPair,
+        timeframe: str,
+        ohlcv_data: List[dict]
+    ) -> None:
+        """Save OHLCV candlestick data to the repository.
+        
+        Args:
+            pair: The trading pair
+            timeframe: Timeframe/interval (e.g., '1m', '5m', '1h', '4h', '1d')
+            ohlcv_data: List of OHLCV dictionaries with keys: timestamp, open, high, low, close, volume
+        """
+        pass
 
 
 class BalanceRepository(ABC):

@@ -51,11 +51,50 @@ class TechnicalAnalysisService:
             ohlcv_data = None
             if self._market_data_repo:
                 try:
+                    # Try to get from database first
                     ohlcv_data = await self._market_data_repo.get_recent_ohlcv(
                         pair, 
                         timeframe=timeframe, 
                         limit=200
                     )
+                    
+                    # If we have insufficient data from database, fetch from exchange
+                    if not ohlcv_data or len(ohlcv_data) < 30:
+                        if self._exchange_service and hasattr(self._exchange_service, '_exchange'):
+                            try:
+                                self._logger.info(f"Fetching OHLCV data from exchange for {pair} ({timeframe})...")
+                                
+                                # Access the CCXT exchange directly
+                                ccxt_exchange = self._exchange_service._exchange
+                                symbol = f"{pair.base}/{pair.quote}"
+                                
+                                # Fetch OHLCV data from exchange
+                                raw_ohlcv = await ccxt_exchange.fetch_ohlcv(
+                                    symbol, 
+                                    timeframe, 
+                                    limit=200
+                                )
+                                
+                                # Convert to our format
+                                ohlcv_data = []
+                                for candle in raw_ohlcv:
+                                    ohlcv_data.append({
+                                        'timestamp': datetime.fromtimestamp(candle[0] / 1000),
+                                        'open': float(candle[1]),
+                                        'high': float(candle[2]),
+                                        'low': float(candle[3]),
+                                        'close': float(candle[4]),
+                                        'volume': float(candle[5])
+                                    })
+                                
+                                # Save to database for future use
+                                if ohlcv_data:
+                                    await self._market_data_repo.save_ohlcv(pair, timeframe, ohlcv_data)
+                                    self._logger.info(f"✅ Saved {len(ohlcv_data)} OHLCV candles to database")
+                                    
+                            except Exception as e:
+                                self._logger.warning(f"Could not fetch OHLCV from exchange for {pair}: {e}")
+                        
                 except Exception as e:
                     self._logger.warning(f"Could not fetch OHLCV data for {pair}: {e}")
             

@@ -201,6 +201,34 @@ class Database:
             ON events(occurred_at DESC)
         """)
         
+        # OHLCV candlestick data table for technical analysis
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS ohlcv_data (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pair_base TEXT NOT NULL,
+                pair_quote TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                timestamp TIMESTAMP NOT NULL,
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                volume REAL NOT NULL,
+                UNIQUE(pair_base, pair_quote, timeframe, timestamp)
+            )
+        """)
+        
+        # Create indexes for OHLCV data
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_ohlcv_pair_timeframe_timestamp 
+            ON ohlcv_data(pair_base, pair_quote, timeframe, timestamp DESC)
+        """)
+        
+        await self._connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_ohlcv_timestamp 
+            ON ohlcv_data(timestamp DESC)
+        """)
+        
         await self._connection.commit()
     
     @asynccontextmanager
