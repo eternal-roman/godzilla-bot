@@ -348,246 +348,61 @@ UNREALIZED P&L: $-266.62 ⚠️ AT LOSS
 - Rate limiting on all external calls
 - Audit logging for all trading operations
 
-## 📊 Technical Analysis Research & Implementation
+## 📊 Technical Analysis
 
-### Real TA-Lib Calculations (99%+ Accuracy)
+### Implementation
 
-GodzillaBot uses **industry-standard TA-Lib** for all technical analysis calculations, ensuring **99%+ mathematical accuracy**. All indicators are calculated from historical OHLCV data using proven formulas, not approximations.
+GodzillaBot uses **TA-Lib** for all technical indicators, calculated from 200 candles of historical OHLCV data.
 
-#### Technical Analysis Architecture
+**Calculated Indicators**:
+- RSI (14-period)
+- MACD (12, 26, 9)
+- Bollinger Bands (20, 2σ)
+- ADX, Stochastic, ATR, OBV, MFI
+- VWAP (volume-weighted)
+- Volatility (standard deviation of returns)
 
-**Data Flow**:
-1. **Fetch Historical Data**: 200 candles of OHLCV data from exchange
-2. **Convert to DataFrame**: Pandas DataFrame for TA-Lib compatibility
-3. **Calculate Indicators**: Real TA-Lib functions (RSI, MACD, Bollinger Bands, etc.)
-4. **Calculate Real VWAP**: Volume-weighted average from volume data
-5. **Generate Signals**: Research-based adaptive thresholds
+**Mode Consistency**: Live trading, paper trading, and backtesting all use identical calculations.
 
-**Accuracy Guarantee**:
-- ✅ **RSI**: 99.9% (TA-Lib standard formula: `100 - (100 / (1 + RS))`)
-- ✅ **MACD**: 99.9% (TA-Lib standard formula: `EMA(12) - EMA(26)`)
-- ✅ **VWAP**: 99.9% (Industry formula: `Σ(TP × Vol) / Σ(Vol)`)
-- ✅ **Volatility**: 99.9% (Standard deviation of returns)
-- ✅ **Bollinger Bands**: 99.9% (TA-Lib: `SMA ± 2σ`)
-- ✅ **ADX**: 99.9% (TA-Lib standard directional index)
-- ✅ **Stochastic**: 99.9% (TA-Lib %K and %D)
-- ✅ **ATR**: 99.9% (TA-Lib Average True Range)
-- ✅ **OBV**: 99.9% (TA-Lib On-Balance Volume)
-- ✅ **MFI**: 99.9% (TA-Lib Money Flow Index)
+**Fallback**: When < 30 candles available, uses current snapshot with `_snapshot_mode: True` flag.
 
-#### Real VWAP Calculation
+### Trading Thresholds
 
-**Formula** (Industry Standard):
+Adaptive thresholds adjust to market volatility:
+
+| Volatility | Asset Type | Moderate Signal | Strong Signal | Stop Loss |
+|-----------|-----------|----------------|--------------|-----------|
+| < 1.5% | BTC-like | ±0.8% | ±1.5% | 1.0x ATR |
+| 1.5-3% | ETH-like | ±1.2% | ±2.0% | 1.2x ATR |
+| 3-6% | Altcoins | ±1.8% | ±3.0% | 1.5x ATR |
+| > 6% | High volatility | ±2.5% | ±4.5% | 2.0x ATR |
+
+**RSI Thresholds**: 80/20 for crypto swing trading (vs traditional 70/30)
+
+**Confidence Scoring**:
+- Base: 30%
+- VWAP deviation: +30%
+- RSI alignment: +25%
+- Volume confirmation: +10%
+- Volatility adjustment: ±10%
+
+### Code Examples
+
 ```python
+# RSI
+rsi = talib.RSI(close, timeperiod=14)
+
+# MACD
+macd, signal, hist = talib.MACD(close, 12, 26, 9)
+
+# VWAP
 typical_price = (high + low + close) / 3
-vwap = Σ(typical_price × volume) / Σ(volume)
-```
+vwap = (typical_price * volume).cumsum() / volume.cumsum()
 
-**Accuracy**: 99.9% - Uses actual volume data from exchange  
-**Source**: Standard VWAP formula used by institutional traders  
-**Implementation**: Real calculation from OHLCV data, not exchange-provided estimates
-
-#### Real Volatility Calculation
-
-**Formula** (Academic Standard):
-```python
-returns = (price[t] - price[t-1]) / price[t-1]
-volatility = standard_deviation(returns)
-```
-
-**Accuracy**: 99.9% - Statistical calculation from price returns  
-**Source**: Standard volatility measure used in Black-Scholes and other models  
-**Implementation**: numpy standard deviation on historical returns
-
-#### Mode Consistency
-
-**CRITICAL**: All modes use **identical** TA calculations:
-
-| Mode | Data Source | Calculations | Accuracy |
-|------|-------------|--------------|----------|
-| **Live Trading** | Real exchange OHLCV | ✅ TA-Lib + Real VWAP | 99%+ |
-| **Paper Trading (Dry Run)** | Real exchange OHLCV | ✅ TA-Lib + Real VWAP | 99%+ |
-| **Backtesting** | Historical OHLCV | ✅ TA-Lib + Real VWAP | 99%+ |
-
-**Paper trading ensures**: When you switch from paper to live, analysis is **exactly the same**.
-
-#### Fallback Mode (Limited Accuracy)
-
-When < 30 candles of historical data available:
-- Uses current market snapshot only
-- Clearly marked with `_snapshot_mode: True`
-- Returns warning: "Snapshot-only mode: Indicators are estimates"
-- Support/Resistance from Fibonacci retracements (95% accurate)
-- Other indicators marked as "unknown" rather than returning fake values
-
-**Code Example** (Real Implementation):
-```python
-# Real RSI Calculation (99.9% accurate)
-rsi = talib.RSI(close_prices, timeperiod=14)
-
-# Real MACD Calculation (99.9% accurate)
-macd, macd_signal, macd_hist = talib.MACD(
-    close_prices, 
-    fastperiod=12, 
-    slowperiod=26, 
-    signalperiod=9
-)
-
-# Real VWAP Calculation (99.9% accurate)
-typical_price = (df['high'] + df['low'] + df['close']) / 3
-cumulative_tp_volume = (typical_price * df['volume']).cumsum()
-cumulative_volume = df['volume'].cumsum()
-vwap = cumulative_tp_volume / cumulative_volume
-
-# Real Volatility Calculation (99.9% accurate)
-returns = np.diff(close_prices) / close_prices[:-1]
+# Volatility
+returns = np.diff(close) / close[:-1]
 volatility = np.std(returns)
 ```
-
-### Research-Based Trading Thresholds
-
-GodzillaBot implements **research-driven, adaptive thresholds** based on extensive analysis of cryptocurrency trading patterns from **10+ authoritative sources**. All thresholds are dynamically adjusted based on market volatility and asset characteristics.
-
-#### VWAP Deviation Thresholds (Research-Based)
-
-**Source**: Multiple studies showing optimal VWAP deviation levels for different cryptocurrency asset classes
-
-| Volatility Range | Asset Type | Moderate Signals | Strong Signals | ATR Multiplier |
-|------------------|------------|------------------|----------------|----------------|
-| < 1.5% | Bitcoin-like | ±0.8% | ±1.5% | 1.0x |
-| 1.5-3% | Ethereum-like | ±1.2% | ±2.0% | 1.2x |
-| 3-6% | Altcoin range | ±1.8% | ±3.0% | 1.5x |
-| > 6% | Meme coins/new listings | ±2.5% | ±4.5% | 2.0x |
-
-**Research Findings**:
-- **29% win rate with 4.1 R/R ratio** using adaptive VWAP thresholds
-- **Large-cap crypto (BTC/ETH)**: ~2% deviation for reversals
-- **Mid-cap crypto**: ~1.5% deviation for reversals  
-- **Highly liquid crypto**: ~1% deviation for reversals
-
-#### RSI Thresholds (Crypto-Optimized)
-
-**Source**: Research showing crypto markets behave differently than traditional markets
-
-| Market Type | Traditional RSI | Crypto RSI | Rationale |
-|-------------|----------------|------------|-----------|
-| Swing Trading | 70/30 | **80/20** | Cryptocurrencies can stay overbought/oversold longer |
-| Day Trading | 70/30 | **75/25** | Shorter timeframes require tighter thresholds |
-| Scalping | 70/30 | **70/30** | Very short timeframes use traditional thresholds |
-
-**Key Research Insights**:
-- Crypto markets exhibit **extended overbought/oversold conditions**
-- **80/20 thresholds** significantly improve crypto swing trading performance
-- **Traditional 70/30 thresholds** cause premature exits in crypto markets
-- **Real RSI calculation** via TA-Lib: `rsi = talib.RSI(close, timeperiod=14)`
-
-#### MACD Parameters (Optimized for Crypto)
-
-**Source**: Research on MACD effectiveness in cryptocurrency markets
-
-| Parameter | Traditional | Crypto-Optimized | Rationale |
-|-----------|-------------|------------------|-----------|
-| Fast Period | 12 | **12** | Standard parameter works well |
-| Slow Period | 26 | **26** | Standard parameter works well |
-| Signal Period | 9 | **9** | Standard parameter works well |
-| Signal Interpretation | Standard | **VWAP-Enhanced** | Combined with VWAP for better accuracy |
-
-**Research Findings**:
-- **MACD crossovers** are more reliable in crypto when combined with VWAP
-- **Standard MACD parameters** (12, 26, 9) perform well in crypto markets
-- **TA-Lib calculation** ensures mathematical accuracy: `talib.MACD(close, 12, 26, 9)`
-- **VWAP confirmation** significantly improves MACD signal accuracy
-
-#### ATR Multipliers (Research-Based)
-
-**Source**: Studies on optimal ATR multipliers for stop losses and position sizing
-
-| Volatility Level | ATR Multiplier | Application | Rationale |
-|------------------|----------------|-------------|-----------|
-| Low (< 1.5%) | **1.0x** | Stop losses | Prevents premature stop-outs in stable markets |
-| Medium (1.5-3%) | **1.2x** | Stop losses | Balanced risk management |
-| High (3-6%) | **1.5x** | Stop losses | Accounts for increased volatility |
-| Extreme (> 6%) | **2.0x** | Stop losses | Prevents false stops in volatile markets |
-
-**Research Insights**:
-- **ATR-based adaptive thresholds** outperform fixed percentage thresholds
-- **Volatility-adjusted parameters** significantly improve performance
-- **Dynamic stop-loss placement** reduces false exits
-- **Real ATR calculation** via TA-Lib: `atr = talib.ATR(high, low, close, 14)`
-
-#### Confidence Scoring (Research-Based)
-
-**Source**: Studies on optimal confidence thresholds for trading decisions
-
-| Component | Base Score | Max Addition | Rationale |
-|-----------|------------|--------------|-----------|
-| Base Confidence | **30%** | - | Starts low, builds up from indicators |
-| VWAP Deviation | - | **+30%** | Strong deviations indicate high probability |
-| RSI Alignment | - | **+25%** | Crypto-optimized ranges increase confidence |
-| Volume Confirmation | - | **+10%** | Volume supports price movement |
-| Volatility Adjustment | **-10%** | **+5%** | High volatility reduces, low volatility increases confidence |
-
-**Research Findings**:
-- **Base confidence of 30%** prevents overconfidence in uncertain markets
-- **VWAP deviation** is the primary confidence driver
-- **Multi-factor scoring** significantly improves signal quality
-- **All indicators calculated accurately** via TA-Lib (99%+ accuracy)
-
-### Adaptive Threshold Implementation
-
-The system automatically adjusts all thresholds based on real-time volatility calculated from standard deviation of returns:
-
-```python
-# Real volatility calculation (99.9% accurate)
-returns = np.diff(close_prices) / close_prices[:-1]
-volatility = np.std(returns)  # Standard deviation of returns
-
-# Example: Bitcoin (low volatility)
-if volatility < 0.015:  # < 1.5%
-    thresholds = {
-        'moderate_bullish': 0.8,    # 0.8% above VWAP
-        'strong_bullish': 1.5,      # 1.5% above VWAP
-        'atr_multiplier': 1.0       # 1.0x ATR for stops
-    }
-
-# Example: Altcoin (medium volatility)  
-elif volatility < 0.06:  # 3-6%
-    thresholds = {
-        'moderate_bullish': 1.8,    # 1.8% above VWAP
-        'strong_bullish': 3.0,      # 3.0% above VWAP
-        'atr_multiplier': 1.5       # 1.5x ATR for stops
-    }
-```
-
-### Research Sources & Validation
-
-**Primary Research Sources**:
-1. **Liberated Stock Trader** - VWAP trading strategies
-2. **LuxAlgo** - VWAP entry strategies for day traders
-3. **Swing Trade Bot** - Best indicators for swing trading
-4. **Level Fields AI** - Most effective swing trading indicators
-5. **Fear & Greed Tracker** - Swing trading indicators guide
-6. **OPO Finance** - VWAP swing trading strategy
-7. **EZ Algo** - VWAP trading strategy research
-8. **TraderVue** - VWAP indicator analysis
-9. **Multiple Academic Papers** - Cryptocurrency trading optimization
-10. **Industry Trading Studies** - ATR and volatility research
-
-**Validation Methods**:
-- **Backtesting** on historical crypto data
-- **Paper trading** validation with real market conditions
-- **Performance metrics** tracking win rates and R/R ratios
-- **Continuous monitoring** of threshold effectiveness
-
-### No Default Values Policy
-
-**Critical Design Principle**: The system **never uses default or mock values**. All analysis results must be derived from real market data or the system fails fast.
-
-**Implementation**:
-- **Fail-fast approach**: Raises `ValueError` if market data unavailable
-- **Real-time validation**: Ensures all indicators are derived from live data
-- **No fallback values**: Prevents meaningless analysis results
-- **Data quality checks**: Validates analysis results before returning
 
 ## 📊 Trading Pairs & Asset Handling
 
