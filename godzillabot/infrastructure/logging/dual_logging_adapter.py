@@ -178,46 +178,16 @@ class DualLoggingAdapter:
             return Colors.WARNING
     
     def _display_reasoning(self, reasoning: str) -> None:
-        """Display AI reasoning with proper formatting and no truncation."""
+        """Display AI reasoning with clean formatting."""
         if not reasoning:
             self.console.info("  └─ Reasoning: No reasoning provided")
             return
         
-        # Split reasoning into logical parts for better readability
-        lines = reasoning.split('\n')
-        first_line = lines[0].strip()
+        # Clean up the reasoning text - remove extra whitespace and newlines
+        clean_reasoning = ' '.join(reasoning.split())
         
-        # Always show first line in full
-        self.console.info(f"  └─ Reasoning: {first_line}")
-        
-        # Show additional lines if they exist
-        if len(lines) > 1:
-            for i, line in enumerate(lines[1:], 1):
-                line = line.strip()
-                if line:  # Skip empty lines
-                    if i <= 3:  # Show up to 3 additional lines for readability
-                        self.console.info(f"    └─ {line}")
-                    else:
-                        # If more than 3 additional lines, show count
-                        remaining = len([l for l in lines[i+1:] if l.strip()])
-                        if remaining > 0:
-                            self.console.info(f"    └─ (Analysis continues with {remaining} additional points...)")
-                        break
-        
-        # If it's a single long line, break it into readable chunks
-        elif len(first_line) > 120:
-            # Split long single line at sentence boundaries or commas
-            import re
-            sentences = re.split(r'[.!?]\s+|,\s+', first_line)
-            if len(sentences) > 1:
-                for i, sentence in enumerate(sentences[1:], 1):
-                    if sentence.strip() and i <= 3:  # Show up to 3 additional sentence parts
-                        self.console.info(f"    └─ {sentence.strip()}")
-                    elif sentence.strip() and i > 3:
-                        remaining = len([s for s in sentences[i+1:] if s.strip()])
-                        if remaining > 0:
-                            self.console.info(f"    └─ (Continues with {remaining} additional points...)")
-                        break
+        # Display as a single clean line
+        self.console.info(f"  └─ Reasoning: {clean_reasoning}")
     
     def log_portfolio_update(self, total_value: float, pnl: float, positions: int) -> None:
         """Log portfolio updates with clean formatting."""
@@ -241,6 +211,7 @@ class DualLoggingAdapter:
     
     def log_analysis_start(self, pair: str) -> None:
         """Log analysis start with clean formatting."""
+        self.console.info("")  # Add blank line before analysis
         self.console.info(f"{Colors.INFO}[Analysis]{Colors.RESET} Analyzing market conditions for {pair}...")
         
         self._log_structured("analysis_started", {

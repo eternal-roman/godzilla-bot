@@ -62,10 +62,16 @@ class TechnicalAnalysisService:
                     if not ohlcv_data or len(ohlcv_data) < 30:
                         if self._exchange_service and hasattr(self._exchange_service, '_exchange'):
                             try:
-                                self._logger.info(f"Fetching OHLCV data from exchange for {pair} ({timeframe})...")
+                                # Get the CCXT exchange instance
+                                ccxt_exchange = self._exchange_service._exchange
+                                
+                                if ccxt_exchange is None:
+                                    self._logger.error(f"CCXT exchange is None for {pair}. Cannot fetch OHLCV data.")
+                                    raise ValueError("CCXT exchange not available")
+                                
+                                self._logger.info(f"[OHLCV] Fetching {timeframe} data from Kraken for {pair} (need 30+, have {len(ohlcv_data) if ohlcv_data else 0})...")
                                 
                                 # Access the CCXT exchange directly
-                                ccxt_exchange = self._exchange_service._exchange
                                 symbol = f"{pair.base}/{pair.quote}"
                                 
                                 # Fetch OHLCV data from exchange
@@ -74,6 +80,11 @@ class TechnicalAnalysisService:
                                     timeframe, 
                                     limit=200
                                 )
+                                
+                                if not raw_ohlcv:
+                                    self._logger.warning(f"[OHLCV] Kraken returned empty OHLCV data for {pair}")
+                                else:
+                                    self._logger.info(f"[OHLCV] Successfully fetched {len(raw_ohlcv)} candles from Kraken for {pair}")
                                 
                                 # Convert to our format
                                 ohlcv_data = []
@@ -90,10 +101,14 @@ class TechnicalAnalysisService:
                                 # Save to database for future use
                                 if ohlcv_data:
                                     await self._market_data_repo.save_ohlcv(pair, timeframe, ohlcv_data)
-                                    self._logger.info(f"✅ Saved {len(ohlcv_data)} OHLCV candles to database")
+                                    self._logger.info(f"[OHLCV] Saved {len(ohlcv_data)} candles to database for {pair}")
                                     
                             except Exception as e:
-                                self._logger.warning(f"Could not fetch OHLCV from exchange for {pair}: {e}")
+                                self._logger.error(f"[OHLCV] Failed to fetch OHLCV from exchange for {pair}: {type(e).__name__}: {e}")
+                                import traceback
+                                self._logger.error(f"[OHLCV] Traceback: {traceback.format_exc()}")
+                        else:
+                            self._logger.warning(f"[OHLCV] Exchange service not available or missing _exchange attribute for {pair}")
                         
                 except Exception as e:
                     self._logger.warning(f"Could not fetch OHLCV data for {pair}: {e}")

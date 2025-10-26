@@ -201,7 +201,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
                 f"└─ Analysis Summary: {analysis.analysis}"
             ])
             
-            # Add technical indicators if available
+            # Add only essential technical indicators (VWAP is priority)
             if analysis.technical_indicators:
                 indicators = analysis.technical_indicators
                 prompt_parts.extend([

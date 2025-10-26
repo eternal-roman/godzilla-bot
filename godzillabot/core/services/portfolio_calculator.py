@@ -82,7 +82,8 @@ class PortfolioValueCalculator:
         total_unrealized_pnl = Decimal('0')
         accuracy_scores = []
         
-        # Portfolio calculation in progress - detailed logging moved to structured logs
+        # Portfolio calculation in progress
+        low_confidence_assets = []
         
         for position in positions:
             if position.is_closed:
@@ -116,7 +117,7 @@ class PortfolioValueCalculator:
                     confidence_score = 0.3  # Low confidence fallback
                     cost_basis_method = "position_fallback"
                     
-                    self._logger.warning(
+                    self._logger.debug(
                         f"Using fallback cost basis for {position.asset} - "
                         f"accuracy may be compromised"
                     )
@@ -137,11 +138,14 @@ class PortfolioValueCalculator:
             total_unrealized_pnl += pnl_usd
             accuracy_scores.append(confidence_score)
             
-            # Log individual confidence scores for debugging
-            if confidence_score < 0.5:  # Low confidence - use warning
-                self._logger.warning(f"{position.asset} cost basis: method={cost_basis_method}, confidence={confidence_score:.1%}")
-            else:  # High confidence - use info
-                self._logger.info(f"{position.asset} cost basis: method={cost_basis_method}, confidence={confidence_score:.1%}")
+            # Track low confidence assets
+            if confidence_score < 0.5:
+                low_confidence_assets.append({
+                    'asset': position.asset,
+                    'confidence': confidence_score,
+                    'method': cost_basis_method,
+                    'holding': float(position.quantity.value)
+                })
             
             # Determine position status
             status = self._determine_position_status(pnl_pct, current_price.value, avg_entry_price)
@@ -170,6 +174,43 @@ class PortfolioValueCalculator:
         # Calculate overall accuracy score
         overall_accuracy = sum(accuracy_scores) / len(accuracy_scores) if accuracy_scores else 0.0
         
+        # CRITICAL: Fail fast if any held asset has low confidence cost basis
+        if low_confidence_assets:
+            from godzillabot.shared.constants import Colors
+            
+            self._logger.error("")
+            self._logger.error(f"{Colors.ERROR}╔══════════════════════════════════════════════════════════════════════╗{Colors.RESET}")
+            self._logger.error(f"{Colors.ERROR}║            CRITICAL: INSUFFICIENT COST BASIS DATA                    ║{Colors.RESET}")
+            self._logger.error(f"{Colors.ERROR}╚══════════════════════════════════════════════════════════════════════╝{Colors.RESET}")
+            self._logger.error("")
+            
+            for asset_info in low_confidence_assets:
+                self._logger.error(f"{Colors.ERROR}[Critical]{Colors.RESET} Asset: {asset_info['asset']}")
+                self._logger.error(f"  └─ Holdings: {asset_info['holding']:.6f}")
+                self._logger.error(f"  └─ Cost Basis Method: {asset_info['method']}")
+                self._logger.error(f"  └─ Confidence: {asset_info['confidence']:.1%}")
+                self._logger.error(f"  └─ Status: ❌ UNACCEPTABLE")
+                self._logger.error("")
+            
+            self._logger.error(f"{Colors.ERROR}[Critical]{Colors.RESET} Portfolio calculation accuracy: {overall_accuracy:.1%}")
+            self._logger.error(f"{Colors.ERROR}[Critical]{Colors.RESET} This is below the acceptable threshold of 50%.")
+            self._logger.error("")
+            self._logger.error(f"{Colors.WARNING}[Action Required]{Colors.RESET} To fix this issue:")
+            self._logger.error(f"  1. Run: python scripts/import_trade_history.py")
+            self._logger.error(f"  2. This will import historical trades from your exchange")
+            self._logger.error(f"  3. Accurate cost basis is essential for trading decisions")
+            self._logger.error("")
+            self._logger.error(f"{Colors.ERROR}╔══════════════════════════════════════════════════════════════════════╗{Colors.RESET}")
+            self._logger.error(f"{Colors.ERROR}║                   TRADING CYCLE CANNOT CONTINUE                      ║{Colors.RESET}")
+            self._logger.error(f"{Colors.ERROR}╚══════════════════════════════════════════════════════════════════════╝{Colors.RESET}")
+            
+            # Raise exception to stop trading cycle
+            raise ValueError(
+                f"Insufficient cost basis data for {len(low_confidence_assets)} assets. "
+                f"Overall portfolio accuracy: {overall_accuracy:.1%}. "
+                f"Run 'python scripts/import_trade_history.py' to import historical trades."
+            )
+        
         portfolio_value = PortfolioValue(
             total_value=Money(total_current_value, cash_balance.currency),
             cash_balance=cash_balance,
@@ -180,12 +221,7 @@ class PortfolioValueCalculator:
             accuracy_score=overall_accuracy
         )
         
-        # Log accuracy assessment - only show warnings for low accuracy
-        if overall_accuracy < 0.7:
-            self._logger.warning(
-                f"Portfolio calculation accuracy is low ({overall_accuracy:.1%}). "
-                f"Consider improving trade history data quality."
-            )
+        # Accuracy assessment logged via dual logger in application layer
         
         return portfolio_value
     
@@ -205,11 +241,8 @@ class PortfolioValueCalculator:
             trade_history = await self._get_trade_history_fn(asset)
             
             if not trade_history:
-                self._logger.warning(f"No trade history available for {asset} - using fallback cost basis")
+                self._logger.debug(f"No trade history available for {asset} - using fallback cost basis")
                 return None
-            
-            # Debug logging for trade history
-            self._logger.debug(f"Retrieved {len(trade_history)} trade records for {asset}")
             
             # Calculate cost basis using comprehensive algorithm
             return await self._cost_basis_calculator.calculate_position_cost_basis(

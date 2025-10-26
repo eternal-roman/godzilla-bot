@@ -384,6 +384,7 @@ class TradingCycleOrchestrator:
                         for attempt in range(max_retries):
                             try:
                                 self._logger.info(f"Requesting AI decision for {pair_symbol} (attempt {attempt + 1}/{max_retries})")
+                                self._logger.info("─" * 60)
                                 
                                 # Perform intelligent multi-stage analysis for this pair with timeout
                                 ai_result = await asyncio.wait_for(
@@ -572,41 +573,16 @@ class TradingCycleOrchestrator:
                 self._dual_logger.console.info("")
     
     def _display_full_reasoning(self, reasoning: str) -> None:
-        """Display AI reasoning with clean formatting and proper angle brackets."""
+        """Display AI reasoning with clean formatting."""
         if not reasoning or reasoning is None:
             self._dual_logger.console.info("  └─ Reasoning: No reasoning provided")
             return
         
-        # Clean up the reasoning text
-        reasoning = str(reasoning).strip()
+        # Clean up the reasoning text - remove extra whitespace and newlines
+        clean_reasoning = ' '.join(str(reasoning).strip().split())
         
-        # Split by sentences (period, exclamation, question mark followed by space)
-        import re
-        sentences = re.split(r'[.!?]\s+', reasoning)
-        
-        # Filter out empty sentences and clean them
-        clean_sentences = [s.strip() for s in sentences if s.strip()]
-        
-        if not clean_sentences:
-            self._dual_logger.console.info("  └─ Reasoning: No reasoning provided")
-            return
-        
-        # Display first sentence as main reasoning
-        first_sentence = clean_sentences[0]
-        if not first_sentence.endswith(('.', '!', '?')):
-            first_sentence += '.'
-        self._dual_logger.console.info(f"  └─ Reasoning: {first_sentence}")
-        
-        # Display additional sentences with angle brackets (up to 2 more for readability)
-        for i, sentence in enumerate(clean_sentences[1:3], 1):
-            if not sentence.endswith(('.', '!', '?')):
-                sentence += '.'
-            self._dual_logger.console.info(f"    └─ {sentence}")
-        
-        # If there are more sentences, show a summary
-        if len(clean_sentences) > 3:
-            remaining = len(clean_sentences) - 3
-            self._dual_logger.console.info(f"    └─ (Analysis continues with {remaining} additional points...)")
+        # Display as a single clean line
+        self._dual_logger.console.info(f"  └─ Reasoning: {clean_reasoning}")
     
     async def _evaluate_and_execute(self) -> None:
         """Trade evaluation and execution for all trading pairs."""

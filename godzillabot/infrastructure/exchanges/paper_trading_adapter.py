@@ -31,6 +31,20 @@ class PaperTradingAdapter:
             f"{Colors.SUCCESS}[Paper Trading]{Colors.RESET} Initialized with Live Market Data (will sync real balances)"
         )
     
+    @property
+    def _exchange(self):
+        """Expose the underlying CCXT exchange for OHLCV data fetching.
+        
+        This property allows TechnicalAnalysisService and other services to access
+        the real Kraken CCXT exchange for fetching historical OHLCV data.
+        
+        Returns:
+            The CCXT exchange instance from the real Kraken adapter
+        """
+        if hasattr(self._real_exchange, '_exchange'):
+            return self._real_exchange._exchange
+        return None
+    
     async def initialize(self) -> None:
         """Initialize the adapter."""
         # Initialize the real exchange for market data

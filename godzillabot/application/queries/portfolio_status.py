@@ -410,7 +410,12 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         existing_positions: List[Position],
         base_currency: str
     ) -> List[Position]:
-        """Create virtual positions for exchange holdings not tracked in database."""
+        """Create virtual positions for exchange holdings not tracked in database.
+        
+        CRITICAL: Virtual positions use current market price as entry price, which
+        results in 0% P&L and low-confidence cost basis. These must be replaced with
+        actual positions from trade history import for accurate tracking.
+        """
         from godzillabot.core.entities import Position
         from godzillabot.core.value_objects import Quantity, Price
         from datetime import datetime

@@ -104,9 +104,11 @@ class CostBasisCalculator:
             )
         
         # Try calculation methods in order of accuracy
+        # CRITICAL: FIFO is now primary method for positions with sells (more accurate)
+        # recent_weighted has algorithmic flaw for shrunk positions
         methods = [
-            (CostBasisMethod.RECENT_WEIGHTED, self._calculate_recent_weighted),
             (CostBasisMethod.FIFO, self._calculate_fifo),
+            (CostBasisMethod.RECENT_WEIGHTED, self._calculate_recent_weighted),
             (CostBasisMethod.PROPORTIONAL, self._calculate_proportional),
             (CostBasisMethod.HISTORICAL_AVERAGE, self._calculate_historical_average)
         ]
@@ -117,13 +119,7 @@ class CostBasisCalculator:
                 if result and result.is_valid:
                     result.method_used = method
                     
-                    # Debug logging for low confidence scores
-                    if result.confidence_score < 0.5:
-                        self._logger.warning(
-                            f"Low confidence cost basis for {asset}: method={method.value}, "
-                            f"confidence={result.confidence_score:.1%}, trades_count={result.trades_count}, "
-                            f"current_holding={current_holding}"
-                        )
+                    # Debug logging moved to dual logger in application layer
                     
                     return result
             except Exception as e:
