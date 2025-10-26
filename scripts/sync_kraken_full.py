@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """
-Complete Database Purge and Reload from Kraken Source of Truth
+Full Kraken History Sync
 
-This script:
-1. Backs up the current database
-2. Purges all trading data
-3. Fetches MAXIMUM historical data from Kraken using optimal pagination
-4. Loads data as the permanent source of truth
-5. Creates positions with accurate FIFO cost basis
+Backs up database, purges all data, and reloads complete trade history from Kraken API.
+Uses FIFO cost basis accounting for position calculations.
 
-Kraken API Research:
+Kraken API:
 - TradesHistory endpoint returns max 50 trades per call
 - Uses 'ofs' (offset) parameter for pagination
 - Historical data available for ~90 days by default
@@ -26,6 +22,7 @@ import argparse
 from pathlib import Path
 from typing import List, Dict, Any
 from datetime import datetime, timedelta
+import time
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -34,34 +31,183 @@ from godzillabot.infrastructure.logging import StructuredLogger
 from godzillabot.shared.constants import Colors
 from dotenv import load_dotenv
 
-class ComprehensiveDatabaseReloader:
-    """Comprehensive database purge and reload from Kraken source of truth."""
+class KrakenFullSync:
+    """Database purge and full reload from Kraken."""
     
     def __init__(self):
         self.logger = StructuredLogger(__name__)
         self.db_path = "data/godzillabot.db"
         self.backup_path = None
+        self.rate_limit_delay = 2.0  # Base delay in seconds between API calls
+    
+    async def _retry_with_backoff(self, operation, max_retries=3, initial_delay=5.0):
+        """Retry an operation with exponential backoff for rate limit errors.
+        
+        Args:
+            operation: Async function to retry
+            max_retries: Maximum number of retry attempts
+            initial_delay: Initial delay in seconds before first retry
+            
+        Returns:
+            Result of the operation
+            
+        Raises:
+            Exception: If all retries are exhausted
+        """
+        delay = initial_delay
+        
+        for attempt in range(max_retries):
+            try:
+                return await operation()
+            except Exception as e:
+                error_msg = str(e).lower()
+                
+                # Check if it's a rate limit error
+                if 'rate limit' in error_msg or 'ddosprotection' in error_msg:
+                    if attempt < max_retries - 1:
+                        print(f"\n{Colors.WARNING}[Warning] Rate limit exceeded. Waiting {delay:.1f}s before retry {attempt + 1}/{max_retries}...{Colors.RESET}")
+                        await asyncio.sleep(delay)
+                        delay *= 2  # Exponential backoff
+                    else:
+                        print(f"\n{Colors.ERROR}[X] Rate limit exceeded after {max_retries} attempts{Colors.RESET}")
+                        raise
+                else:
+                    # Not a rate limit error, raise immediately
+                    raise
+        
+        # Should not reach here, but just in case
+        raise Exception(f"Operation failed after {max_retries} retries")
         
     def create_backup(self):
-        """Create timestamped backup of current database."""
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.backup_path = f"data/godzillabot_backup_{timestamp}.db"
-        
-        print(f"\n{Colors.INFO}[System] Creating backup...{Colors.RESET}")
+        """Create timestamped backup only if database has changed."""
+        print(f"\n{Colors.INFO}[System] Checking backup status...{Colors.RESET}")
         
         try:
-            if os.path.exists(self.db_path):
-                shutil.copy2(self.db_path, self.backup_path)
-                file_size = os.path.getsize(self.backup_path) / 1024  # KB
-                print(f"  [OK] Backup created: {self.backup_path} ({file_size:.1f} KB)")
-                return True
-            else:
+            if not os.path.exists(self.db_path):
                 print(f"  ! No existing database found - skipping backup")
                 return True
+            
+            # Get most recent backup
+            data_dir = Path("data")
+            existing_backups = sorted(data_dir.glob("godzillabot_backup_*.db"))
+            
+            if existing_backups:
+                latest_backup = existing_backups[-1]
+                
+                # Compare current DB with latest backup
+                current_size = os.path.getsize(self.db_path)
+                backup_size = os.path.getsize(latest_backup)
+                
+                # Quick check: if sizes match and modified time is close, likely identical
+                current_mtime = os.path.getmtime(self.db_path)
+                backup_mtime = os.path.getmtime(latest_backup)
+                time_diff = abs(current_mtime - backup_mtime)
+                
+                if current_size == backup_size and time_diff < 300:  # Within 5 minutes
+                    print(f"  [OK] Recent backup exists: {latest_backup.name}")
+                    print(f"      Database unchanged - using existing backup")
+                    self.backup_path = str(latest_backup)
+                    return True
+                
+                # Check trade counts to determine if backup needed
+                if self._compare_databases(self.db_path, str(latest_backup)):
+                    print(f"  [OK] Database unchanged since: {latest_backup.name}")
+                    print(f"      Reusing existing backup (no new trades)")
+                    self.backup_path = str(latest_backup)
+                    return True
+            
+            # Create new backup with timestamp
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self.backup_path = f"data/godzillabot_backup_{timestamp}.db"
+            
+            shutil.copy2(self.db_path, self.backup_path)
+            file_size = os.path.getsize(self.backup_path) / 1024  # KB
+            
+            print(f"  [OK] New backup created: {self.backup_path}")
+            print(f"      Size: {file_size:.1f} KB")
+            
+            # Log backup metadata
+            self._log_backup_metadata(self.backup_path)
+            
+            return True
                 
         except Exception as e:
-            print(f"{Colors.ERROR}  [X] Backup failed: {e}{Colors.RESET}")
+            print(f"{Colors.ERROR}  [X] Backup check failed: {e}{Colors.RESET}")
             return False
+    
+    def _compare_databases(self, db1_path: str, db2_path: str) -> bool:
+        """Compare two databases to see if they have the same data.
+        
+        Returns:
+            True if databases are identical (no backup needed)
+            False if databases differ (new backup needed)
+        """
+        try:
+            conn1 = sqlite3.connect(db1_path)
+            conn2 = sqlite3.connect(db2_path)
+            
+            cursor1 = conn1.cursor()
+            cursor2 = conn2.cursor()
+            
+            # Compare trade counts
+            cursor1.execute("SELECT COUNT(*) FROM trades")
+            count1 = cursor1.fetchone()[0]
+            
+            cursor2.execute("SELECT COUNT(*) FROM trades")
+            count2 = cursor2.fetchone()[0]
+            
+            # Compare position counts
+            cursor1.execute("SELECT COUNT(*) FROM positions")
+            pos_count1 = cursor1.fetchone()[0]
+            
+            cursor2.execute("SELECT COUNT(*) FROM positions")
+            pos_count2 = cursor2.fetchone()[0]
+            
+            conn1.close()
+            conn2.close()
+            
+            # If counts match, databases are likely identical
+            return count1 == count2 and pos_count1 == pos_count2
+            
+        except Exception as e:
+            # If comparison fails, err on side of creating backup
+            self.logger.warning(f"Database comparison failed: {e}")
+            return False
+    
+    def _log_backup_metadata(self, backup_path: str):
+        """Log metadata about the backup for future reference."""
+        try:
+            conn = sqlite3.connect(backup_path)
+            cursor = conn.cursor()
+            
+            # Get summary stats
+            cursor.execute("SELECT COUNT(*) FROM trades")
+            trade_count = cursor.fetchone()[0]
+            
+            cursor.execute("SELECT COUNT(*) FROM positions WHERE is_closed = 0")
+            position_count = cursor.fetchone()[0]
+            
+            cursor.execute("SELECT MIN(executed_at), MAX(executed_at) FROM trades")
+            oldest, newest = cursor.fetchone()
+            
+            conn.close()
+            
+            # Create metadata file
+            metadata_path = backup_path.replace('.db', '_metadata.txt')
+            with open(metadata_path, 'w') as f:
+                f.write(f"GodzillaBot Database Backup Metadata\n")
+                f.write(f"{'=' * 50}\n")
+                f.write(f"Created: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+                f.write(f"Total Trades: {trade_count}\n")
+                f.write(f"Open Positions: {position_count}\n")
+                if oldest and newest:
+                    f.write(f"Trade Date Range: {oldest[:10]} to {newest[:10]}\n")
+                f.write(f"Database Size: {os.path.getsize(backup_path) / 1024:.1f} KB\n")
+            
+            print(f"      Metadata saved: {Path(metadata_path).name}")
+            
+        except Exception as e:
+            self.logger.warning(f"Failed to create backup metadata: {e}")
     
     def purge_all_data(self):
         """Purge all data from database while preserving schema."""
@@ -148,6 +294,8 @@ class ComprehensiveDatabaseReloader:
         2. Use ofs (offset) parameter to get all pages
         3. Deduplicate across pairs
         4. Sort chronologically for FIFO calculations
+        
+        Note: Includes rate limit handling with automatic delays
         """
         from godzillabot.infrastructure.exchanges.kraken_adapter import managed_kraken_adapter
         
@@ -155,37 +303,70 @@ class ComprehensiveDatabaseReloader:
         print(f"  Strategy: Comprehensive pagination with offset-based fetching")
         print(f"  Limit: Kraken API returns max 50 trades per call")
         print(f"  Coverage: All available historical data from API")
+        print(f"  Rate limiting: {self.rate_limit_delay}s delay between API calls")
+        
+        # Wait before starting to avoid rate limit from previous calls
+        print(f"\n{Colors.INFO}[System] Waiting 5 seconds to avoid rate limits...{Colors.RESET}")
+        await asyncio.sleep(5.0)
         
         all_trades = []
         
-        async with managed_kraken_adapter(api_key, api_secret) as exchange:
-            try:
+        try:
+            async with managed_kraken_adapter(api_key, api_secret) as exchange:
                 # Get all available markets
                 print(f"\n{Colors.INFO}[Step 1/4] Loading markets from Kraken...{Colors.RESET}")
                 markets = await exchange._exchange.load_markets()
-                print(f"  [OK] Loaded {len(markets)} markets")
+                print(f"  [OK] Loaded {len(markets)} total markets")
                 
-                # Priority pairs based on known holdings
+                # Filter for USD/USDT/USDC and crypto pairs only (exclude other fiat currencies)
+                allowed_quote_currencies = {'USD', 'USDT', 'USDC'}
+                crypto_assets = {'BTC', 'ETH', 'ADA', 'LTC', 'XRP', 'SOL', 'DOT', 'LINK', 'MATIC', 
+                                'AVAX', 'UNI', 'ATOM', 'XLM', 'ALGO', 'VET', 'FIL', 'TRX', 'ETC'}
+                
+                filtered_pairs = []
+                for symbol in markets.keys():
+                    if '/' not in symbol:
+                        continue
+                    
+                    base, quote = symbol.split('/')
+                    
+                    # Include if quote is USD/USDT/USDC
+                    if quote in allowed_quote_currencies:
+                        filtered_pairs.append(symbol)
+                    # Include crypto-to-crypto pairs (both base and quote are crypto)
+                    elif quote in crypto_assets and base in crypto_assets:
+                        filtered_pairs.append(symbol)
+                
+                print(f"  [OK] Filtered to {len(filtered_pairs)} USD/USDT/USDC/crypto pairs (excluded {len(markets) - len(filtered_pairs)} non-USD fiat pairs)")
+                
+                # Priority pairs based on known holdings (scanned first)
                 priority_pairs = [
                     'BTC/USD', 'ETH/USD', 'ADA/USD', 'ADA/BTC',
                     'LTC/USD', 'XRP/USD', 'MF/USD', 'LINK/USD'
                 ]
                 
-                # Add any other pairs from markets
-                all_pairs = list(set(priority_pairs + list(markets.keys())))
+                # Combine priority pairs first, then remaining filtered pairs
+                priority_set = set(priority_pairs)
+                remaining_pairs = [p for p in filtered_pairs if p not in priority_set]
+                all_pairs = priority_pairs + remaining_pairs
                 
                 print(f"\n{Colors.INFO}[Step 2/4] Scanning {len(all_pairs)} trading pairs for history...{Colors.RESET}")
+                print(f"  Priority pairs: {len(priority_pairs)}")
+                print(f"  Additional pairs: {len(remaining_pairs)}")
                 
                 pairs_with_trades = 0
                 total_fetched = 0
                 pairs_scanned = 0
                 
                 for pair in all_pairs:
+                    # Skip if not in markets (priority pair might not exist)
                     if pair not in markets:
+                        pairs_scanned += 1
+                        print(f"  [{pairs_scanned}/{len(all_pairs)}] {pair}: Not available in markets")
                         continue
                     
                     pairs_scanned += 1
-                    print(f"  [{pairs_scanned}/{len(all_pairs)}] Checking {pair}...", end=' ', flush=True)
+                    print(f"  [{pairs_scanned}/{len(all_pairs)}] {pair}...", end=' ', flush=True)
                     
                     pair_trades = []
                     offset = 0
@@ -194,6 +375,11 @@ class ComprehensiveDatabaseReloader:
                     
                     while True:
                         try:
+                            # Rate limiting: delay between API calls
+                            if batch_count > 0:
+                                print(f" [Waiting {self.rate_limit_delay}s]", end='', flush=True)
+                                await asyncio.sleep(self.rate_limit_delay)
+                            
                             # Fetch batch with offset
                             batch = await exchange._exchange.fetch_my_trades(
                                 symbol=pair,
@@ -211,9 +397,9 @@ class ComprehensiveDatabaseReloader:
                             
                             # Show progress for pairs with data
                             if batch_count == 1:
-                                print(f"Fetching... (batch {batch_count}, {len(pair_trades)} trades)", end='', flush=True)
-                            elif batch_count % 5 == 0:
-                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: batch {batch_count}, {len(pair_trades)} trades...", end='', flush=True)
+                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Fetching batch {batch_count} ({len(pair_trades)} trades)...", end='', flush=True)
+                            else:
+                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Batch {batch_count} ({len(pair_trades)} trades)...", end='', flush=True)
                             
                             # Stop if we got fewer than batch_size (no more data)
                             if len(batch) < batch_size:
@@ -221,15 +407,25 @@ class ComprehensiveDatabaseReloader:
                             
                             # Safety limit: max 10,000 trades per pair
                             if offset >= 10000:
-                                print(f" [LIMIT REACHED]", end='', flush=True)
+                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: LIMIT REACHED ({len(pair_trades)} trades)", end='', flush=True)
                                 break
                                 
                         except Exception as e:
+                            error_msg = str(e).lower()
+                            
+                            # Handle rate limit errors with backoff
+                            if 'rate limit' in error_msg or 'ddosprotection' in error_msg:
+                                retry_delay = 10.0  # 10 second delay for rate limits
+                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: {Colors.WARNING}RATE LIMIT{Colors.RESET} - Waiting {retry_delay:.0f}s...", end='', flush=True)
+                                await asyncio.sleep(retry_delay)
+                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: Retrying...", end='', flush=True)
+                                continue  # Retry same request
+                            
                             # Some pairs may not have trades or may error
                             if offset == 0:  # No trades at all for this pair
                                 break
                             else:
-                                print(f" [ERROR at offset {offset}]", end='', flush=True)
+                                print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: ERROR at offset {offset}", end='', flush=True)
                                 self.logger.warning(f"Error fetching {pair} at offset {offset}: {e}")
                                 break
                     
@@ -242,9 +438,13 @@ class ComprehensiveDatabaseReloader:
                         pairs_with_trades += 1
                         total_fetched += len(new_trades)
                         
-                        print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: {len(pair_trades)} trades ({len(new_trades)} new)")
+                        print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: {Colors.SUCCESS}✓{Colors.RESET} {len(pair_trades)} trades ({len(new_trades)} new, {len(pair_trades) - len(new_trades)} duplicates)")
                     else:
-                        print(f"No trades")
+                        print(f"\r  [{pairs_scanned}/{len(all_pairs)}] {pair}: No trades")
+                    
+                    # Show cumulative progress every 10 pairs
+                    if pairs_scanned % 10 == 0:
+                        print(f"  {Colors.INFO}[Progress] {pairs_scanned}/{len(all_pairs)} pairs scanned, {pairs_with_trades} with trades, {len(all_trades)} total trades so far{Colors.RESET}")
                 
                 print(f"\n{Colors.SUCCESS}  [OK] Scanned {pairs_scanned} pairs, found trades in {pairs_with_trades} pairs{Colors.RESET}")
                 
@@ -281,11 +481,19 @@ class ComprehensiveDatabaseReloader:
                 
                 return final_trades
                 
-            except Exception as e:
+        except Exception as e:
+            error_msg = str(e).lower()
+            
+            # Handle rate limit errors during initialization
+            if 'rate limit' in error_msg or 'ddosprotection' in error_msg:
+                print(f"{Colors.ERROR}  [X] Rate limit exceeded during Kraken API initialization{Colors.RESET}")
+                print(f"{Colors.WARNING}  [Tip] Wait 30-60 seconds before retrying{Colors.RESET}")
+                print(f"{Colors.WARNING}  [Tip] Kraken has strict rate limits - avoid running multiple sync operations simultaneously{Colors.RESET}")
+            else:
                 print(f"{Colors.ERROR}  [X] Failed to fetch history: {e}{Colors.RESET}")
                 import traceback
                 traceback.print_exc()
-                return []
+            return []
     
     def _get_date_range(self, trades: List[Dict]) -> str:
         """Get date range of trades."""
@@ -413,7 +621,7 @@ async def main():
     args = parser.parse_args()
     
     print(f"{Colors.INFO}=" * 70 + f"{Colors.RESET}")
-    print(f"{Colors.INFO}         GodzillaBot Complete Database Purge & Reload                {Colors.RESET}")
+    print(f"{Colors.INFO}         GodzillaBot Kraken Full History Sync                {Colors.RESET}")
     print(f"{Colors.INFO}=" * 70 + f"{Colors.RESET}")
     
     print(f"\n{Colors.WARNING}WARNING: This will:{Colors.RESET}")
@@ -448,7 +656,7 @@ async def main():
         print(f"  Please set KRAKEN_API_KEY and KRAKEN_SECRET_KEY in .env file")
         return
     
-    reloader = ComprehensiveDatabaseReloader()
+    reloader = KrakenFullSync()
     
     try:
         # Step 1: Create backup
