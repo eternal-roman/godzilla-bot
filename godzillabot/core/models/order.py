@@ -11,7 +11,7 @@ from godzillabot.core.enums import OrderType, OrderSide, TimeInForce, OrderPrior
 from godzillabot.infrastructure.logging import StructuredLogger
 
 
-class AdvancedOrderConfig(BaseModel):
+class OrderConfig(BaseModel):
     """Advanced order configuration with comprehensive parameters."""
     
     # Basic order information
@@ -242,7 +242,7 @@ class OrderValidationResult:
         return len(self.warnings) > 0
 
 
-class AdvancedOrderValidator:
+class OrderValidator:
     """Validator for advanced order configurations."""
     
     def __init__(self, logger: Optional[StructuredLogger] = None):
@@ -255,7 +255,7 @@ class AdvancedOrderValidator:
     
     def validate_order(
         self,
-        order_config: AdvancedOrderConfig,
+        order_config: OrderConfig,
         current_balance: Dict[str, Decimal],
         current_market_price: Optional[Decimal] = None
     ) -> OrderValidationResult:
@@ -304,7 +304,7 @@ class AdvancedOrderValidator:
     
     def _validate_balance(
         self,
-        order_config: AdvancedOrderConfig,
+        order_config: OrderConfig,
         balances: Dict[str, Decimal]
     ) -> Optional[str]:
         """Validate sufficient balance for order."""
@@ -328,7 +328,7 @@ class AdvancedOrderValidator:
     
     def _validate_prices(
         self,
-        order_config: AdvancedOrderConfig,
+        order_config: OrderConfig,
         current_price: Optional[Decimal]
     ) -> tuple[list[str], list[str]]:
         """Validate price parameters."""
@@ -355,7 +355,7 @@ class AdvancedOrderValidator:
         
         return errors, warnings
     
-    def _validate_risk_parameters(self, order_config: AdvancedOrderConfig) -> list[str]:
+    def _validate_risk_parameters(self, order_config: OrderConfig) -> list[str]:
         """Validate risk management parameters."""
         warnings = []
         
@@ -369,7 +369,7 @@ class AdvancedOrderValidator:
         
         return warnings
     
-    def _validate_order_type_specific(self, order_config: AdvancedOrderConfig) -> list[str]:
+    def _validate_order_type_specific(self, order_config: OrderConfig) -> list[str]:
         """Validate order type specific requirements."""
         errors = []
         

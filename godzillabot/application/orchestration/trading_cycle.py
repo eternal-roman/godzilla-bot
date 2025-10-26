@@ -14,9 +14,9 @@ from godzillabot.application.use_cases.analyze_market import (
     MarketAnalysisResult,
     TechnicalSignal
 )
-from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
-from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import (
-    MultiStageAIOrchestrator, AnalysisStage, QuickDecision
+from godzillabot.infrastructure.analysis.market_data_service import MarketDataService
+from godzillabot.infrastructure.ai.ai_orchestrator import (
+    MarketAnalysisOrchestrator, AnalysisStage, QuickDecision
 )
 from godzillabot.application.use_cases.monitor_positions import (
     MonitorPositionsUseCase,
@@ -79,8 +79,8 @@ class TradingCycleOrchestrator:
         market_data_repo,  # Market data repository
         portfolio_handler: Optional[PortfolioHandler] = None,
         config: Optional[TradingCycleConfig] = None,
-        enhanced_data_service: Optional[EnhancedMarketDataService] = None,
-        multi_stage_ai: Optional[MultiStageAIOrchestrator] = None,
+        enhanced_data_service: Optional[MarketDataService] = None,
+        multi_stage_ai: Optional[MarketAnalysisOrchestrator] = None,
         asset_discovery_service: Optional[AssetDiscoveryService] = None
     ):
         """Initialize orchestrator.
@@ -110,7 +110,7 @@ class TradingCycleOrchestrator:
         self._portfolio_handler = portfolio_handler
         self._config = config or TradingCycleConfig()
         
-        # Enhanced AI-driven services
+        # AI-driven services
         self._enhanced_data_service = enhanced_data_service
         self._multi_stage_ai = multi_stage_ai
         self._asset_discovery_service = asset_discovery_service

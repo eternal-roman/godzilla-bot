@@ -1,4 +1,4 @@
-"""Multi-stage AI orchestrator for sophisticated market analysis."""
+"""Market analysis orchestrator for sophisticated multi-stage AI analysis."""
 
 import asyncio
 import json
@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from enum import Enum
 
 from godzillabot.core.value_objects import TradingPair
-from godzillabot.infrastructure.analysis.enhanced_market_data_service import (
-    EnhancedMarketDataService, ComprehensiveMarketData
+from godzillabot.infrastructure.analysis.market_data_service import (
+    MarketDataService, MarketDataSnapshot
 )
 from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdapter
 from godzillabot.shared.constants import Colors
@@ -64,13 +64,13 @@ class AIAnalysisResult:
     data_quality_score: float = 1.0
 
 
-class MultiStageAIOrchestrator:
-    """Orchestrates sophisticated multi-stage AI analysis."""
+class MarketAnalysisOrchestrator:
+    """Orchestrates sophisticated multi-stage market analysis with quick assessment and deep analysis."""
     
     def __init__(
         self,
         ai_service,
-        enhanced_data_service: EnhancedMarketDataService,
+        enhanced_data_service: MarketDataService,
         dual_logger: Optional[DualLoggingAdapter] = None,
         logger: Optional[StructuredLogger] = None
     ):
@@ -78,7 +78,7 @@ class MultiStageAIOrchestrator:
         
         Args:
             ai_service: AI service (Grok)
-            enhanced_data_service: Enhanced market data service
+            market_data_service: Market data service
             dual_logger: Optional dual logging adapter
             logger: Optional logger
         """
@@ -119,7 +119,7 @@ class MultiStageAIOrchestrator:
             self._logger.info(f"Starting intelligent analysis for {pair}")
             
             # Stage 1: Collect comprehensive market data
-            market_data = await self._enhanced_data_service.get_comprehensive_market_data(pair)
+            market_data = await self._enhanced_data_service.get_market_snapshot(pair)
             data_quality_score = self._assess_data_quality(market_data)
             
             # Stage 2: Quick assessment
@@ -165,7 +165,7 @@ class MultiStageAIOrchestrator:
     
     async def _perform_quick_assessment(
         self,
-        market_data: ComprehensiveMarketData,
+        market_data: MarketDataSnapshot,
         portfolio_status: Any
     ) -> QuickAssessmentResult:
         """Perform quick AI assessment of market conditions."""
@@ -205,7 +205,7 @@ class MultiStageAIOrchestrator:
     
     async def _perform_deep_analysis(
         self,
-        market_data: ComprehensiveMarketData,
+        market_data: MarketDataSnapshot,
         portfolio_status: Any,
         quick_result: QuickAssessmentResult,
         estimated_time: int
@@ -261,7 +261,7 @@ class MultiStageAIOrchestrator:
     
     def _build_quick_assessment_prompt(
         self,
-        market_data: ComprehensiveMarketData,
+        market_data: MarketDataSnapshot,
         portfolio_status: Any
     ) -> str:
         """Build prompt for quick AI assessment."""
@@ -313,7 +313,7 @@ Respond with JSON only.
     
     def _build_deep_analysis_prompt(
         self,
-        market_data: ComprehensiveMarketData,
+        market_data: MarketDataSnapshot,
         portfolio_status: Any,
         quick_result: QuickAssessmentResult
     ) -> str:
@@ -458,7 +458,7 @@ Respond with JSON only.
             time_horizon="hours"
         )
     
-    def _assess_data_quality(self, market_data: ComprehensiveMarketData) -> float:
+    def _assess_data_quality(self, market_data: MarketDataSnapshot) -> float:
         """Assess quality of market data."""
         score = 1.0
         

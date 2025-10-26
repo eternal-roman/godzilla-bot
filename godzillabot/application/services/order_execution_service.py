@@ -1,13 +1,13 @@
-"""Advanced trading service with comprehensive order management."""
+"""Order execution service with comprehensive order management."""
 
 from typing import Dict, Any, Optional, List, Callable, Awaitable
 from datetime import datetime
 from decimal import Decimal
 import time
 
-from godzillabot.core.models.advanced_order import (
-    AdvancedOrderConfig,
-    AdvancedOrderValidator,
+from godzillabot.core.models.order import (
+    OrderConfig,
+    OrderValidator,
     OrderExecutionResult,
     OrderValidationResult
 )
@@ -18,8 +18,8 @@ from godzillabot.infrastructure.logging import StructuredLogger, DualLoggingAdap
 from godzillabot.shared.constants import Colors
 
 
-class AdvancedTradingService:
-    """Advanced trading service with comprehensive order management."""
+class OrderExecutionService:
+    """Order execution service with comprehensive order management."""
     
     def __init__(
         self,
@@ -31,7 +31,7 @@ class AdvancedTradingService:
         dual_logger: Optional[DualLoggingAdapter] = None,
         logger: Optional[StructuredLogger] = None
     ):
-        """Initialize advanced trading service.
+        """Initialize order execution service.
         
         Args:
             exchange_adapter: Exchange adapter for order execution
@@ -51,17 +51,17 @@ class AdvancedTradingService:
         self._logger = logger or StructuredLogger(__name__)
         
         # Initialize validator
-        self._validator = AdvancedOrderValidator(logger)
+        self._validator = OrderValidator(logger)
         
         # Order tracking
-        self._pending_orders: Dict[str, AdvancedOrderConfig] = {}
+        self._pending_orders: Dict[str, OrderConfig] = {}
         self._executed_orders: List[OrderExecutionResult] = []
         
         self._logger.info("Advanced trading service initialized with comprehensive order management")
     
-    async def place_advanced_order(
+    async def place_order(
         self,
-        order_config: AdvancedOrderConfig,
+        order_config: OrderConfig,
         dry_run: bool = False
     ) -> OrderExecutionResult:
         """Place an advanced order with comprehensive validation and execution.
@@ -146,7 +146,7 @@ class AdvancedTradingService:
     
     async def _validate_order_comprehensive(
         self,
-        order_config: AdvancedOrderConfig
+        order_config: OrderConfig
     ) -> OrderValidationResult:
         """Comprehensive order validation."""
         # Get current balances
@@ -161,7 +161,7 @@ class AdvancedTradingService:
     
     async def _validate_balance_with_live_prices(
         self,
-        order_config: AdvancedOrderConfig
+        order_config: OrderConfig
     ) -> Dict[str, Any]:
         """Validate balance using live market prices for accurate cost calculation."""
         try:
@@ -219,7 +219,7 @@ class AdvancedTradingService:
                 'reason': f'Balance validation error: {str(e)}'
             }
     
-    async def _analyze_order_fees(self, order_config: AdvancedOrderConfig) -> FeeCalculationResult:
+    async def _analyze_order_fees(self, order_config: OrderConfig) -> FeeCalculationResult:
         """Analyze fees for the order."""
         # Estimate order value
         market_data = await self._get_market_data(order_config.pair)
@@ -228,7 +228,7 @@ class AdvancedTradingService:
         
         return self._fee_service.calculate_two_way_fee_cost(order_value_usd)
     
-    async def _execute_order(self, order_config: AdvancedOrderConfig) -> OrderExecutionResult:
+    async def _execute_order(self, order_config: OrderConfig) -> OrderExecutionResult:
         """Execute the order on the exchange."""
         try:
             # Convert to exchange-specific parameters
@@ -278,7 +278,7 @@ class AdvancedTradingService:
     
     def _log_order_placement(
         self,
-        order_config: AdvancedOrderConfig,
+        order_config: OrderConfig,
         fee_analysis: FeeCalculationResult,
         dry_run: bool = False
     ) -> None:
@@ -331,7 +331,7 @@ class AdvancedTradingService:
     
     def _log_order_execution(
         self,
-        order_config: AdvancedOrderConfig,
+        order_config: OrderConfig,
         result: OrderExecutionResult
     ) -> None:
         """Log order execution result."""
@@ -377,7 +377,7 @@ class AdvancedTradingService:
     
     def _log_order_failure(
         self,
-        order_config: AdvancedOrderConfig,
+        order_config: OrderConfig,
         error_message: str
     ) -> None:
         """Log order failure with clear formatting."""

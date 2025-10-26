@@ -13,7 +13,7 @@ from godzillabot.shared.constants import Colors
 from godzillabot.shared.trading_constants import TradingConstants
 
 
-class BalanceSynchronizationService:
+class BalanceSyncService:
     """Service for synchronizing domain balances with exchange balances."""
     
     def __init__(

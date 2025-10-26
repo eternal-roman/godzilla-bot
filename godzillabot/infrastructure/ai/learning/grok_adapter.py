@@ -1,4 +1,4 @@
-"""Adaptive Grok AI adapter with learning capabilities and decision correlation."""
+"""Grok AI service with advanced learning capabilities and decision correlation."""
 
 import json
 import asyncio
@@ -13,11 +13,11 @@ from godzillabot.infrastructure.logging import StructuredLogger, LogContext, Dua
 from godzillabot.shared.constants import Colors
 from godzillabot.shared.trading_constants import TradingConstants
 from .decision_tracker import AIDecisionTracker
-from ..grok_adapter import GrokAIAdapter
+from ..grok_adapter import GrokClient
 
 
-class AdaptiveGrokAIAdapter(GrokAIAdapter):
-    """Adaptive Grok AI adapter with advanced learning capabilities."""
+class GrokAIService(GrokClient):
+    """Advanced AI service with learning capabilities, adaptive analysis, and decision tracking."""
     
     def __init__(
         self,
@@ -30,7 +30,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
         base_timeout: int = 160,
         dual_logger: Optional[DualLoggingAdapter] = None
     ):
-        """Initialize adaptive Grok AI adapter.
+        """Initialize Grok AI service with learning capabilities.
         
         Args:
             api_key: xAI API key
@@ -42,7 +42,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
             base_timeout: Base request timeout in seconds
             dual_logger: Optional dual logging adapter
         """
-        # Initialize parent GrokAIAdapter
+        # Initialize parent GrokClient
         super().__init__(api_key, model, temperature, max_tokens, base_timeout)
         
         # Add adaptive-specific attributes
@@ -51,7 +51,7 @@ class AdaptiveGrokAIAdapter(GrokAIAdapter):
         self._decision_tracker = decision_tracker
         self._dual_logger = dual_logger
         
-        # Adaptive timeout system for query complexity
+        # Timeout system for query complexity
         self._adaptive_timeout_enabled = True
         self._complexity_factors = {
             "portfolio_analysis": 1.3,

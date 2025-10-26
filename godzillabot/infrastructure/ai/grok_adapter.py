@@ -1,4 +1,4 @@
-"""Grok AI adapter implementation."""
+"""Grok AI client - basic API implementation."""
 
 import json
 import asyncio
@@ -13,8 +13,8 @@ from godzillabot.infrastructure.logging import StructuredLogger, LogContext
 from godzillabot.shared.constants import Colors
 
 
-class GrokAIAdapter:
-    """Adapter for xAI Grok4 API."""
+class GrokClient:
+    """Basic client for xAI Grok API - handles core API communication."""
     
     DEFAULT_MODEL = "grok-4-fast-reasoning"
     BASE_URL = "https://api.x.ai/v1"
@@ -27,7 +27,7 @@ class GrokAIAdapter:
         max_tokens: int = 8192,
         timeout: int = 160
     ):
-        """Initialize Grok AI adapter.
+        """Initialize Grok API client.
         
         Args:
             api_key: xAI API key

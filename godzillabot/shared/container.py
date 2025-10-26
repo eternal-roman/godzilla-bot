@@ -13,8 +13,8 @@ from godzillabot.core.services.fee_calculator import KrakenFeeService
 from godzillabot.core.balance import TradingLedger
 
 # Application services
-from godzillabot.application.services.advanced_trading_service import AdvancedTradingService
-from godzillabot.application.services.balance_synchronization_service import BalanceSynchronizationService
+from godzillabot.application.services.order_execution_service import OrderExecutionService
+from godzillabot.application.services.balance_sync_service import BalanceSyncService
 from godzillabot.application.services.transaction_sync_service import TransactionSyncService
 
 # Infrastructure
@@ -30,8 +30,8 @@ from godzillabot.infrastructure.services.asset_discovery_service import AssetDis
 
 # AI services
 from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
-from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
-from godzillabot.infrastructure.ai.grok_adapter import GrokAIAdapter
+from godzillabot.infrastructure.ai.learning.grok_adapter import GrokAIService
+from godzillabot.infrastructure.ai.grok_adapter import GrokClient
 
 # Repositories
 from godzillabot.infrastructure.persistence.sqlite import (
@@ -67,8 +67,8 @@ from godzillabot.shared.trading_constants import TradingConstants
 
 # Orchestration
 from godzillabot.application.orchestration.trading_cycle import TradingCycleOrchestrator
-from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
-from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
+from godzillabot.infrastructure.analysis.market_data_service import MarketDataService
+from godzillabot.infrastructure.ai.ai_orchestrator import MarketAnalysisOrchestrator
 
 
 T = TypeVar('T')
@@ -322,13 +322,13 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     container.register_singleton(TradingLedger)
     
     def create_balance_sync_service():
-        return BalanceSynchronizationService(
+        return BalanceSyncService(
             trading_ledger=container.get(TradingLedger),
             exchange_service=container.get('ExchangeService'),
             logger=container.get(StructuredLogger)
         )
     
-    container.register_singleton(BalanceSynchronizationService, factory=create_balance_sync_service)
+    container.register_singleton(BalanceSyncService, factory=create_balance_sync_service)
     
     # Register transaction sync service
     def create_transaction_sync_service():
@@ -355,7 +355,7 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
         decision_tracker = container.get(AIDecisionTracker)
         dual_logger = container.get(DualLoggingAdapter)
         
-        return AdaptiveGrokAIAdapter(
+        return GrokAIService(
             api_key=settings.ai.api_key,
             trading_constants=trading_constants,
             decision_tracker=decision_tracker,
@@ -394,12 +394,12 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     container.register_singleton('ExchangeService', factory=create_exchange_service)
     
     # Register advanced trading service
-    def create_advanced_trading_service():
+    def create_order_execution_service():
         exchange_service = container.get('ExchangeService')
         fee_service = container.get(KrakenFeeService)
         dual_logger = container.get(DualLoggingAdapter)
         
-        return AdvancedTradingService(
+        return OrderExecutionService(
             exchange_adapter=exchange_service,
             fee_service=fee_service,
             trading_constants=trading_constants,
@@ -408,7 +408,7 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             dual_logger=dual_logger
         )
     
-    container.register_singleton(AdvancedTradingService, factory=create_advanced_trading_service)
+    container.register_singleton(OrderExecutionService, factory=create_order_execution_service)
     
     # Register asset discovery service early to avoid circular dependencies
     def create_asset_discovery_service():
@@ -562,7 +562,7 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     def create_enhanced_data_service():
         """Create enhanced market data service."""
         exchange_service = container.get('ExchangeService')
-        return EnhancedMarketDataService(
+        return MarketDataService(
             exchange_adapter=exchange_service,
             logger=StructuredLogger("enhanced_data_service")
         )
@@ -570,18 +570,18 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     def create_multi_stage_ai():
         """Create multi-stage AI orchestrator."""
         ai_service = container.get('AIService')
-        enhanced_data_service = container.get(EnhancedMarketDataService)
+        enhanced_data_service = container.get(MarketDataService)
         dual_logger = container.get(DualLoggingAdapter)
         
-        return MultiStageAIOrchestrator(
+        return MarketAnalysisOrchestrator(
             ai_service=ai_service,
             enhanced_data_service=enhanced_data_service,
             dual_logger=dual_logger,
             logger=StructuredLogger("multi_stage_ai")
         )
     
-    container.register_singleton(EnhancedMarketDataService, factory=create_enhanced_data_service)
-    container.register_singleton(MultiStageAIOrchestrator, factory=create_multi_stage_ai)
+    container.register_singleton(MarketDataService, factory=create_enhanced_data_service)
+    container.register_singleton(MarketAnalysisOrchestrator, factory=create_multi_stage_ai)
     
     # Register trading cycle orchestrator with all features
     def create_trading_orchestrator():
@@ -612,8 +612,8 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
                 ai_decision_interval=trading_constants.ai_decision_interval_sec,
                 position_monitoring_interval=trading_constants.position_monitoring_interval_sec
             ),
-            enhanced_data_service=container.get(EnhancedMarketDataService),
-            multi_stage_ai=container.get(MultiStageAIOrchestrator),
+            enhanced_data_service=container.get(MarketDataService),
+            multi_stage_ai=container.get(MarketAnalysisOrchestrator),
             asset_discovery_service=container.get(AssetDiscoveryService)
         )
     
@@ -662,7 +662,7 @@ def validate_container_integration(container: DIContainer) -> Dict[str, Any]:
     # Feature completeness check
     validation_results['feature_completeness'] = {
         'cost_basis_system': 'CostBasisCalculator' not in [s.__name__ for s in validation_results['missing_services']],
-        'advanced_trading': 'AdvancedTradingService' not in [s.__name__ for s in validation_results['missing_services']],
+        'advanced_trading': 'OrderExecutionService' not in [s.__name__ for s in validation_results['missing_services']],
         'ai_learning': 'AIDecisionTracker' not in [s.__name__ for s in validation_results['missing_services']],
         'balance_management': 'TradingLedger' not in [s.__name__ for s in validation_results['missing_services']],
         'dual_logging': 'DualLoggingAdapter' not in [s.__name__ for s in validation_results['missing_services']],

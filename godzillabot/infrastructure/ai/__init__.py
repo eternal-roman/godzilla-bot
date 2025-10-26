@@ -1,9 +1,11 @@
-"""AI service adapters."""
+"""AI infrastructure components."""
 
-from .grok_adapter import GrokAIAdapter
-from .learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+from .grok_adapter import GrokClient
+from .learning.grok_adapter import GrokAIService
+from .ai_orchestrator import MarketAnalysisOrchestrator
 
 __all__ = [
-    'GrokAIAdapter',
-    'AdaptiveGrokAIAdapter'
+    'GrokClient',
+    'GrokAIService',
+    'MarketAnalysisOrchestrator'
 ]

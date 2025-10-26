@@ -8,7 +8,6 @@ import argparse
 
 from godzillabot.shared.config import ConfigLoader, Settings
 from godzillabot.shared.constants import Colors
-from godzillabot.shared.container import create_integrated_container
 from godzillabot.infrastructure.logging import setup_logging, StructuredLogger
 from godzillabot.application.orchestration import TradingCycleOrchestrator, TradingCycleConfig
 from godzillabot.infrastructure.persistence.sqlite import SQLiteDatabase
@@ -79,10 +78,9 @@ class ConsoleApplication:
             market_repo = SQLiteMarketDataRepository(self._database)
             
             # Initialize exchange service - ALL modes use real Kraken
-            
+            import os
             from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
             from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
-            import os
             
             # Get API credentials - required for ALL modes
             api_key = os.getenv('KRAKEN_API_KEY', '')
@@ -106,12 +104,10 @@ class ConsoleApplication:
             await self._exchange_service.initialize()
             
             # Initialize AI service - ALL modes use real Grok AI
-            
-            from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+            from godzillabot.infrastructure.ai.learning.grok_adapter import GrokAIService
             from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
             from godzillabot.shared.trading_constants import TradingConstants
             from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
-            import os
             
             # Get xAI API key - required for ALL modes
             xai_api_key = os.getenv('XAI_API_KEY', '')
@@ -128,7 +124,7 @@ class ConsoleApplication:
             dual_logger = DualLoggingAdapter(structured_logger, console_logger)
             
             # Use adaptive Grok AI for ALL modes
-            ai_service = AdaptiveGrokAIAdapter(
+            ai_service = GrokAIService(
                 api_key=xai_api_key,
                 trading_constants=trading_constants,
                 decision_tracker=decision_tracker,
@@ -300,9 +296,8 @@ class ConsoleApplication:
             )
             
             # Create enhanced AI services
-            from godzillabot.infrastructure.analysis.enhanced_market_data_service import EnhancedMarketDataService
-            from godzillabot.infrastructure.ai.multi_stage_ai_orchestrator import MultiStageAIOrchestrator
-            from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
+            from godzillabot.infrastructure.analysis.market_data_service import MarketDataService
+            from godzillabot.infrastructure.ai.ai_orchestrator import MarketAnalysisOrchestrator
             
             # Create dual logger for enhanced services
             structured_logger = StructuredLogger("godzillabot.enhanced.structured")
@@ -310,15 +305,15 @@ class ConsoleApplication:
             enhanced_dual_logger = DualLoggingAdapter(structured_logger, console_logger)
             
             # Create enhanced market data service
-            enhanced_data_service = EnhancedMarketDataService(
+            market_data_service = MarketDataService(
                 exchange_adapter=self._exchange_service,
                 logger=StructuredLogger("enhanced_data_service")
             )
             
             # Create multi-stage AI orchestrator
-            multi_stage_ai = MultiStageAIOrchestrator(
+            ai_orchestrator = MarketAnalysisOrchestrator(
                 ai_service=ai_service,
-                enhanced_data_service=enhanced_data_service,
+                enhanced_data_service=market_data_service,
                 dual_logger=enhanced_dual_logger,
                 logger=StructuredLogger("multi_stage_ai")
             )
@@ -335,8 +330,8 @@ class ConsoleApplication:
                 market_data_repo=market_repo,
                 portfolio_handler=portfolio_handler,
                 config=cycle_config,
-                enhanced_data_service=enhanced_data_service,  # ✅ Enhanced services
-                multi_stage_ai=multi_stage_ai  # ✅ Enhanced services
+                enhanced_data_service=market_data_service,  # MarketDataService for enhanced analysis
+                multi_stage_ai=ai_orchestrator  # MarketAnalysisOrchestrator for multi-stage decisions
             )
             
             # Initialize command handler with simple buses for console commands

@@ -13,10 +13,10 @@ from godzillabot.core.balance import TradingLedger, Transaction, TransactionType
 from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
 from godzillabot.core.services.portfolio_calculator import PortfolioValueCalculator
 from godzillabot.core.services.fee_calculator import KrakenFeeService
-from godzillabot.application.services.balance_synchronization_service import BalanceSynchronizationService
-from godzillabot.application.services.advanced_trading_service import AdvancedTradingService
+from godzillabot.application.services.balance_sync_service import BalanceSyncService
+from godzillabot.application.services.order_execution_service import OrderExecutionService
 from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
-from godzillabot.infrastructure.ai.learning.adaptive_grok_adapter import AdaptiveGrokAIAdapter
+from godzillabot.infrastructure.ai.learning.grok_adapter import GrokAIService
 from godzillabot.infrastructure.validation.calculation_validator import CalculationValidator
 from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
 from godzillabot.shared.trading_constants import TradingConstants
@@ -412,7 +412,7 @@ class TestFullTradingCycleIntegration:
         trading_ledger.initialize_from_exchange({'USD': 10000.0, 'BTC': 0.0, 'ADA': 0.0})
         
         # Initialize advanced trading service
-        advanced_trading = AdvancedTradingService(
+        advanced_trading = OrderExecutionService(
             exchange_adapter=mock_exchange_adapter,
             fee_service=fee_service,
             trading_constants=trading_constants,
@@ -422,7 +422,7 @@ class TestFullTradingCycleIntegration:
         )
         
         # Initialize balance sync service  
-        balance_sync = BalanceSynchronizationService(
+        balance_sync = BalanceSyncService(
             trading_ledger=trading_ledger,
             get_exchange_balances_fn=mock_exchange_adapter.get_balance,
             trading_constants=trading_constants,
@@ -620,17 +620,17 @@ class TestFullTradingCycleIntegration:
             'godzillabot.infrastructure.logging.console_formatter',
             
             # Advanced trading
-            'godzillabot.core.models.advanced_order',
-            'godzillabot.application.services.advanced_trading_service',
+            'godzillabot.core.models.order',
+            'godzillabot.application.services.order_execution_service',
             'godzillabot.core.services.fee_calculator',
             
             # AI learning
             'godzillabot.infrastructure.ai.learning.decision_tracker',
-            'godzillabot.infrastructure.ai.learning.adaptive_grok_adapter',
+            'godzillabot.infrastructure.ai.learning.grok_adapter',
             
             # Balance management
             'godzillabot.core.entities.balance',
-            'godzillabot.application.services.balance_synchronization_service',
+            'godzillabot.application.services.balance_sync_service',
             
             # Configuration
             'godzillabot.shared.trading_constants',

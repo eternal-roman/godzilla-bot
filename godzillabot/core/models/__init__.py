@@ -1,10 +1,10 @@
 """Core domain models."""
 
-from .advanced_order import AdvancedOrderConfig, OrderValidationResult, AdvancedOrderValidator, OrderExecutionResult
+from .order import OrderConfig, OrderValidationResult, OrderValidator, OrderExecutionResult
 
 __all__ = [
-    'AdvancedOrderConfig',
+    'OrderConfig',
     'OrderValidationResult',
-    'AdvancedOrderValidator',
+    'OrderValidator',
     'OrderExecutionResult'
 ]

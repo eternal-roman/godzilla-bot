@@ -1,4 +1,4 @@
-"""Enhanced market data service for comprehensive AI analysis."""
+"""Market data service for AI analysis."""
 
 import asyncio
 from typing import Dict, Any, List, Optional
@@ -42,8 +42,8 @@ class RecentTrade:
 
 
 @dataclass
-class ComprehensiveMarketData:
-    """Comprehensive market data package for AI analysis."""
+class MarketDataSnapshot:
+    """Market data snapshot for AI analysis."""
     pair: TradingPair
     timestamp: datetime
     
@@ -71,11 +71,11 @@ class ComprehensiveMarketData:
     volatility_metrics: Dict[str, float]
 
 
-class EnhancedMarketDataService:
-    """Service for collecting comprehensive market data for AI analysis."""
+class MarketDataService:
+    """Service for collecting market data for AI analysis."""
     
     def __init__(self, exchange_adapter, logger: Optional[StructuredLogger] = None):
-        """Initialize enhanced market data service.
+        """Initialize market data service.
         
         Args:
             exchange_adapter: Exchange adapter (Kraken/Paper/Mock)
@@ -89,19 +89,19 @@ class EnhancedMarketDataService:
         if hasattr(exchange_adapter, '_exchange'):
             self._ccxt_exchange = exchange_adapter._exchange
     
-    async def get_comprehensive_market_data(
+    async def get_market_snapshot(
         self, 
         pair: TradingPair,
         max_ohlcv_periods: int = 100
-    ) -> ComprehensiveMarketData:
-        """Get comprehensive market data for AI analysis.
+    ) -> MarketDataSnapshot:
+        """Get market data snapshot for AI analysis.
         
         Args:
             pair: Trading pair to analyze
             max_ohlcv_periods: Maximum number of OHLCV periods to fetch
             
         Returns:
-            Comprehensive market data package
+            Market data package
         """
         try:
             self._logger.info(f"Collecting comprehensive market data for {pair}")
@@ -120,7 +120,7 @@ class EnhancedMarketDataService:
             ohlcv_data, order_book_data, recent_trades, market_metrics = await asyncio.gather(*tasks)
             
             # Package comprehensive data
-            comprehensive_data = ComprehensiveMarketData(
+            snapshot = MarketDataSnapshot(
                 pair=pair,
                 timestamp=datetime.now(),
                 current_ticker=current_ticker,
@@ -138,8 +138,8 @@ class EnhancedMarketDataService:
                 volatility_metrics=market_metrics['volatility_metrics']
             )
             
-            self._logger.info(f"Comprehensive market data collected for {pair}")
-            return comprehensive_data
+            self._logger.info(f"Market data collected for {pair}")
+            return snapshot
             
         except Exception as e:
             self._logger.error(f"Failed to collect comprehensive market data for {pair}: {e}")
@@ -277,11 +277,11 @@ class EnhancedMarketDataService:
                 'volatility_metrics': {}
             }
     
-    def format_for_ai_analysis(self, data: ComprehensiveMarketData) -> Dict[str, Any]:
+    def format_for_ai_analysis(self, data: MarketDataSnapshot) -> Dict[str, Any]:
         """Format comprehensive market data for AI consumption.
         
         Args:
-            data: Comprehensive market data
+            data: Market data snapshot
             
         Returns:
             Formatted data package for AI analysis
