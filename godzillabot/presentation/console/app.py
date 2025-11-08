@@ -103,52 +103,20 @@ class ConsoleApplication:
                 self._logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Connected to Kraken (Live Data, {mode_desc})")
             await self._exchange_service.initialize()
             
-            # Initialize AI service - ALL modes use real Grok AI
-            from godzillabot.infrastructure.ai.learning.grok_adapter import GrokAIService
-            from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
-            from godzillabot.shared.trading_constants import TradingConstants
-            from godzillabot.infrastructure.logging import DualLoggingAdapter, StructuredLogger
+            # Initialize Turtle Trading Strategy
+            from godzillabot.infrastructure.analysis.donchian_service import DonchianChannelsService
+            from godzillabot.application.services.turtle_trading_strategy import TurtleTradingStrategy
             
-            # Get xAI API key - required for ALL modes
-            xai_api_key = os.getenv('XAI_API_KEY', '')
-            if not xai_api_key:
-                raise ValueError("xAI API key required for ALL modes. Please check your .env file.")
-            
-            # Create trading constants and decision tracker
-            trading_constants = TradingConstants(self._settings)
-            decision_tracker = AIDecisionTracker()
-            
-            # Create dual logger for AI
-            structured_logger = StructuredLogger("godzillabot.ai.structured")
-            console_logger = StructuredLogger("godzillabot.ai.console")
-            dual_logger = DualLoggingAdapter(structured_logger, console_logger)
-            
-            # Use adaptive Grok AI for ALL modes
-            ai_service = GrokAIService(
-                api_key=xai_api_key,
-                trading_constants=trading_constants,
-                decision_tracker=decision_tracker,
-                model=self._settings.ai.model,
-                temperature=self._settings.ai.temperature,
-                max_tokens=self._settings.ai.max_tokens,
-                base_timeout=self._settings.ai.timeout,
-                dual_logger=dual_logger
-            )
-            
-            # Mode-specific logging
-            if self._mode == "live":
-                self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Trading)")
-            elif self._mode == "dry_run":
-                self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Decisions, Paper Trading)")
-            else:  # backtest
-                self._logger.info(f"{Colors.SUCCESS}[AI]{Colors.RESET} Connected to Grok AI (Live Decisions, Backtesting)")
-            
-            # Initialize technical analysis service
-            from godzillabot.infrastructure.analysis.ta_service import TechnicalAnalysisService
-            ta_service = TechnicalAnalysisService(
+            donchian_service = DonchianChannelsService(
                 market_data_repo=market_repo,
                 exchange_service=self._exchange_service
             )
+            
+            turtle_strategy = TurtleTradingStrategy(
+                donchian_service=donchian_service
+            )
+            
+            self._logger.info(f"{Colors.SUCCESS}[Strategy]{Colors.RESET} Turtle Trading Strategy initialized")
             
             # Initialize use cases
             from godzillabot.application.use_cases.analyze_market import AnalyzeMarketUseCase
@@ -157,7 +125,7 @@ class ConsoleApplication:
             
             analyze_market = AnalyzeMarketUseCase(
                 market_data_repo=market_repo,
-                ta_service=ta_service
+                turtle_strategy=turtle_strategy
             )
             
             execute_trade = ExecuteTradeUseCase(
@@ -170,7 +138,8 @@ class ConsoleApplication:
             monitor_positions = MonitorPositionsUseCase(
                 position_repo=position_repo,
                 market_data_repo=market_repo,
-                event_bus=self._event_bus
+                event_bus=self._event_bus,
+                turtle_strategy=turtle_strategy
             )
             
             # Initialize command and query buses
@@ -290,32 +259,9 @@ class ConsoleApplication:
             # Initialize orchestrator
             
             cycle_config = TradingCycleConfig(
-                market_data_interval=self._settings.trading.data_fetch_interval,
-                ai_decision_interval=self._settings.trading.query_interval,
-                position_monitoring_interval=60
-            )
-            
-            # Create enhanced AI services
-            from godzillabot.infrastructure.analysis.market_data_service import MarketDataService
-            from godzillabot.infrastructure.ai.ai_orchestrator import MarketAnalysisOrchestrator
-            
-            # Create dual logger for enhanced services
-            structured_logger = StructuredLogger("godzillabot.enhanced.structured")
-            console_logger = StructuredLogger("godzillabot.enhanced.console")
-            enhanced_dual_logger = DualLoggingAdapter(structured_logger, console_logger)
-            
-            # Create enhanced market data service
-            market_data_service = MarketDataService(
-                exchange_adapter=self._exchange_service,
-                logger=StructuredLogger("enhanced_data_service")
-            )
-            
-            # Create multi-stage AI orchestrator
-            ai_orchestrator = MarketAnalysisOrchestrator(
-                ai_service=ai_service,
-                enhanced_data_service=market_data_service,
-                dual_logger=enhanced_dual_logger,
-                logger=StructuredLogger("multi_stage_ai")
+                market_data_interval=self._settings.trading.data_fetch_interval,  # Hourly (3600s)
+                signal_evaluation_interval=self._settings.trading.query_interval,  # Hourly (3600s) - signal evaluation
+                position_monitoring_interval=300  # 5 minutes - check positions frequently
             )
             
             self._orchestrator = TradingCycleOrchestrator(
@@ -325,13 +271,11 @@ class ConsoleApplication:
                 command_bus=command_bus,
                 query_bus=query_bus,
                 event_bus=self._event_bus,
-                ai_service=ai_service,
                 exchange_service=self._exchange_service,
                 market_data_repo=market_repo,
                 portfolio_handler=portfolio_handler,
                 config=cycle_config,
-                enhanced_data_service=market_data_service,  # MarketDataService for enhanced analysis
-                multi_stage_ai=ai_orchestrator  # MarketAnalysisOrchestrator for multi-stage decisions
+                asset_discovery_service=None  # Optional - can add later if needed
             )
             
             # Initialize command handler with simple buses for console commands

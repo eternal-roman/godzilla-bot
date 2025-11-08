@@ -1,4 +1,4 @@
-"""Logging infrastructure with professional interface."""
+"""Logging infrastructure."""
 
 from .console_formatter import ConsoleFormatter
 from .structured_logger import StructuredLogger, LogContext

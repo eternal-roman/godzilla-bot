@@ -92,6 +92,8 @@ class Database:
                 is_closed BOOLEAN NOT NULL DEFAULT 0,
                 exit_price REAL,
                 realized_pnl REAL,
+                stop_loss REAL,
+                take_profit REAL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 closed_at TIMESTAMP
             )

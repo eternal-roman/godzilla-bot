@@ -1,4 +1,4 @@
-"""Centralized trading constants for professional trading interface."""
+"""Centralized trading constants."""
 
 from typing import Dict, List, Optional, Any
 from decimal import Decimal
@@ -40,7 +40,7 @@ class RiskParameters:
 class TradingTimers:
     """Trading cycle timing parameters."""
     market_data_interval: int = 180  # 3 minutes
-    ai_decision_interval: int = 2700  # 45 minutes
+    signal_evaluation_interval: int = 2700  # 45 minutes - Turtle Trading signal evaluation
     position_monitoring_interval: int = 60  # 1 minute
     balance_sync_interval: int = 900  # 15 minutes
     health_check_interval: int = 300  # 5 minutes
@@ -50,7 +50,7 @@ class TradingConstants:
     """Centralized access to all trading configuration constants.
     
     This class provides a clean interface to all trading parameters,
-    implementing centralized configuration for professional trading.
+    implementing centralized configuration.
     """
     
     def __init__(self, settings: Settings, logger: Optional[StructuredLogger] = None):
@@ -88,7 +88,7 @@ class TradingConstants:
         
         self._trading_timers = TradingTimers(
             market_data_interval=settings.trading.data_fetch_interval,
-            ai_decision_interval=settings.trading.query_interval,
+            signal_evaluation_interval=settings.trading.query_interval,
             position_monitoring_interval=getattr(settings.trading, 'position_interval', 60),
             balance_sync_interval=getattr(settings.trading, 'balance_sync_interval', 900),
             health_check_interval=getattr(settings.trading, 'health_check_interval', 300)
@@ -132,7 +132,7 @@ class TradingConstants:
         # Timing intervals
         self._logger.info(f"  Timing Intervals:")
         self._logger.info(f"    • Market Data: {self.market_data_interval_sec}s ({self.market_data_interval_sec//60}m)")
-        self._logger.info(f"    • AI Decisions: {self.ai_decision_interval_sec}s ({self.ai_decision_interval_sec//60}m)")
+        self._logger.info(f"    • Signal Evaluation: {self.signal_evaluation_interval_sec}s ({self.signal_evaluation_interval_sec//60}m)")
         self._logger.info(f"    • Position Monitoring: {self.position_monitoring_interval_sec}s")
         self._logger.info(f"    • Balance Sync: {self.balance_sync_interval_sec}s ({self.balance_sync_interval_sec//60}m)")
         
@@ -148,11 +148,11 @@ class TradingConstants:
         self._logger.info(f"    • Pairs: {', '.join(self.get_trading_pairs())}")
         self._logger.info(f"    • Intervals: {', '.join(self.get_trading_intervals())}")
         
-        # AI configuration
-        self._logger.info(f"  AI Configuration:")
-        self._logger.info(f"    • Model: {self.get_ai_model()}")
-        self._logger.info(f"    • Temperature: {self.get_ai_temperature()}")
-        self._logger.info(f"    • Timeout: {self.get_ai_timeout()}s")
+        # Trading strategy
+        self._logger.info(f"  Trading Strategy:")
+        self._logger.info(f"    • Strategy: Turtle Trading")
+        self._logger.info(f"    • System: Donchian Channels")
+        self._logger.info(f"    • Timeframes: 4h, 1d")
     
     # Confidence threshold properties
     @property
@@ -229,9 +229,9 @@ class TradingConstants:
         return self._trading_timers.market_data_interval
     
     @property
-    def ai_decision_interval_sec(self) -> int:
-        """AI decision interval in seconds."""
-        return self._trading_timers.ai_decision_interval
+    def signal_evaluation_interval_sec(self) -> int:
+        """Signal evaluation interval in seconds (Turtle Trading signals)."""
+        return self._trading_timers.signal_evaluation_interval
     
     @property
     def position_monitoring_interval_sec(self) -> int:
@@ -365,20 +365,8 @@ class TradingConstants:
         """Check if in dry run mode."""
         return self._settings.trading.mode == "dry_run"
     
-    def get_ai_model(self) -> str:
-        """Get AI model configuration."""
-        return getattr(self._settings.ai, 'model', 'grok-4-0709')
-    
-    def get_ai_temperature(self) -> float:
-        """Get AI temperature setting."""
-        return getattr(self._settings.ai, 'temperature', 0.0)
-    
-    def get_ai_timeout(self) -> int:
-        """Get AI request timeout."""
-        return getattr(self._settings.ai, 'timeout', 160)
-    
     def get_summary(self) -> Dict[str, Any]:
-        """Get comprehensive configuration summary."""
+        """Get configuration summary."""
         return {
             'confidence_thresholds': {
                 'minimum': self.min_confidence,
@@ -401,7 +389,7 @@ class TradingConstants:
             },
             'timing': {
                 'market_data_interval': self.market_data_interval_sec,
-                'ai_decision_interval': self.ai_decision_interval_sec,
+                'signal_evaluation_interval': self.signal_evaluation_interval_sec,
                 'position_monitoring_interval': self.position_monitoring_interval_sec,
                 'balance_sync_interval': self.balance_sync_interval_sec
             },
@@ -412,10 +400,10 @@ class TradingConstants:
                 'mode': self.get_trading_mode(),
                 'is_live': self.is_live_trading()
             },
-            'ai': {
-                'model': self.get_ai_model(),
-                'temperature': self.get_ai_temperature(),
-                'timeout': self.get_ai_timeout()
+            'trading_strategy': {
+                'name': 'Turtle Trading',
+                'system': 'Donchian Channels',
+                'timeframes': ['4h', '1d']
             }
         }
     

@@ -26,40 +26,29 @@ GodzillaBot follows Domain-Driven Design (DDD) principles with a hexagonal archi
 │        Core Domain        │      Application Layer    │       Infrastructure      │
 ├───────────────────────────┼───────────────────────────┼───────────────────────────┤
 │ • Entities                │ • Use Cases               │ • Exchange Adapters       │
-│ • Value Objects           │ • Commands / Queries      │ • GrokAIService           │
-│ • Domain Events           │ • Event Handlers          │ • MarketAnalysisOrchestrator │
+│ • Value Objects           │ • Commands / Queries      │ • DonchianChannelsService │
+│ • Domain Events           │ • Event Handlers          │ • TurtleTradingStrategy   │
 │ • Aggregates              │ • Orchestrators           │ • Database Repositories   │
 │ • Repositories            │ • Decision Engine         │ • Logging Services        │
 │                           │                           │ • Configuration Loader    │
 └───────────────────────────┴───────────────────────────┴───────────────────────────┘
 ```
 
-### AI Infrastructure
+### Turtle Trading Strategy
 
-GodzillaBot features a sophisticated three-tier AI infrastructure:
+GodzillaBot uses the proven Turtle Trading Strategy with Donchian Channels:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    AI Infrastructure                             │
+│              Turtle Trading Strategy                             │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                  │
-│  1. GrokClient (Base Layer)                                     │
-│     └─ Core API communication with xAI Grok                     │
-│     └─ Request/response handling and JSON parsing               │
-│     └─ Error handling and retry logic                           │
-│                                                                  │
-│  2. GrokAIService (Advanced Layer)                              │
-│     └─ Extends GrokClient with learning capabilities            │
-│     └─ Decision tracking and outcome correlation                │
-│     └─ Adaptive confidence adjustment based on performance      │
-│     └─ Dynamic timeout optimization                             │
-│     └─ Performance-based learning and pattern recognition       │
-│                                                                  │
-│  3. MarketAnalysisOrchestrator (Orchestration Layer)            │
-│     └─ Multi-stage analysis (quick assessment + deep analysis)  │
-│     └─ Intelligent decision routing based on market conditions  │
-│     └─ Data quality assessment and validation                   │
-│     └─ Comprehensive performance tracking                       │
+│  • Donchian Channels (20-day and 55-day periods)               │
+│  • System 1: Short-term breakout (20-period entry, 10-period exit)│
+│  • System 2: Long-term breakout (55-period entry, 20-period exit)│
+│  • Rule-based entry/exit signals                                │
+│  • Automatic stop-loss and take-profit placement                │
+│  • Position monitoring with exit signal detection               │
 │                                                                  │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -73,12 +62,12 @@ GodzillaBot features a sophisticated three-tier AI infrastructure:
 - **Type Safe**: Full type hints with mypy validation
 - **Modular**: Easy to extend and maintain
 
-### AI Capabilities
-- **Advanced Learning**: GrokAIService with adaptive decision making
-- **Multi-Stage Analysis**: Quick assessment + deep analysis for complex market conditions
-- **Decision Tracking**: Correlates decisions with outcomes for continuous improvement
-- **Performance-Based**: Adjusts confidence and strategy based on historical performance
-- **Intelligent Routing**: Automatically determines analysis depth based on market conditions
+### Trading Strategy
+- **Turtle Trading**: Proven trend-following strategy using Donchian Channels
+- **Rule-Based Decisions**: Consistent, systematic trading signals
+- **Multi-Timeframe Analysis**: 4-hour and daily timeframes for signal confirmation
+- **Automatic Risk Management**: Stop-loss and take-profit levels calculated from strategy rules
+- **Position Monitoring**: Continuous monitoring for exit signals and risk triggers
 
 ### Trading Features
 - **Multi-mode Trading**: Live, dry run, and backtest modes
@@ -94,7 +83,7 @@ GodzillaBot features a sophisticated three-tier AI infrastructure:
 - Python 3.11 or higher
 - TA-Lib library
 - Kraken API account
-- xAI API account for Grok4
+- TA-Lib library for technical analysis
 
 ### Installation
 
@@ -140,9 +129,8 @@ Create a `.env` file in the project root:
 KRAKEN_API_KEY=your_kraken_api_key
 KRAKEN_SECRET_KEY=your_kraken_secret_key
 
-# AI Configuration
-XAI_API_KEY=your_xai_api_key
-GROK_MODEL=grok-4-fast-reasoning
+# Trading Configuration
+# Using rule-based Turtle Trading Strategy - no AI API keys needed
 
 # Application Settings
 LOG_LEVEL=INFO
@@ -154,14 +142,14 @@ Create a `config.json` file:
 ```json
 {
   "trading": {
-    "pairs": ["BTC/USD", "ADA/USD", "ADA/BTC"],
-    "intervals": ["1h", "4h", "1d"],
+    "pairs": ["ADA/USD"],
+    "intervals": ["4h", "1d"],
     "mode": "dry_run",
-    "confidence_threshold": 0.75,
-    "min_trade_size_usd": 50,
-    "max_trade_size_usd": 5000,
-    "data_fetch_interval": 60,
-    "query_interval": 300
+    "confidence_threshold": 0.7,
+    "min_trade_size_usd": 10,
+    "max_trade_size_usd": 10000,
+    "query_interval": 3600,
+    "data_fetch_interval": 3600
   },
   "risk": {
     "max_position_size": 0.1,
@@ -174,13 +162,6 @@ Create a `config.json` file:
     "rate_limit_per_minute": 60,
     "timeout": 30
   },
-  "ai": {
-    "provider": "xai",
-    "model": "grok-4-fast-reasoning",
-    "temperature": 0.0,
-    "max_tokens": 8192,
-    "timeout": 30
-  }
 }
 ```
 
@@ -205,22 +186,22 @@ python main.py --log-level DEBUG
 ### Trading Modes
 
 1. **Dry Run Mode** (Default)
-   - Uses real market data
-   - Makes real AI decisions
-   - Simulates trades without executing
-   - Perfect for testing strategies
+   - Uses real market data from Kraken
+   - Uses Turtle Trading Strategy for trading decisions
+   - Simulates trades without executing real orders
+   - Perfect for testing and validation
 
 2. **Backtest Mode**
-   - Uses historical data
-   - Simulates AI decisions
-   - Tests strategy performance
+   - Uses historical OHLCV data
+   - Simulates Turtle Trading signals on past data
+   - Tests strategy performance over historical periods
    - Generates performance reports
 
 3. **Live Mode**
-   - Real money trading
-   - Requires API keys
-   - Use with caution
-   - Start with small amounts
+   - Real money trading on Kraken
+   - Requires valid Kraken API keys
+   - Executes actual trades
+   - **Use with extreme caution - start with small amounts**
 
 ## 🧪 Testing
 
@@ -266,20 +247,15 @@ GodzillaBot/
 │   │   ├── queries/           # Query handlers
 │   │   ├── use_cases/         # Business use cases
 │   │   ├── orchestration/     # Process orchestrators
-│   │   └── services/          # Application services
+│   │   ├── services/          # Application services
+│   │   │   └── turtle_trading_strategy.py  # Turtle Trading Strategy
 │   ├── infrastructure/        # Infrastructure Layer
 │   │   ├── exchanges/         # Exchange adapters
-│   │   ├── ai/               # AI Infrastructure
-│   │   │   ├── grok_adapter.py        # GrokClient (base API client)
-│   │   │   ├── ai_orchestrator.py     # MarketAnalysisOrchestrator
-│   │   │   └── learning/              # Learning capabilities
-│   │   │       ├── grok_adapter.py    # GrokAIService (advanced AI)
-│   │   │       └── decision_tracker.py # Decision tracking & correlation
 │   │   ├── analysis/         # Technical analysis
+│   │   │   └── donchian_service.py    # Donchian Channels calculation
 │   │   ├── persistence/      # Data persistence
 │   │   ├── messaging/        # Event bus implementation
-│   │   ├── logging/          # Logging infrastructure
-│   │   └── monitoring/        # Performance tracking
+│   │   └── logging/          # Logging infrastructure
 │   ├── presentation/         # Presentation Layer
 │   │   └── console/          # Console interface
 │   └── shared/               # Shared Kernel
@@ -395,265 +371,9 @@ UNREALIZED P&L: $-266.62 ⚠️ AT LOSS
 - Rate limiting on all external calls
 - Audit logging for all trading operations
 
-## 🤖 AI Infrastructure
+## 📊 Technical Analysis (Supporting Indicators)
 
-### Overview
-
-GodzillaBot uses a sophisticated three-tier AI architecture powered by xAI's Grok for intelligent trading decisions:
-
-### 1. GrokClient (Base Layer)
-
-**Purpose**: Core API communication with xAI Grok  
-**Location**: `godzillabot/infrastructure/ai/grok_adapter.py`
-
-**Responsibilities**:
-- HTTP request/response handling
-- JSON parsing and validation
-- Error handling and retry logic
-- Basic trading decision prompts
-
-**Usage**:
-```python
-from godzillabot.infrastructure.ai import GrokClient
-
-client = GrokClient(
-    api_key="your_xai_api_key",
-    model="grok-4-fast-reasoning",
-    temperature=0.0,
-    max_tokens=8192,
-    timeout=160
-)
-
-decision = await client.get_trading_decision(
-    market_analysis=market_data,
-    portfolio_status=portfolio,
-    trading_history=recent_trades
-)
-```
-
-### 2. GrokAIService (Advanced Layer)
-
-**Purpose**: Advanced AI with learning capabilities  
-**Location**: `godzillabot/infrastructure/ai/learning/grok_adapter.py`
-
-**Extends GrokClient With**:
-- ✅ **Decision Tracking**: Logs every AI decision with context
-- ✅ **Outcome Correlation**: Links decisions to trade results
-- ✅ **Adaptive Confidence**: Adjusts based on historical performance
-- ✅ **Dynamic Timeouts**: Optimizes request time based on complexity
-- ✅ **Performance Learning**: Improves over time from past decisions
-- ✅ **Pattern Recognition**: Identifies successful decision patterns
-
-**Key Features**:
-```python
-from godzillabot.infrastructure.ai import GrokAIService
-
-service = GrokAIService(
-    api_key="your_xai_api_key",
-    trading_constants=trading_constants,
-    decision_tracker=decision_tracker,
-    dual_logger=dual_logger
-)
-
-# Makes intelligent decisions with learning
-decision = await service.get_trading_decision(
-    market_analysis=market_data,
-    portfolio_status=portfolio,
-    trading_history=recent_trades
-)
-
-# Decision includes:
-# - action: BUY/SELL/HOLD
-# - confidence: 0.0-1.0 (adjusted by learning)
-# - reasoning: Detailed explanation
-# - decision_id: For outcome correlation
-# - adaptive_threshold: Performance-based threshold
-```
-
-**Learning System**:
-- **Success Rate Tracking**: Monitors decision outcomes
-- **Confidence Calibration**: High confidence decisions vs actual results
-- **Action Performance**: BUY/SELL/HOLD success rates
-- **Market Condition Patterns**: Which conditions lead to best results
-- **Adaptive Recommendations**: System suggests improvements
-
-### 3. MarketAnalysisOrchestrator (Orchestration Layer)
-
-**Purpose**: Multi-stage analysis with intelligent routing  
-**Location**: `godzillabot/infrastructure/ai/ai_orchestrator.py`
-
-**Two-Stage Process**:
-
-#### Stage 1: Quick Assessment (15-30 seconds)
-- Rapid evaluation of market conditions
-- VWAP-based signal detection
-- Determines if deeper analysis is needed
-- Returns: HOLD | QUICK_TRADE | DEEP_ANALYSIS
-
-#### Stage 2: Deep Analysis (60-180 seconds, conditional)
-- Comprehensive technical analysis
-- Multi-timeframe evaluation
-- Risk/reward assessment
-- Position sizing optimization
-- Entry/exit strategy development
-
-**Usage**:
-```python
-from godzillabot.infrastructure.ai import MarketAnalysisOrchestrator
-
-orchestrator = MarketAnalysisOrchestrator(
-    ai_service=grok_ai_service,
-    enhanced_data_service=market_data_service,
-    dual_logger=dual_logger
-)
-
-# Intelligent multi-stage analysis
-result = await orchestrator.get_intelligent_trading_decision(
-    pair=trading_pair,
-    portfolio_status=portfolio,
-    force_deep_analysis=False  # Let orchestrator decide
-)
-
-# Result includes:
-# - quick_assessment: Quick evaluation result
-# - deep_analysis: Detailed analysis (if triggered)
-# - total_analysis_time: Performance tracking
-# - data_quality_score: Data reliability metric
-```
-
-**Intelligent Routing Logic**:
-- **Clear opportunity** → Quick trade execution
-- **Stable market** → HOLD, skip deep analysis
-- **Complex conditions** → Trigger deep analysis
-- **High volatility** → Deep analysis with risk assessment
-- **Data quality issues** → Conservative approach
-
-### AI Configuration
-
-**Environment Variables**:
-```env
-XAI_API_KEY=your_xai_api_key
-GROK_MODEL=grok-4-fast-reasoning
-```
-
-**Config.json Settings**:
-```json
-{
-  "ai": {
-    "provider": "xai",
-    "model": "grok-4-fast-reasoning",
-    "temperature": 0.0,
-    "max_tokens": 8192,
-    "timeout": 160
-  },
-  "trading": {
-    "confidence_threshold": 0.75,
-    "min_confidence": 0.70
-  }
-}
-```
-
-### AI Decision Flow
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                       Trading Cycle Starts                       │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-┌─────────────────────────────────────────────────────────────────┐
-│            MarketAnalysisOrchestrator: Quick Assessment         │
-│              (15-30s: VWAP analysis, basic signals)             │
-└─────────────────────────────────────────────────────────────────┘
-                              ↓
-                    ┌─────────┴─────────┐
-                    │                   │
-              [HOLD/QUICK]      [DEEP_ANALYSIS]
-                    │                   │
-                    ↓                   ↓
-         ┌──────────────────┐  ┌──────────────────────┐
-         │  Immediate Action│  │   Deep Analysis      │
-         │  or Skip Cycle   │  │   (60-180s)          │
-         └──────────────────┘  └──────────────────────┘
-                                         │
-                                         ↓
-                              ┌──────────────────────┐
-                              │  GrokAIService       │
-                              │  • Learning applied  │
-                              │  • Confidence adj.   │
-                              │  • Decision tracked  │
-                              └──────────────────────┘
-                                         │
-                                         ↓
-                              ┌──────────────────────┐
-                              │  Trade Execution     │
-                              │  • Risk validation   │
-                              │  • Position sizing   │
-                              │  • Order placement   │
-                              └──────────────────────┘
-                                         │
-                                         ↓
-                              ┌──────────────────────┐
-                              │  Outcome Correlation │
-                              │  • Track P&L         │
-                              │  • Update learning   │
-                              │  • Adjust confidence │
-                              └──────────────────────┘
-```
-
-### Performance Metrics
-
-**GrokClient**:
-- Average response time: 5-15 seconds
-- Success rate: >99%
-- Retry logic: 3 attempts with exponential backoff
-
-**GrokAIService**:
-- Learning improvement: 10-30% over 100 decisions
-- Confidence calibration: ±5% accuracy improvement
-- Adaptive timeout: 30-40% faster for routine decisions
-
-**MarketAnalysisOrchestrator**:
-- Quick assessment: 15-30 seconds
-- Deep analysis: 60-180 seconds (when needed)
-- Decision accuracy: Improves with learning
-- Analysis efficiency: 60% of decisions use quick assessment only
-
-### Best Practices
-
-1. **Start with Paper Trading**: Let the learning system build a performance baseline
-2. **Monitor Learning Metrics**: Check decision success rates in logs
-3. **Adjust Confidence Thresholds**: Based on your risk tolerance and system performance
-4. **Use Multi-Stage Analysis**: Enables faster decisions for routine situations
-5. **Review Reasoning**: AI provides detailed explanations for every decision
-6. **Track Decision IDs**: Correlate decisions with outcomes for debugging
-
-### Troubleshooting AI Issues
-
-**Common Issues**:
-
-1. **Slow AI Responses**
-   - Check network connectivity
-   - Verify adaptive timeout settings
-   - Consider using quick assessment mode
-
-2. **Low Confidence Decisions**
-   - Review learning metrics
-   - Check if market data quality is sufficient
-   - Consider lowering confidence threshold temporarily
-
-3. **Learning Not Improving**
-   - Ensure decision tracking is enabled
-   - Verify outcome correlation is working
-   - Check if sufficient decisions have been made (minimum 20-30)
-
-4. **API Rate Limits**
-   - Implement request queuing
-   - Increase decision intervals
-   - Use quick assessment to reduce API calls
-
-
-
-## 📊 Technical Analysis
+While Turtle Trading Strategy is the primary decision maker, GodzillaBot also calculates supporting technical indicators:
 
 ### Implementation
 
@@ -742,11 +462,12 @@ GodzillaBot only processes assets that are explicitly configured in the `trading
 ## 📈 Monitoring
 
 The bot includes comprehensive monitoring:
-- Real-time performance metrics
-- Health check endpoints
+- Real-time position tracking
+- Trade execution logging
 - Structured logging with correlation IDs
 - Error tracking and alerting
 - Cost basis tracking with FIFO accounting
+- Turtle Trading signal monitoring
 
 ## 🆘 Troubleshooting
 

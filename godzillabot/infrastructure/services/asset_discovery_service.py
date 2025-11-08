@@ -116,7 +116,7 @@ class AssetDiscoveryService:
             return settings.trading.pairs
         except Exception as e:
             self._logger.warning(f"Failed to load trading pairs from config: {e}")
-            return ["BTC/USD", "ADA/USD", "ADA/BTC"]  # Fallback
+            return ["ADA/USD"]  # Fallback
     
     def _extract_assets_from_pairs(self, pairs: List[str]) -> Set[str]:
         """Extract base assets from trading pair symbols."""

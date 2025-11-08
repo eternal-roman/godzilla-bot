@@ -17,8 +17,8 @@ class ConfigValidationError(ValueError):
 class TradingConfig:
     """Trading-related configuration."""
     
-    pairs: List[str] = field(default_factory=lambda: ["BTC/USD", "ETH/USD"])
-    intervals: List[str] = field(default_factory=lambda: ["1h", "4h", "1d"])
+    pairs: List[str] = field(default_factory=lambda: ["ADA/USD"])
+    intervals: List[str] = field(default_factory=lambda: ["4h", "1d"])
     min_trade_size_usd: float = 10.0
     max_trade_size_usd: float = 10000.0
     confidence_threshold: float = 0.7
@@ -82,7 +82,7 @@ class ExchangeConfig:
 
 @dataclass
 class AIConfig:
-    """AI service configuration."""
+    """AI service configuration (OPTIONAL - not used with Turtle Trading Strategy)."""
     
     provider: str = "xai"
     model: str = "grok-4-fast-reasoning"
@@ -91,6 +91,7 @@ class AIConfig:
     max_tokens: int = 8192
     timeout: float = 160.0
     base_url: Optional[str] = None
+    enabled: bool = False  # Disabled by default - using Turtle Trading
     
     def __post_init__(self):
         """Validate configuration after initialization."""

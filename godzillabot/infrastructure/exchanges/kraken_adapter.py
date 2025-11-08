@@ -411,6 +411,71 @@ class KrakenExchangeAdapter:
             self._logger.error(f"Failed to fetch trading fees: {e}")
             raise
     
+    async def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str = '4h',
+        since: Optional[int] = None,
+        limit: Optional[int] = None
+    ) -> List[List[float]]:
+        """Fetch OHLCV candlestick data from Kraken.
+        
+        Args:
+            symbol: Trading pair symbol (e.g., 'BTC/USD')
+            timeframe: Timeframe ('1m', '5m', '15m', '1h', '4h', '1d', etc.)
+            since: Timestamp in milliseconds to fetch from (optional)
+            limit: Maximum number of candles to fetch (optional, default 100)
+            
+        Returns:
+            List of OHLCV candles in CCXT format: [timestamp, open, high, low, close, volume]
+        """
+        self._ensure_initialized()
+        max_retries = 3
+        retry_delay = 1
+        
+        for attempt in range(max_retries):
+            try:
+                # Add delay between requests to prevent nonce conflicts
+                if attempt > 0:
+                    await asyncio.sleep(retry_delay * attempt)
+                
+                # Fetch OHLCV data using CCXT
+                ohlcv = await self._exchange.fetch_ohlcv(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    since=since,
+                    limit=limit or 100
+                )
+                
+                self._logger.debug(
+                    f"{Colors.INFO}[OHLCV]{Colors.RESET} Fetched {len(ohlcv)} candles "
+                    f"for {symbol} ({timeframe})"
+                )
+                
+                return ohlcv
+                
+            except Exception as e:
+                error_msg = str(e)
+                
+                # Check for nonce-related errors
+                if "Invalid nonce" in error_msg or "EAPI:Invalid nonce" in error_msg:
+                    self._logger.warning(f"Nonce error on OHLCV fetch attempt {attempt + 1}/{max_retries}: {e}")
+                    if attempt < max_retries - 1:
+                        await asyncio.sleep(retry_delay * (attempt + 1))
+                        if self._exchange:
+                            self._exchange.options['nonce'] = self._generate_nonce
+                        continue
+                    else:
+                        self._logger.error(f"Failed to fetch OHLCV after {max_retries} attempts: {e}")
+                        raise
+                else:
+                    # Non-nonce error, don't retry
+                    self._logger.error(f"Failed to fetch OHLCV for {symbol} ({timeframe}): {e}")
+                    raise
+        
+        # This should never be reached
+        raise Exception("Unexpected error in OHLCV fetch")
+    
     async def get_trade_history(self, symbol: Optional[str] = None, since: Optional[int] = None, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Get historical trades from Kraken with retry logic for nonce errors.
         

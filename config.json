@@ -1,20 +1,13 @@
 {
   "trading": {
     "mode": "dry_run",
-    "pairs": ["BTC/USD", "ETH/USD", "ADA/BTC", "ADA/USD"],
-    "intervals": ["1h", "4h", "1d"],
+    "pairs": ["ADA/USD"],
+    "intervals": ["4h", "1d"],
     "confidence_threshold": 0.7,
-    "query_interval": 2700,
-    "data_fetch_interval": 180,
+    "query_interval": 3600,
+    "data_fetch_interval": 3600,
     "min_trade_size_usd": 10,
     "max_trade_size_usd": 10000
-  },
-  "ai": {
-    "provider": "xai",
-    "model": "grok-4-fast-reasoning",
-    "temperature": 0,
-    "max_tokens": 8192,
-    "timeout": 30
   },
   "exchange": {
     "name": "kraken",
@@ -30,8 +23,7 @@
     "max_daily_loss": 0.05,
     "max_open_positions": 5,
     "portfolio_allocation": {
-      "BTC": 0.35,
-      "ADA": 0.50,
+      "ADA": 0.85,
       "USD": 0.15
     }
   },

@@ -14,7 +14,7 @@ class TradingState(Enum):
     IDLE = "IDLE"  # Ready for next trading cycle action
     FETCHING_MARKET_DATA = "FETCHING_MARKET_DATA"
     ANALYZING_MARKET = "ANALYZING_MARKET"
-    REQUESTING_AI_DECISION = "REQUESTING_AI_DECISION"
+    EVALUATING_SIGNALS = "EVALUATING_SIGNALS"  # Evaluating Turtle Trading signals
     EVALUATING_DECISION = "EVALUATING_DECISION"
     EXECUTING_TRADE = "EXECUTING_TRADE"
     MONITORING_POSITIONS = "MONITORING_POSITIONS"
@@ -48,12 +48,12 @@ class TradingStateMachine:
             TradingState.IDLE
         ],
         TradingState.ANALYZING_MARKET: [
-            TradingState.REQUESTING_AI_DECISION,
+            TradingState.EVALUATING_SIGNALS,
             TradingState.MONITORING_POSITIONS,
             TradingState.ERROR,
             TradingState.IDLE
         ],
-        TradingState.REQUESTING_AI_DECISION: [
+        TradingState.EVALUATING_SIGNALS: [
             TradingState.EVALUATING_DECISION,
             TradingState.ERROR,
             TradingState.IDLE
@@ -166,8 +166,8 @@ class TradingStateMachine:
             TradingState.IDLE: "Ready for next trading action",
             TradingState.FETCHING_MARKET_DATA: "Getting live market prices",
             TradingState.ANALYZING_MARKET: "Analyzing market conditions",
-            TradingState.REQUESTING_AI_DECISION: "Requesting AI trading decision",
-            TradingState.EVALUATING_DECISION: "Evaluating AI recommendation",
+            TradingState.EVALUATING_SIGNALS: "Evaluating Turtle Trading signals",
+            TradingState.EVALUATING_DECISION: "Evaluating trading decision",
             TradingState.EXECUTING_TRADE: "Executing trading order",
             TradingState.MONITORING_POSITIONS: "Monitoring open positions",
             TradingState.ERROR: "Recovering from error",

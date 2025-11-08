@@ -14,10 +14,7 @@ from godzillabot.application.use_cases.analyze_market import (
     MarketAnalysisResult,
     TechnicalSignal
 )
-from godzillabot.infrastructure.analysis.market_data_service import MarketDataService
-from godzillabot.infrastructure.ai.ai_orchestrator import (
-    MarketAnalysisOrchestrator, AnalysisStage, QuickDecision
-)
+# AI dependencies removed - using Turtle Trading signals directly
 from godzillabot.application.use_cases.monitor_positions import (
     MonitorPositionsUseCase,
     PositionMonitoringRequest
@@ -42,9 +39,9 @@ from .trading_state import TradingState, TradingStateMachine
 @dataclass
 class TradingCycleConfig:
     """Configuration for trading cycle."""
-    market_data_interval: int = 180  # 3 minutes
-    ai_decision_interval: int = 2700  # 45 minutes
-    position_monitoring_interval: int = 60  # 1 minute
+    market_data_interval: int = 3600  # 1 hour - check market data hourly
+    signal_evaluation_interval: int = 3600  # 1 hour - evaluate Turtle Trading signals hourly
+    position_monitoring_interval: int = 300  # 5 minutes - check positions frequently
     max_consecutive_errors: int = 5
     error_cooldown_seconds: int = 300  # 5 minutes
 
@@ -55,16 +52,15 @@ class TradingContext:
     cycle_number: int
     start_time: datetime
     last_market_fetch: Optional[datetime] = None
-    last_ai_decision: Optional[datetime] = None
+    last_signal_evaluation: Optional[datetime] = None
     last_market_analysis: Optional[datetime] = None
     market_analysis: Optional[Dict[str, MarketAnalysisResult]] = None
-    ai_decision: Optional[Dict[str, Any]] = None
-    ai_analysis_result: Optional[Any] = None  # Store complete AI analysis result
+    trading_signals: Optional[Dict[str, Any]] = None  # Turtle Trading signals
     consecutive_errors: int = 0
 
 
 class TradingCycleOrchestrator:
-    """Trading cycle orchestrator with professional console interface and dual logging."""
+    """Trading cycle orchestrator with console interface and dual logging."""
     
     def __init__(
         self,
@@ -74,13 +70,10 @@ class TradingCycleOrchestrator:
         command_bus: CommandBus,
         query_bus: QueryBus,
         event_bus: AsyncEventBus,
-        ai_service,  # AI service for trading decisions
         exchange_service,  # Exchange service for market data  
         market_data_repo,  # Market data repository
         portfolio_handler: Optional[PortfolioHandler] = None,
         config: Optional[TradingCycleConfig] = None,
-        enhanced_data_service: Optional[MarketDataService] = None,
-        multi_stage_ai: Optional[MarketAnalysisOrchestrator] = None,
         asset_discovery_service: Optional[AssetDiscoveryService] = None
     ):
         """Initialize orchestrator.
@@ -92,7 +85,6 @@ class TradingCycleOrchestrator:
             command_bus: Command bus for executing commands
             query_bus: Query bus for executing queries
             event_bus: Event bus for publishing events
-            ai_service: AI service for trading decisions
             exchange_service: Exchange service for market data
             market_data_repo: Market data repository
             portfolio_handler: Portfolio query handler with cost basis support
@@ -104,18 +96,13 @@ class TradingCycleOrchestrator:
         self._command_bus = command_bus
         self._query_bus = query_bus
         self._event_bus = event_bus
-        self._ai_service = ai_service
         self._exchange_service = exchange_service
         self._market_data_repo = market_data_repo
         self._portfolio_handler = portfolio_handler
         self._config = config or TradingCycleConfig()
-        
-        # AI-driven services
-        self._enhanced_data_service = enhanced_data_service
-        self._multi_stage_ai = multi_stage_ai
         self._asset_discovery_service = asset_discovery_service
         
-        # Dual logging setup for professional interface
+        # Dual logging setup
         self._structured_logger = StructuredLogger(__name__ + ".structured")
         self._console_logger = StructuredLogger(__name__ + ".console")
         self._dual_logger = DualLoggingAdapter(
@@ -180,7 +167,7 @@ class TradingCycleOrchestrator:
         self._dual_logger.flush()
     
     async def _run_cycle(self) -> None:
-        """Trading cycle with professional visual interface."""
+        """Trading cycle with visual interface."""
         while self._running and not self._state_machine.is_terminal():
             try:
                 # Start new cycle with visual partitioning
@@ -204,11 +191,11 @@ class TradingCycleOrchestrator:
                         # Visual partition
                         self._dual_logger.console.info("")
                         
-                        # Always request AI decision after market analysis - this is the core of the trading cycle
-                        self._state_machine.transition_to(TradingState.REQUESTING_AI_DECISION, "Requesting AI decision")
-                        await self._request_ai_decision()
+                        # Evaluate Turtle Trading signals from market analysis
+                        self._state_machine.transition_to(TradingState.EVALUATING_SIGNALS, "Evaluating Turtle Trading signals")
+                        await self._evaluate_turtle_signals()
                         
-                        # Wait for AI response and then evaluate/execute - cycle doesn't proceed until AI responds
+                        # Execute trades based on Turtle Trading signals
                         await self._evaluate_and_execute()
                         
                         # Visual partition before position monitoring
@@ -233,7 +220,10 @@ class TradingCycleOrchestrator:
                 await self._handle_cycle_error(e)
     
     async def _fetch_market_data(self) -> None:
-        """Market data fetch with professional formatting and asset discovery."""
+        """Market data fetch with formatting and asset discovery.
+        
+        Fetches both current ticker data and OHLCV historical candles for 4h and 1d timeframes.
+        """
         try:
             # Discover new assets from portfolio before fetching market data
             await self._discover_new_assets()
@@ -245,11 +235,17 @@ class TradingCycleOrchestrator:
             market_data = {}
             for pair in pairs:
                 try:
+                    # Fetch current ticker data
                     data = await self._exchange_service.get_market_data(pair)
                     if data:
                         # Store in repository
                         await self._market_data_repo.save(data)
                         market_data[str(pair)] = data
+                    
+                    # Proactively fetch OHLCV data for 4h and 1d timeframes
+                    # This ensures we have historical candles for Donchian Channels
+                    await self._fetch_ohlcv_data(pair, ['4h', '1d'])
+                    
                 except Exception as e:
                     self._logger.warning(f"Failed to fetch data for {pair}: {e}")
             
@@ -273,6 +269,66 @@ class TradingCycleOrchestrator:
             self._dual_logger.log_error("market_data_fetch", str(e), "market_data")
             self._state_machine.transition_to(TradingState.ERROR, f"Market data fetch error: {str(e)}")
             raise
+    
+    async def _fetch_ohlcv_data(self, pair: TradingPair, timeframes: List[str]) -> None:
+        """Fetch OHLCV candlestick data for specified timeframes.
+        
+        Args:
+            pair: Trading pair to fetch data for
+            timeframes: List of timeframes (e.g., ['4h', '1d'])
+        """
+        try:
+            symbol = f"{pair.base}/{pair.quote}"
+            
+            for timeframe in timeframes:
+                try:
+                    # Fetch OHLCV data from exchange
+                    if hasattr(self._exchange_service, 'fetch_ohlcv'):
+                        raw_ohlcv = await self._exchange_service.fetch_ohlcv(
+                            symbol,
+                            timeframe,
+                            limit=400  # Fetch enough for 55-day periods (330 candles for 4h, 55 for 1d)
+                        )
+                    elif hasattr(self._exchange_service, '_exchange'):
+                        ccxt_exchange = self._exchange_service._exchange
+                        if ccxt_exchange:
+                            raw_ohlcv = await ccxt_exchange.fetch_ohlcv(
+                                symbol,
+                                timeframe,
+                                limit=400
+                            )
+                        else:
+                            continue
+                    else:
+                        continue
+                    
+                    if raw_ohlcv:
+                        # Convert to our format
+                        ohlcv_data = []
+                        for candle in raw_ohlcv:
+                            ohlcv_data.append({
+                                'timestamp': datetime.fromtimestamp(candle[0] / 1000),
+                                'open': float(candle[1]),
+                                'high': float(candle[2]),
+                                'low': float(candle[3]),
+                                'close': float(candle[4]),
+                                'volume': float(candle[5])
+                            })
+                        
+                        # Save to database
+                        await self._market_data_repo.save_ohlcv(pair, timeframe, ohlcv_data)
+                        self._logger.debug(
+                            f"[OHLCV] Saved {len(ohlcv_data)} {timeframe} candles for {pair}"
+                        )
+                        
+                except Exception as e:
+                    self._logger.warning(f"Failed to fetch {timeframe} OHLCV for {pair}: {e}")
+                    # Continue with other timeframes
+                    continue
+                    
+        except Exception as e:
+            self._logger.warning(f"Error fetching OHLCV data for {pair}: {e}")
+            # Don't raise - OHLCV fetch failure shouldn't stop trading cycle
     
     async def _discover_new_assets(self) -> None:
         """Discover new assets from portfolio and add them to trading pairs."""
@@ -342,13 +398,20 @@ class TradingCycleOrchestrator:
                         result.confidence
                     )
                     
+                except ValueError as e:
+                    # Donchian Channel calculation errors - log and continue
+                    self._logger.warning(f"Analysis failed for {pair} (insufficient data?): {e}")
+                    # Continue with other pairs - don't fail entire cycle
+                    continue
                 except Exception as e:
                     self._logger.error(f"Analysis failed for {pair}: {e}")
+                    # Continue with other pairs - don't fail entire cycle
                     continue
             
             if analysis_results:
                 # Store analysis results for AI decision
                 self._context.market_analysis = analysis_results
+                self._context.last_market_analysis = datetime.now()  # Track when analysis was done
                 # State transition handled by main cycle
             else:
                 # No significant signals - will skip AI decision step
@@ -358,222 +421,89 @@ class TradingCycleOrchestrator:
             self._dual_logger.log_error("market_analysis", str(e), "analysis")
             self._state_machine.transition_to(TradingState.ERROR, f"Market analysis error: {str(e)}")
     
-    async def _request_ai_decision(self) -> None:
-        """Sophisticated multi-stage AI decision request for all configured trading pairs."""
+    async def _evaluate_turtle_signals(self) -> None:
+        """Evaluate Turtle Trading signals from market analysis."""
         try:
             if not self._context.market_analysis:
                 self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No analysis, monitoring")
                 return
             
-            # Get portfolio status for AI context
-            portfolio_status = await self._get_portfolio_status()
+            # Convert market analysis results to trading decisions
+            # Market analysis already contains Turtle Trading signals
+            decisions = {}
             
-            # Initialize storage for all pair decisions
-            all_decisions = {}
-            
-            # Use sophisticated multi-stage AI if available
-            if self._multi_stage_ai and self._enhanced_data_service:
-                # Process all configured trading pairs with retry logic
-                for pair_symbol in self._settings.trading.pairs:
-                    try:
-                        trading_pair = TradingPair.from_symbol(pair_symbol)
-                        ai_result = None
-                        max_retries = 3
-                        retry_delay = 2.0  # seconds
-                        
-                        for attempt in range(max_retries):
-                            try:
-                                self._logger.info(f"Requesting AI decision for {pair_symbol} (attempt {attempt + 1}/{max_retries})")
-                                self._logger.info("─" * 60)
-                                
-                                # Perform intelligent multi-stage analysis for this pair with timeout
-                                ai_result = await asyncio.wait_for(
-                                    self._multi_stage_ai.get_intelligent_trading_decision(
-                                        pair=trading_pair,
-                                        portfolio_status=portfolio_status,
-                                        force_deep_analysis=False
-                                    ),
-                                    timeout=30.0  # 30 seconds max per request
-                                )
-                                
-                                # Validate the result
-                                if ai_result and (ai_result.deep_analysis or ai_result.quick_assessment):
-                                    self._logger.info(f"Successfully received AI decision for {pair_symbol}")
-                                    break
-                                else:
-                                    raise ValueError("AI returned None or invalid result")
-                                    
-                            except asyncio.TimeoutError:
-                                error_msg = f"AI decision request timed out for {pair_symbol}"
-                                self._logger.warning(f"{error_msg} (attempt {attempt + 1}/{max_retries})")
-                                
-                                if attempt < max_retries - 1:
-                                    self._logger.info(f"Retrying AI decision for {pair_symbol} in {retry_delay}s...")
-                                    await asyncio.sleep(retry_delay)
-                                    retry_delay *= 1.5  # Exponential backoff
-                                else:
-                                    self._logger.error(f"All AI decision attempts timed out for {pair_symbol}")
-                                    raise asyncio.TimeoutError(error_msg)
-                                    
-                            except Exception as pair_error:
-                                self._logger.warning(f"AI decision attempt {attempt + 1} failed for {pair_symbol}: {pair_error}")
-                                
-                                if attempt < max_retries - 1:
-                                    self._logger.info(f"Retrying AI decision for {pair_symbol} in {retry_delay}s...")
-                                    await asyncio.sleep(retry_delay)
-                                    retry_delay *= 1.5  # Exponential backoff
-                                else:
-                                    self._logger.error(f"All AI decision attempts failed for {pair_symbol}")
-                                    raise pair_error
-                        
-                        # Convert to standard decision format
-                        if ai_result and ai_result.deep_analysis and hasattr(ai_result.deep_analysis, 'confidence'):
-                            deep_analysis = ai_result.deep_analysis
-                            decision = {
-                                'action': getattr(deep_analysis, 'action', 'HOLD'),
-                                'confidence': getattr(deep_analysis, 'confidence', 0.5),
-                                'reasoning': getattr(deep_analysis, 'reasoning', 'Deep analysis completed'),
-                                'pair': str(trading_pair),
-                                'strategy': getattr(deep_analysis, 'strategy', 'unknown'),
-                                'risk_assessment': getattr(deep_analysis, 'risk_assessment', 'medium'),
-                                'position_sizing': getattr(deep_analysis, 'position_sizing', 'standard'),
-                                'entry_exit_levels': getattr(deep_analysis, 'entry_exit_levels', {})
-                            }
-                        elif ai_result and ai_result.quick_assessment and ai_result.quick_assessment.immediate_action and hasattr(ai_result.quick_assessment, 'confidence'):
-                            immediate = ai_result.quick_assessment.immediate_action
-                            decision = {
-                                'action': immediate.get('action', 'HOLD'),
-                                'confidence': immediate.get('quick_confidence', ai_result.quick_assessment.confidence if ai_result.quick_assessment else 0.5),
-                                'reasoning': ai_result.quick_assessment.reasoning if ai_result.quick_assessment else 'Quick assessment completed',
-                                'pair': str(trading_pair),
-                                'urgency': immediate.get('urgency', 'medium')
-                            }
-                        else:
-                            # This should not happen with retry logic, but keeping as safety
-                            raise ValueError("AI analysis returned invalid result after retries")
-                        
-                        # Store decision for this pair
-                        all_decisions[pair_symbol] = {
-                            'decision': decision,
-                            'ai_result': ai_result
-                        }
-                        
-                    except Exception as pair_error:
-                        # If all retries failed for this pair, skip it and continue with others
-                        self._logger.error(f"Failed to get AI decision for {pair_symbol} after all retries: {pair_error}")
-                        self._logger.info(f"Skipping {pair_symbol} and continuing with other pairs...")
-                        continue
+            for pair_symbol, analysis in self._context.market_analysis.items():
+                # Extract signal from Turtle Trading analysis
+                signal = analysis.signal
+                confidence = analysis.confidence
                 
-                # Check if we have any successful decisions
-                if not all_decisions:
-                    self._logger.error("No AI decisions were successfully obtained for any trading pairs")
-                    self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "AI analysis failed for all pairs")
-                    return
+                # Convert TechnicalSignal to action
+                if signal == TechnicalSignal.BUY:
+                    action = 'BUY'
+                elif signal == TechnicalSignal.SELL:
+                    action = 'SELL'
+                else:
+                    action = 'HOLD'
                 
-                # Store all decisions and select primary for execution
-                self._context.ai_decision = all_decisions
+                # Build decision from analysis
+                decision = {
+                    'action': action,
+                    'confidence': confidence,
+                    'reasoning': analysis.analysis,
+                    'pair': pair_symbol,
+                    'strategy': 'Turtle Trading',
+                    'entry': float(analysis.suggested_entry.value) if analysis.suggested_entry else None,
+                    'stop_loss': float(analysis.suggested_stop_loss.value) if analysis.suggested_stop_loss else None,
+                    'take_profit': float(analysis.suggested_take_profit.value) if analysis.suggested_take_profit else None,
+                    'turtle_system': analysis.technical_indicators.get('turtle_system', 'Unknown') if analysis.technical_indicators else 'Unknown'
+                }
                 
-                # Store the first successful analysis result for compatibility
-                for pair_data in all_decisions.values():
-                    if pair_data['ai_result'] is not None:
-                        self._context.ai_analysis_result = pair_data['ai_result']
-                        break
-                
-            else:
-                # Fallback to legacy AI service - process all pairs
-                all_decisions = {}
-                for pair_symbol in self._settings.trading.pairs:
-                    try:
-                        decision = await self._ai_service.get_trading_decision(
-                            market_analysis=self._context.market_analysis,
-                            portfolio_status=portfolio_status,
-                            trading_history=[]
-                        )
-                        # Ensure pair is set correctly
-                        if decision:
-                            decision['pair'] = pair_symbol
-                        all_decisions[pair_symbol] = {'decision': decision, 'ai_result': None}
-                    except Exception as pair_error:
-                        self._logger.error(f"Legacy AI service failed for {pair_symbol}: {pair_error}")
-                        all_decisions[pair_symbol] = {
-                            'decision': {
-                                'action': 'HOLD',
-                                'confidence': 0.0,
-                                'reasoning': f"Legacy AI failed for {pair_symbol}: {str(pair_error)}",
-                                'pair': pair_symbol
-                            },
-                            'ai_result': None
-                        }
-                
-                # Store all decisions
-                self._context.ai_decision = all_decisions
+                decisions[pair_symbol] = {
+                    'decision': decision,
+                    'analysis': analysis
+                }
             
-            # Update timestamp CRITICAL: Prevent concurrent calls
-            self._context.last_ai_decision = datetime.now()
+            # Store signals in context
+            self._context.trading_signals = decisions
+            self._context.last_signal_evaluation = datetime.now()
             
-            # Log AI decisions for all pairs with improved formatting
-            self._log_multi_pair_ai_decisions(all_decisions)
-            
-            # State transition to EVALUATING_DECISION handled by _evaluate_and_execute
-            
+            # Log summary
+            self._log_turtle_signals(decisions)
+                    
         except Exception as e:
-            # Log the actual error for investigation
-            self._dual_logger.log_error("ai_decision", str(e), "ai_service")
-            
-            # Create a proper fallback decision instead of leaving None
-            fallback_decision = {
-                'action': 'HOLD',
-                'confidence': 0.0,
-                'reasoning': f"Failed to get AI decision: {str(e)}",
-                'pair': self._settings.trading.pairs[0] if self._settings.trading.pairs else 'BTC/USD',
-                'risk_assessment': 'high',
-                'decision_id': f"fallback_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            }
-            
-            # Store fallback decision and update timestamp
-            self._context.ai_decision = fallback_decision
-            self._context.last_ai_decision = datetime.now()
-            
-            # Log fallback decision
-            self._dual_logger.console.info(
-                f"{Colors.WARNING}[HOLD]{Colors.RESET} Action: HOLD | Confidence: 0.0%"
-            )
-            self._dual_logger.console.info(
-                f"  └─ Target: {fallback_decision['pair']}"
-            )
-            # Show full reasoning without truncation
-            self._display_full_reasoning(fallback_decision['reasoning'])
-            
-            # Continue to evaluation rather than jumping to monitoring
-            # This allows the system to properly evaluate the fallback decision
+            self._dual_logger.log_error("turtle_signal_evaluation", str(e), "turtle_trading")
+            self._state_machine.transition_to(TradingState.ERROR, f"Signal evaluation error: {str(e)}")
     
-    def _log_multi_pair_ai_decisions(self, all_decisions: Dict[str, Dict[str, Any]]) -> None:
-        """Log AI decisions for all trading pairs with improved formatting."""
+    def _log_turtle_signals(self, decisions: Dict[str, Dict[str, Any]]) -> None:
+        """Log Turtle Trading signals for all trading pairs."""
+        self._logger.info(f"[Turtle Trading] Evaluated {len(decisions)} trading signals")
         
-        for pair_symbol, pair_data in all_decisions.items():
+        for pair_symbol, pair_data in decisions.items():
             decision = pair_data.get('decision', {})
             action = decision.get('action', 'HOLD')
             confidence = decision.get('confidence', 0.0)
             reasoning = decision.get('reasoning', 'No reasoning provided')
+            turtle_system = decision.get('turtle_system', 'Unknown')
             
             # Get action color
             action_color = Colors.SUCCESS if action == 'BUY' else Colors.ERROR if action == 'SELL' else Colors.WARNING
             
             # Main decision line
             self._dual_logger.console.info(
-                f"{action_color}[{action}]{Colors.RESET} Action: {action} | Confidence: {confidence:.1%}"
+                f"{action_color}[{action}]{Colors.RESET} Action: {action} | Confidence: {confidence:.1%} | System: {turtle_system}"
             )
             self._dual_logger.console.info(f"  └─ Target: {pair_symbol}")
             
-            # Full reasoning without truncation, with proper formatting
-            self._display_full_reasoning(reasoning)
+            # Display reasoning
+            clean_reasoning = ' '.join(str(reasoning).strip().split())
+            self._dual_logger.console.info(f"  └─ Reasoning: {clean_reasoning}")
             
             # Add visual separation between pairs
-            if list(all_decisions.keys()).index(pair_symbol) < len(all_decisions) - 1:
+            if list(decisions.keys()).index(pair_symbol) < len(decisions) - 1:
                 self._dual_logger.console.info("")
     
     def _display_full_reasoning(self, reasoning: str) -> None:
-        """Display AI reasoning with clean formatting."""
+        """Display reasoning with clean formatting."""
         if not reasoning or reasoning is None:
             self._dual_logger.console.info("  └─ Reasoning: No reasoning provided")
             return
@@ -590,16 +520,16 @@ class TradingCycleOrchestrator:
             # Transition to evaluation state
             self._state_machine.transition_to(TradingState.EVALUATING_DECISION, "Evaluating decisions")
             
-            if not self._context.ai_decision:
+            if not self._context.trading_signals:
                 self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "No decisions, monitoring")
                 return
             
             # Handle both new multi-pair format and legacy single decision format
-            if isinstance(self._context.ai_decision, dict) and any(
-                isinstance(v, dict) and 'decision' in v for v in self._context.ai_decision.values()
+            if isinstance(self._context.trading_signals, dict) and any(
+                isinstance(v, dict) and 'decision' in v for v in self._context.trading_signals.values()
             ):
                 # New multi-pair format
-                all_decisions = self._context.ai_decision
+                all_decisions = self._context.trading_signals
                 executed_any = False
                 
                 for pair_symbol, pair_data in all_decisions.items():
@@ -629,7 +559,7 @@ class TradingCycleOrchestrator:
                 
             else:
                 # Legacy single decision format (fallback)
-                decision = self._context.ai_decision
+                decision = self._context.trading_signals
                 action = decision.get('action', 'HOLD')
                 confidence = decision.get('confidence', 0.0)
                 
@@ -663,7 +593,10 @@ class TradingCycleOrchestrator:
                 # Calculate position size based on portfolio
                 portfolio_status = await self._get_portfolio_status()
                 available_cash = float(portfolio_status.cash_balance.amount)
-                position_value = available_cash * 0.1  # 10% position size
+                
+                # Use max_position_size from config (default 0.1 = 10%)
+                max_position_pct = self._settings.risk.max_position_size
+                position_value = available_cash * max_position_pct
                 
                 # Get current price for quantity calculation
                 pair = TradingPair.from_symbol(pair_str)
@@ -671,6 +604,13 @@ class TradingCycleOrchestrator:
                 if market_data:
                     price = float(market_data.last.value)
                     quantity = position_value / price
+                else:
+                    # Fallback: use entry price from decision if available
+                    entry_price = decision.get('entry')
+                    if entry_price:
+                        quantity = position_value / entry_price
+                    else:
+                        raise ValueError(f"Cannot calculate quantity: no market data or entry price for {pair_str}")
             
             # Convert quantity to float properly
             if hasattr(quantity, 'value'):
@@ -680,14 +620,27 @@ class TradingCycleOrchestrator:
                 # It's already a number
                 quantity_float = float(quantity) if quantity else 0.01
             
-            # Create and execute trade command
+            # Create and execute trade command with Turtle Trading stop_loss and take_profit
+            from godzillabot.core.value_objects import Price
+            
+            stop_loss_price = None
+            take_profit_price = None
+            
+            if decision.get('stop_loss'):
+                stop_loss_price = Price(decision['stop_loss'])
+            if decision.get('take_profit'):
+                take_profit_price = Price(decision['take_profit'])
+            
             command = PlaceTradeCommand(
                 pair=TradingPair.from_symbol(pair_str),
                 side=OrderSide.BUY if action == 'BUY' else OrderSide.SELL,
                 quantity=quantity_float,
                 order_type='market',
+                stop_loss=stop_loss_price,
+                take_profit=take_profit_price,
                 confidence=decision.get('confidence', 0.0),
-                notes=decision.get('reasoning', '')  # Use 'notes' field for reasoning
+                notes=decision.get('reasoning', ''),
+                strategy_id=decision.get('turtle_system', 'Turtle Trading')
             )
             
             result = await self._command_bus.execute(command)
@@ -738,9 +691,19 @@ class TradingCycleOrchestrator:
                     request = PositionMonitoringRequest()
                     alerts = await self._monitor_positions_use_case.execute(request)
                     
-                    # Handle any alerts
+                    # Handle any alerts - close positions if needed
                     for alert in alerts:
-                        self._dual_logger.console.warning(f"Position Alert: {alert.message}")
+                        if alert.recommended_action == "CLOSE":
+                            self._dual_logger.console.warning(
+                                f"{Colors.WARNING}[Position Alert]{Colors.RESET} {alert.message}"
+                            )
+                            # Close the position
+                            try:
+                                await self._close_position_for_alert(alert)
+                            except Exception as close_error:
+                                self._logger.error(f"Failed to close position for alert: {close_error}")
+                        else:
+                            self._dual_logger.console.info(f"{Colors.INFO}[Position Alert]{Colors.RESET} {alert.message}")
             
             self._state_machine.transition_to(TradingState.IDLE, "Monitoring complete")
             
@@ -749,7 +712,7 @@ class TradingCycleOrchestrator:
             self._state_machine.transition_to(TradingState.IDLE, f"Monitoring error: {str(e)}")
     
     def _display_portfolio(self, portfolio_status) -> None:
-        """Display portfolio with professional formatting."""
+        """Display portfolio."""
         # Use the portfolio display formatting
         formatted_display = portfolio_status.format_for_display()
         
@@ -808,16 +771,55 @@ class TradingCycleOrchestrator:
         time_since_analysis = datetime.now() - self._context.last_market_analysis
         return time_since_analysis.total_seconds() >= self._config.market_data_interval
     
-    def _should_request_ai_decision(self) -> bool:
-        """AI decisions should happen every cycle after market analysis."""
-        return True  # Always request AI decision on every cycle with fresh market data
+    def _should_evaluate_signals(self) -> bool:
+        """Turtle Trading signals should be evaluated every cycle after market analysis."""
+        return True  # Always evaluate signals on every cycle with fresh market data
+    
+    async def _close_position_for_alert(self, alert: Any) -> None:
+        """Close a position based on an alert."""
+        try:
+            from godzillabot.application.commands.close_position import ClosePositionCommand
+            from godzillabot.core.value_objects import TradingPair
+            
+            # Extract asset from alert
+            asset = alert.asset
+            
+            # Determine quote currency from trading pairs in settings
+            # Find the pair that matches this asset
+            quote_currency = 'USD'  # Default
+            for pair_str in self._settings.trading.pairs:
+                pair = TradingPair.from_symbol(pair_str)
+                if pair.base == asset:
+                    quote_currency = pair.quote
+                    break
+            
+            pair = TradingPair(asset, quote_currency)
+            
+            command = ClosePositionCommand(
+                pair=pair,
+                reason=alert.alert_type
+            )
+            
+            result = await self._command_bus.execute(command)
+            
+            if result and hasattr(result, 'success') and result.success:
+                self._dual_logger.console.info(
+                    f"{Colors.SUCCESS}[Position Closed]{Colors.RESET} "
+                    f"{asset} closed due to {alert.alert_type}"
+                )
+            else:
+                self._logger.warning(f"Failed to close position for {asset}")
+                
+        except Exception as e:
+            self._logger.error(f"Error closing position for alert: {e}")
     
     async def _wait_for_next_cycle(self) -> None:
         """Wait before next cycle with appropriate interval."""
-        # Use position monitoring interval as base (60 seconds)
-        # Each cycle includes: market data → market analysis → AI decision → execution → position monitoring
-        base_interval = self._config.position_monitoring_interval
+        # Use market_data_interval (hourly) as the main cycle interval
+        # Each cycle includes: market data → market analysis → Turtle Trading signals → execution → position monitoring
+        # Position monitoring happens every cycle, but market analysis only happens hourly
+        cycle_interval = self._config.market_data_interval  # 3600 seconds (1 hour)
         
         # Use proper cycle logging with consistent formatting
-        self._dual_logger.log_cycle_wait(self._context.cycle_number, base_interval)
-        await asyncio.sleep(base_interval)
+        self._dual_logger.log_cycle_wait(self._context.cycle_number, cycle_interval)
+        await asyncio.sleep(cycle_interval)

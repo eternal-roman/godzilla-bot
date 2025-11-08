@@ -154,7 +154,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
             return settings.trading.pairs
         except Exception as e:
             # Fallback to default pairs if config unavailable
-            return ["BTC/USD", "ADA/USD", "ADA/BTC"]
+            return ["ADA/USD"]
     
     def _parse_asset_name(self, asset: str) -> tuple[str, str]:
         """Parse asset name into base asset and suffix."""

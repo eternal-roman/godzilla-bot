@@ -115,7 +115,7 @@ class TestExchangeConfig:
 
 
 class TestAIConfig:
-    """Test AI configuration."""
+    """Test AI configuration (optional - disabled by default)."""
 
     def test_default_ai_config(self):
         """Test creating AI config with defaults."""
@@ -125,7 +125,8 @@ class TestAIConfig:
         assert config.model == "grok-4-fast-reasoning"
         assert config.temperature == 0.0
         assert config.max_tokens == 8192
-        assert config.timeout == 30.0
+        assert config.timeout == 160.0
+        assert config.enabled == False  # Disabled by default
 
     def test_ai_config_validation(self):
         """Test AI config validation."""
@@ -148,7 +149,7 @@ class TestSettings:
         assert isinstance(settings.trading, TradingConfig)
         assert isinstance(settings.risk, RiskConfig)
         assert isinstance(settings.exchange, ExchangeConfig)
-        assert isinstance(settings.ai, AIConfig)
+        assert isinstance(settings.ai, AIConfig)  # Optional, but still present
         assert isinstance(settings.logging, LoggingConfig)
 
     def test_settings_from_dict(self):

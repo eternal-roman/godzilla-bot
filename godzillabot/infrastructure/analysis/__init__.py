@@ -1,6 +1,5 @@
-"""Technical analysis services."""
+"""Technical analysis services - Donchian Channels for Turtle Trading."""
 
-from .ta_service import TechnicalAnalysisService
-from .market_data_service import MarketDataService
+from .donchian_service import DonchianChannelsService
 
-__all__ = ['TechnicalAnalysisService', 'MarketDataService']
+__all__ = ['DonchianChannelsService']

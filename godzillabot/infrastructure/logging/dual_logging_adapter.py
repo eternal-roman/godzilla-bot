@@ -8,11 +8,9 @@ from godzillabot.shared.constants import Colors
 
 
 class DualLoggingAdapter:
-    """Dual logging system for professional trading interface.
+    """Dual logging system combining console output with structured logging.
     
-    Provides both console output for user feedback and structured logging
-    for analysis, achieving high-performance logging capabilities
-    with ~12,000+ log messages per second.
+    Provides both console output for user feedback and structured logging for analysis.
     """
     
     def __init__(
@@ -27,13 +25,12 @@ class DualLoggingAdapter:
         Args:
             structured_logger: Logger for background structured data
             console_logger: Logger for user-facing console output
-            batch_size: Batch size for high-performance logging
+            batch_size: Batch size for logging
             batch_timeout: Timeout for batch processing
         """
-        self.structured = structured_logger  # Background logging for analysis
-        self.console = console_logger        # User feedback
+        self.structured = structured_logger
+        self.console = console_logger
         
-        # Performance optimization for high-speed logging
         self.batch_size = batch_size
         self.batch_timeout = batch_timeout
         self._pending_structured_logs = []
@@ -100,7 +97,7 @@ class DualLoggingAdapter:
         order_type: str,
         status: str = "executed"
     ) -> None:
-        """Log trade execution with professional formatting."""
+        """Log trade execution."""
         # Console: Clean user feedback
         side_color = Colors.SUCCESS if side.upper() == 'BUY' else Colors.ERROR
         order_tag = f"[{side.upper()} | {order_type}]"
@@ -125,69 +122,6 @@ class DualLoggingAdapter:
             "order_type": order_type,
             "status": status
         })
-    
-    def log_ai_decision(
-        self,
-        action: str,
-        confidence: float,
-        pair: Optional[str] = None,
-        reasoning: Optional[str] = None
-    ) -> None:
-        """Log AI decision with enhanced formatting."""
-        # Console: User-friendly decision display
-        self.console.info(f"{Colors.INFO}[AI Decision]{Colors.RESET} Requesting trading decision...")
-        
-        # Decision display with action color coding
-        action_color = self._get_action_color(action)
-        decision_tag = f"[{action.upper()}]"
-        
-        self.console.info(
-            f"{action_color}{decision_tag}{Colors.RESET} "
-            f"Action: {action} | Confidence: {confidence:.1%}"
-        )
-        
-        if pair:
-            self.console.info(f"  └─ Target: {pair}")
-        
-        if reasoning:
-            # Enhanced reasoning display with professional formatting
-            self._display_reasoning(reasoning)
-        
-        # Background: Complete structured data  
-        try:
-            self._log_structured("ai_decision", {
-                "action": action,
-                "confidence": confidence,
-                "pair": pair,
-                "reasoning": reasoning,
-                "timestamp": datetime.now().isoformat()
-            })
-        except Exception as e:
-            # Fallback logging if structured logging fails
-            self.console.error(f"[Error] Structured AI decision logging failed: {e}")
-            self.structured.error(f"AI decision logging error: {e}")
-    
-    def _get_action_color(self, action: str) -> str:
-        """Get color for action based on type (CryptoBotProject pattern)."""
-        action_upper = action.upper()
-        if action_upper == 'BUY':
-            return Colors.SUCCESS
-        elif action_upper == 'SELL':
-            return Colors.ERROR
-        else:  # HOLD or other
-            return Colors.WARNING
-    
-    def _display_reasoning(self, reasoning: str) -> None:
-        """Display AI reasoning with clean formatting."""
-        if not reasoning:
-            self.console.info("  └─ Reasoning: No reasoning provided")
-            return
-        
-        # Clean up the reasoning text - remove extra whitespace and newlines
-        clean_reasoning = ' '.join(reasoning.split())
-        
-        # Display as a single clean line
-        self.console.info(f"  └─ Reasoning: {clean_reasoning}")
     
     def log_portfolio_update(self, total_value: float, pnl: float, positions: int) -> None:
         """Log portfolio updates with clean formatting."""
@@ -310,12 +244,12 @@ class DualLoggingAdapter:
             "timestamp": datetime.now().isoformat()
         })
         
-        # Flush batch if full (performance optimization)
+        # Flush batch if full
         if len(self._pending_structured_logs) >= self.batch_size:
             self._flush_structured_logs()
     
     def _flush_structured_logs(self) -> None:
-        """Flush pending structured logs (performance optimization)."""
+        """Flush pending structured logs."""
         if not self._pending_structured_logs:
             return
         
@@ -335,7 +269,7 @@ class DualLoggingAdapter:
 
 
 class ConsoleLogger:
-    """Console logger with professional formatting."""
+    """Console logger."""
     
     def __init__(self, dual_logger: DualLoggingAdapter):
         """Initialize console logger.
@@ -347,13 +281,13 @@ class ConsoleLogger:
         self.logger = dual_logger.console
     
     def format_trading_cycle(self, cycle_number: int, message: str) -> None:
-        """Format trading cycle messages with visual partitioning."""
+        """Format trading cycle messages."""
         self.dual_logger.log_cycle_start(cycle_number)
         if message:
             self.logger.info(f"  {message}")
     
     def format_portfolio_display(self, portfolio_data: Dict[str, Any]) -> str:
-        """Format portfolio using professional display pattern."""
+        """Format portfolio display."""
         lines = []
         
         # Header with exact format

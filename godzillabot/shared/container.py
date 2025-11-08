@@ -12,10 +12,7 @@ from godzillabot.core.services.portfolio_calculator import PortfolioValueCalcula
 from godzillabot.core.services.fee_calculator import KrakenFeeService
 from godzillabot.core.balance import TradingLedger
 
-# Application services
-from godzillabot.application.services.order_execution_service import OrderExecutionService
-from godzillabot.application.services.balance_sync_service import BalanceSyncService
-from godzillabot.application.services.transaction_sync_service import TransactionSyncService
+# Application services (removed unused services - ExecuteTradeUseCase handles order execution directly)
 
 # Infrastructure
 from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
@@ -28,10 +25,7 @@ from godzillabot.infrastructure.logging import (
 from godzillabot.infrastructure.validation.calculation_validator import CalculationValidator
 from godzillabot.infrastructure.services.asset_discovery_service import AssetDiscoveryService
 
-# AI services
-from godzillabot.infrastructure.ai.learning.decision_tracker import AIDecisionTracker
-from godzillabot.infrastructure.ai.learning.grok_adapter import GrokAIService
-from godzillabot.infrastructure.ai.grok_adapter import GrokClient
+# AI services removed - using Turtle Trading Strategy
 
 # Repositories
 from godzillabot.infrastructure.persistence.sqlite import (
@@ -52,7 +46,6 @@ from godzillabot.core.repositories import (
 # Exchange adapters
 from godzillabot.infrastructure.exchanges.kraken_adapter import KrakenExchangeAdapter
 from godzillabot.infrastructure.exchanges.paper_trading_adapter import PaperTradingAdapter
-from godzillabot.infrastructure.exchanges.mock_exchange import MockExchangeAdapter
 
 # Use cases and queries
 from godzillabot.application.use_cases.analyze_market import AnalyzeMarketUseCase
@@ -67,8 +60,10 @@ from godzillabot.shared.trading_constants import TradingConstants
 
 # Orchestration
 from godzillabot.application.orchestration.trading_cycle import TradingCycleOrchestrator
-from godzillabot.infrastructure.analysis.market_data_service import MarketDataService
-from godzillabot.infrastructure.ai.ai_orchestrator import MarketAnalysisOrchestrator
+# MarketDataService removed - not used (DonchianChannelsService handles OHLCV data directly)
+# Turtle Trading Strategy
+from godzillabot.infrastructure.analysis.donchian_service import DonchianChannelsService
+from godzillabot.application.services.turtle_trading_strategy import TurtleTradingStrategy
 
 
 T = TypeVar('T')
@@ -321,51 +316,41 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     # Register balance management
     container.register_singleton(TradingLedger)
     
-    def create_balance_sync_service():
-        return BalanceSyncService(
-            trading_ledger=container.get(TradingLedger),
-            exchange_service=container.get('ExchangeService'),
-            logger=container.get(StructuredLogger)
-        )
-    
-    container.register_singleton(BalanceSyncService, factory=create_balance_sync_service)
-    
-    # Register transaction sync service
-    def create_transaction_sync_service():
-        return TransactionSyncService(
-            trade_repo=container.get(TradeRepository),
-            transaction_repo=container.get(TransactionRepository),
-            logger=container.get(StructuredLogger)
-        )
-    
-    container.register_singleton(TransactionSyncService, factory=create_transaction_sync_service)
+    # BalanceSyncService and TransactionSyncService removed - not used in Turtle Trading flow
+    # ExecuteTradeUseCase handles transactions directly through TradingLedger
     
     # Register validation framework
     container.register_singleton(CalculationValidator)
     
-    # Register AI services with learning
-    container.register_singleton(AIDecisionTracker)
-    
-    def create_ai_service():
-        # ALL modes use real xAI - validate API key
-        if not settings.ai.api_key:
-            raise ValueError(f"xAI API key required for {mode} mode. All modes use real AI analysis.")
-        
-        # Always use adaptive AI with learning for ALL modes
-        decision_tracker = container.get(AIDecisionTracker)
-        dual_logger = container.get(DualLoggingAdapter)
-        
-        return GrokAIService(
-            api_key=settings.ai.api_key,
-            trading_constants=trading_constants,
-            decision_tracker=decision_tracker,
-            model=settings.ai.model,
-            temperature=settings.ai.temperature,
-            base_timeout=settings.ai.timeout,
-            dual_logger=dual_logger
+    # Register Turtle Trading Strategy
+    def create_donchian_service():
+        """Create Donchian Channels service."""
+        market_data_repo = container.get(MarketDataRepository)
+        exchange_service = container.get('ExchangeService')
+        return DonchianChannelsService(
+            market_data_repo=market_data_repo,
+            exchange_service=exchange_service
         )
     
-    container.register_singleton('AIService', factory=create_ai_service)
+    def create_turtle_strategy():
+        """Create Turtle Trading Strategy."""
+        donchian_service = container.get(DonchianChannelsService)
+        return TurtleTradingStrategy(donchian_service=donchian_service)
+    
+    container.register_singleton(DonchianChannelsService, factory=create_donchian_service)
+    container.register_singleton(TurtleTradingStrategy, factory=create_turtle_strategy)
+    
+    # Update AnalyzeMarketUseCase to use Turtle Trading Strategy
+    def create_analyze_market_use_case():
+        """Create market analysis use case with Turtle Trading Strategy."""
+        market_data_repo = container.get(MarketDataRepository)
+        turtle_strategy = container.get(TurtleTradingStrategy)
+        return AnalyzeMarketUseCase(
+            market_data_repo=market_data_repo,
+            turtle_strategy=turtle_strategy
+        )
+    
+    container.register_singleton(AnalyzeMarketUseCase, factory=create_analyze_market_use_case)
     
     # Register exchange service - ALL modes use real Kraken with API keys
     def create_exchange_service():
@@ -393,22 +378,7 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     
     container.register_singleton('ExchangeService', factory=create_exchange_service)
     
-    # Register advanced trading service
-    def create_order_execution_service():
-        exchange_service = container.get('ExchangeService')
-        fee_service = container.get(KrakenFeeService)
-        dual_logger = container.get(DualLoggingAdapter)
-        
-        return OrderExecutionService(
-            exchange_adapter=exchange_service,
-            fee_service=fee_service,
-            trading_constants=trading_constants,
-            get_balance_fn=exchange_service.get_balance,
-            get_market_data_fn=exchange_service.get_market_data,
-            dual_logger=dual_logger
-        )
-    
-    container.register_singleton(OrderExecutionService, factory=create_order_execution_service)
+    # OrderExecutionService removed - ExecuteTradeUseCase handles order execution directly
     
     # Register asset discovery service early to avoid circular dependencies
     def create_asset_discovery_service():
@@ -540,8 +510,8 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     # Register unified portfolio handler
     container.register_singleton(PortfolioHandler, factory=create_portfolio_handler)
     
-    # Register use cases
-    container.register_transient(AnalyzeMarketUseCase)
+    # Register use cases (AnalyzeMarketUseCase registered above with Turtle Trading)
+    # container.register_transient(AnalyzeMarketUseCase)  # Now registered as singleton above
     
     # Register ExecuteTradeUseCase with transaction support
     def create_execute_trade_use_case():
@@ -556,34 +526,19 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
         )
     
     container.register_singleton(ExecuteTradeUseCase, factory=create_execute_trade_use_case)
-    container.register_transient(MonitorPositionsUseCase)
     
-    # Register enhanced AI-driven services
-    def create_enhanced_data_service():
-        """Create enhanced market data service."""
-        exchange_service = container.get('ExchangeService')
-        return MarketDataService(
-            exchange_adapter=exchange_service,
-            logger=StructuredLogger("enhanced_data_service")
+    # Register MonitorPositionsUseCase with Turtle Trading Strategy
+    def create_monitor_positions_use_case():
+        return MonitorPositionsUseCase(
+            position_repo=container.get(PositionRepository),
+            market_data_repo=container.get(MarketDataRepository),
+            event_bus=container.get(AsyncEventBus),
+            turtle_strategy=container.get(TurtleTradingStrategy)
         )
     
-    def create_multi_stage_ai():
-        """Create multi-stage AI orchestrator."""
-        ai_service = container.get('AIService')
-        enhanced_data_service = container.get(MarketDataService)
-        dual_logger = container.get(DualLoggingAdapter)
-        
-        return MarketAnalysisOrchestrator(
-            ai_service=ai_service,
-            enhanced_data_service=enhanced_data_service,
-            dual_logger=dual_logger,
-            logger=StructuredLogger("multi_stage_ai")
-        )
+    container.register_singleton(MonitorPositionsUseCase, factory=create_monitor_positions_use_case)
     
-    container.register_singleton(MarketDataService, factory=create_enhanced_data_service)
-    container.register_singleton(MarketAnalysisOrchestrator, factory=create_multi_stage_ai)
-    
-    # Register trading cycle orchestrator with all features
+    # Register trading cycle orchestrator with Turtle Trading Strategy
     def create_trading_orchestrator():
         from godzillabot.application.commands.base import CommandBus
         from godzillabot.application.queries.base import QueryBus
@@ -593,9 +548,6 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
         command_bus = CommandBus()
         query_bus = QueryBus()
         
-        # Register handlers (simplified for integration)
-        # In full implementation, all command/query handlers would be registered
-        
         return TradingCycleOrchestrator(
             settings=settings,
             analyze_market_use_case=container.get(AnalyzeMarketUseCase),
@@ -603,17 +555,14 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             command_bus=command_bus,
             query_bus=query_bus,
             event_bus=container.get(AsyncEventBus),
-            ai_service=container.get('AIService'),
             exchange_service=container.get('ExchangeService'),
             market_data_repo=container.get(MarketDataRepository),
             portfolio_handler=container.get(PortfolioHandler),
             config=TradingCycleConfig(
                 market_data_interval=trading_constants.market_data_interval_sec,
-                ai_decision_interval=trading_constants.ai_decision_interval_sec,
+                signal_evaluation_interval=trading_constants.signal_evaluation_interval_sec,  # Used for signal evaluation
                 position_monitoring_interval=trading_constants.position_monitoring_interval_sec
             ),
-            enhanced_data_service=container.get(MarketDataService),
-            multi_stage_ai=container.get(MarketAnalysisOrchestrator),
             asset_discovery_service=container.get(AssetDiscoveryService)
         )
     
@@ -643,10 +592,11 @@ def validate_container_integration(container: DIContainer) -> Dict[str, Any]:
         TradingConstants,
         CostBasisCalculator,
         KrakenFeeService,
-        AIDecisionTracker,
         TradingLedger,
         CalculationValidator,
-        DualLoggingAdapter
+        DualLoggingAdapter,
+        DonchianChannelsService,
+        TurtleTradingStrategy
     ]
     
     for service_type in critical_services:
@@ -662,7 +612,7 @@ def validate_container_integration(container: DIContainer) -> Dict[str, Any]:
     # Feature completeness check
     validation_results['feature_completeness'] = {
         'cost_basis_system': 'CostBasisCalculator' not in [s.__name__ for s in validation_results['missing_services']],
-        'advanced_trading': 'OrderExecutionService' not in [s.__name__ for s in validation_results['missing_services']],
+        'turtle_trading': 'TurtleTradingStrategy' not in [s.__name__ for s in validation_results['missing_services']],
         'ai_learning': 'AIDecisionTracker' not in [s.__name__ for s in validation_results['missing_services']],
         'balance_management': 'TradingLedger' not in [s.__name__ for s in validation_results['missing_services']],
         'dual_logging': 'DualLoggingAdapter' not in [s.__name__ for s in validation_results['missing_services']],

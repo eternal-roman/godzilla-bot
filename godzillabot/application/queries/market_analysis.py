@@ -25,7 +25,7 @@ class GetMarketAnalysisQuery(Query):
         """Set default timeframes if not provided."""
         super().__post_init__()
         if self.timeframes is None:
-            self.timeframes = ["1h", "4h", "1d"]
+            self.timeframes = ["4h", "1d"]
 
 
 @dataclass

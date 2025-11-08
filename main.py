@@ -53,14 +53,9 @@ async def validate_startup_requirements(mode: str) -> bool:
         # 2. Validate environment variables
         api_key = os.getenv('KRAKEN_API_KEY')
         secret = os.getenv('KRAKEN_SECRET_KEY')
-        xai_key = os.getenv('XAI_API_KEY')
         
         if not api_key or not secret:
             print(f"{Colors.ERROR}[System]{Colors.RESET} Missing Kraken API credentials (KRAKEN_API_KEY, KRAKEN_SECRET_KEY)")
-            return False
-        
-        if not xai_key:
-            print(f"{Colors.ERROR}[System]{Colors.RESET} Missing xAI API key (XAI_API_KEY)")
             return False
         
         # 3. Validate database connectivity

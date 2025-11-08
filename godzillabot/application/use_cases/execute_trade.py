@@ -176,9 +176,29 @@ class ExecuteTradeUseCase:
             quote_currency = request.pair.quote
             available = balances.get(quote_currency, 0.0)
             
-            # Estimate required amount (use current price for market orders)
-            # For a real implementation, we'd fetch current market price
-            estimated_cost = float(request.quantity.value) * 50000  # Placeholder
+            # Estimate required amount (use limit_price if available, otherwise fetch current market price)
+            if request.limit_price:
+                estimated_cost = float(request.quantity.value) * float(request.limit_price.value)
+            else:
+                # For market orders, fetch current market price
+                try:
+                    # Try to get market data from exchange service
+                    if hasattr(self._exchange_service, 'get_market_data'):
+                        market_data = await self._exchange_service.get_market_data(request.pair)
+                        if market_data:
+                            # Use ask price (what we'll pay) for buy orders
+                            current_price = float(market_data.ask.value)
+                        else:
+                            # Fallback: use last price
+                            current_price = float(market_data.last.value) if market_data else 1000
+                    else:
+                        # No market data method, use conservative fallback
+                        current_price = 1000
+                except Exception:
+                    # Final fallback: conservative estimate
+                    current_price = 1000  # Conservative placeholder
+                
+                estimated_cost = float(request.quantity.value) * current_price
             
             if available < estimated_cost * 1.02:  # Add 2% buffer for fees
                 raise ExecutionError(
@@ -284,12 +304,12 @@ class ExecuteTradeUseCase:
             
             # Calculate fees
             fees = Money(
-                fee_info.get('cost', 0),
+                float(fee_info.get('cost', 0)),
                 fee_info.get('currency', trade.pair.quote)
             )
             
             # Calculate total cost
-            total_cost = Money(cost + fees.amount, trade.pair.quote)
+            total_cost = Money(float(cost) + float(fees.amount), trade.pair.quote)
             
             # Update trade entity if executed
             if exec_status == ExecutionStatus.SUCCESS and average_price > 0:
@@ -336,7 +356,9 @@ class ExecuteTradeUseCase:
                 position = Position(
                     asset=asset,
                     quantity=trade.quantity,
-                    entry_price=result.executed_price
+                    entry_price=result.executed_price,
+                    stop_loss=trade.stop_loss,  # Set stop loss from trade
+                    take_profit=trade.take_profit  # Set take profit from trade
                 )
                 
                 # Publish position opened event
@@ -359,6 +381,14 @@ class ExecuteTradeUseCase:
                 
                 position.quantity = Quantity(new_quantity)
                 position.entry_price = Price(new_avg_price)
+                
+                # Update stop loss and take profit if provided (use tighter values)
+                if trade.stop_loss:
+                    if position.stop_loss is None or trade.stop_loss.value > position.stop_loss.value:
+                        position.stop_loss = trade.stop_loss
+                if trade.take_profit:
+                    if position.take_profit is None or trade.take_profit.value < position.take_profit.value:
+                        position.take_profit = trade.take_profit
         
         else:  # SELL
             if position is None:

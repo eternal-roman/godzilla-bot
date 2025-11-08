@@ -315,8 +315,8 @@ class CommandHandler:
         if context.last_market_fetch:
             print(f"Last Market Fetch: {datetime.now() - context.last_market_fetch} ago")
         
-        if context.last_ai_decision:
-            print(f"Last AI Decision: {datetime.now() - context.last_ai_decision} ago")
+        if context.last_signal_evaluation:
+            print(f"Last Signal Evaluation: {datetime.now() - context.last_signal_evaluation} ago")
     
     async def _handle_config(self, command: Command) -> None:
         """Handle config command."""

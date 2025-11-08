@@ -35,7 +35,7 @@ class PaperTradingAdapter:
     def _exchange(self):
         """Expose the underlying CCXT exchange for OHLCV data fetching.
         
-        This property allows TechnicalAnalysisService and other services to access
+        This property allows DonchianChannelsService and other services to access
         the real Kraken CCXT exchange for fetching historical OHLCV data.
         
         Returns:
@@ -100,6 +100,35 @@ class PaperTradingAdapter:
         """Close the adapter."""
         if self._real_exchange:
             await self._real_exchange.close()
+    
+    async def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str = '4h',
+        since: Optional[int] = None,
+        limit: Optional[int] = None
+    ) -> List[List[float]]:
+        """Fetch OHLCV candlestick data from the real exchange.
+        
+        Paper trading uses live market data, so this delegates to the real exchange.
+        
+        Args:
+            symbol: Trading pair symbol (e.g., 'BTC/USD')
+            timeframe: Timeframe ('1m', '5m', '15m', '1h', '4h', '1d', etc.)
+            since: Timestamp in milliseconds to fetch from (optional)
+            limit: Maximum number of candles to fetch (optional, default 100)
+            
+        Returns:
+            List of OHLCV candles in CCXT format: [timestamp, open, high, low, close, volume]
+        """
+        # Delegate to real exchange - paper trading uses live data
+        if hasattr(self._real_exchange, 'fetch_ohlcv'):
+            return await self._real_exchange.fetch_ohlcv(symbol, timeframe, since, limit)
+        elif hasattr(self._real_exchange, '_exchange') and self._real_exchange._exchange:
+            # Fallback to CCXT exchange directly
+            return await self._real_exchange._exchange.fetch_ohlcv(symbol, timeframe, since, limit)
+        else:
+            raise ValueError(f"Cannot fetch OHLCV data - exchange not properly initialized")
     
     async def get_market_data(self, pair: TradingPair) -> MarketData:
         """Get LIVE market data from real exchange.

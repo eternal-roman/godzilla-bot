@@ -1,4 +1,4 @@
-"""Console formatter with professional trading interface."""
+"""Console formatter."""
 
 import logging
 from datetime import datetime
@@ -9,9 +9,9 @@ from godzillabot.shared.constants import Colors, LogLevels, DisplaySymbols
 
 
 class ConsoleFormatter(logging.Formatter):
-    """Console formatter with professional trading interface formatting."""
+    """Console formatter."""
     
-    # Level to format mapping with professional colors
+    # Level to format mapping with colors
     LEVEL_FORMATS = {
         'DEBUG': (Colors.DIM, '[Debug]'),
         'INFO': (Colors.INFO, '[Info]'),
@@ -54,13 +54,13 @@ class ConsoleFormatter(logging.Formatter):
         logging.addLevelName(LogLevels.SYSTEM, "SYSTEM")
     
     def format(self, record: logging.LogRecord) -> str:
-        """Format with professional trading interface.
+        """Format message.
         
         Args:
             record: Log record to format
             
         Returns:
-            Formatted message string with action tags and visual partitioning
+            Formatted log message
         """
         # Get level-specific formatting
         color, prefix = self.LEVEL_FORMATS.get(
@@ -118,7 +118,7 @@ class ConsoleFormatter(logging.Formatter):
         return formatted
     
     def _enhance_message_formatting(self, message: str) -> str:
-        """Enhance message with professional action tag coloring."""
+        """Enhance message with action tag coloring."""
         enhanced_message = message
         
         # Apply action tag coloring
@@ -229,7 +229,7 @@ class ConsoleFormatter(logging.Formatter):
             return f"{Colors.DIM}{stripped}{Colors.RESET}"
     
     def _format_portfolio_display(self, message: str) -> str:
-        """Portfolio display formatting with professional interface."""
+        """Portfolio display formatting."""
         lines = message.split('\n')
         formatted_lines = []
         

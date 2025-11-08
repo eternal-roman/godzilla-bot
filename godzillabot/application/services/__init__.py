@@ -1,7 +1,7 @@
 """Application layer services."""
 
-from .order_execution_service import OrderExecutionService
+from .turtle_trading_strategy import TurtleTradingStrategy
 
 __all__ = [
-    'OrderExecutionService'
+    'TurtleTradingStrategy'
 ]

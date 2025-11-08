@@ -26,8 +26,8 @@ class SQLitePositionRepository(PositionRepository):
         query = """
             INSERT OR REPLACE INTO positions (
                 asset, quantity, entry_price, is_closed,
-                exit_price, realized_pnl, closed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                exit_price, realized_pnl, stop_loss, take_profit, closed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         
         parameters = (
@@ -37,6 +37,8 @@ class SQLitePositionRepository(PositionRepository):
             position.is_closed,
             float(position.exit_price.value) if position.exit_price else None,
             float(position.realized_pnl.amount) if position.realized_pnl else None,
+            float(position.stop_loss.value) if position.stop_loss else None,
+            float(position.take_profit.value) if position.take_profit else None,
             datetime.now().isoformat() if position.is_closed else None
         )
         
@@ -125,6 +127,12 @@ class SQLitePositionRepository(PositionRepository):
             quantity=Quantity(row['quantity']),
             entry_price=Price(row['entry_price'])
         )
+        
+        # Set stop loss and take profit if available
+        if row.get('stop_loss'):
+            position.stop_loss = Price(row['stop_loss'])
+        if row.get('take_profit'):
+            position.take_profit = Price(row['take_profit'])
         
         # Set closed state if applicable
         if row['is_closed']:
