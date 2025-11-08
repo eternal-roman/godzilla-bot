@@ -407,28 +407,43 @@ class ExecuteTradeUseCase:
                     
                     if cost_basis_data:
                         kraken_avg_price = cost_basis_data['avg_entry_price']
-                        current_avg_price = float(position.entry_price.value)
                         
-                        # Log cost basis comparison
-                        price_diff = abs(kraken_avg_price - current_avg_price)
-                        price_diff_pct = (price_diff / current_avg_price * 100) if current_avg_price > 0 else 0
-                        
-                        self._logger.info(
-                            f"Cost basis verification for {asset}: "
-                            f"Database: ${current_avg_price:.4f}, "
-                            f"Kraken: ${kraken_avg_price:.4f}, "
-                            f"Difference: {price_diff_pct:.2f}%"
-                        )
-                        
-                        # Update position entry price if Kraken data is more recent/accurate
-                        if cost_basis_data['confidence_score'] > 0.7 and price_diff_pct > 1.0:
-                            self._logger.info(
-                                f"Updating position entry price from Kraken data "
-                                f"(confidence: {cost_basis_data['confidence_score']:.1%}, "
-                                f"difference: {price_diff_pct:.2f}%)"
+                        # Defensive check for position.entry_price
+                        if position.entry_price is None:
+                            self._logger.warning(
+                                f"Position entry_price is None for {asset}, "
+                                f"setting from Kraken cost basis"
                             )
                             position.entry_price = Price(kraken_avg_price)
                             await self._position_repo.update(position)
+                        else:
+                            # Extract current price value safely
+                            if hasattr(position.entry_price, 'value'):
+                                current_avg_price = float(position.entry_price.value)
+                            else:
+                                # Already a float (shouldn't happen, but defensive)
+                                current_avg_price = float(position.entry_price)
+                            
+                            # Log cost basis comparison
+                            price_diff = abs(kraken_avg_price - current_avg_price)
+                            price_diff_pct = (price_diff / current_avg_price * 100) if current_avg_price > 0 else 0
+                            
+                            self._logger.info(
+                                f"Cost basis verification for {asset}: "
+                                f"Database: ${current_avg_price:.4f}, "
+                                f"Kraken: ${kraken_avg_price:.4f}, "
+                                f"Difference: {price_diff_pct:.2f}%"
+                            )
+                            
+                            # Update position entry price if Kraken data is more recent/accurate
+                            if cost_basis_data['confidence_score'] > 0.7 and price_diff_pct > 1.0:
+                                self._logger.info(
+                                    f"Updating position entry price from Kraken data "
+                                    f"(confidence: {cost_basis_data['confidence_score']:.1%}, "
+                                    f"difference: {price_diff_pct:.2f}%)"
+                                )
+                                position.entry_price = Price(kraken_avg_price)
+                                await self._position_repo.update(position)
             except Exception as e:
                 # Don't block sell if cost basis fetch fails
                 self._logger.warning(f"Failed to fetch cost basis from Kraken before sell: {e}")
@@ -440,11 +455,41 @@ class ExecuteTradeUseCase:
                 # Close position
                 position.close(result.executed_price)
                 
-                # Calculate P&L
+                # Calculate P&L with defensive checks
+                if result.executed_price is None:
+                    self._logger.error(
+                        f"Cannot calculate P&L: executed_price is None for {asset}"
+                    )
+                    # Use position entry price as fallback for P&L calculation
+                    if position.entry_price and hasattr(position.entry_price, 'value'):
+                        executed_price_value = float(position.entry_price.value)
+                    elif position.entry_price:
+                        executed_price_value = float(position.entry_price)
+                    else:
+                        executed_price_value = 0.0
+                else:
+                    # Handle both Price object and float (defensive)
+                    if hasattr(result.executed_price, 'value'):
+                        executed_price_value = float(result.executed_price.value)
+                    else:
+                        executed_price_value = float(result.executed_price)
+                
+                if position.entry_price is None:
+                    self._logger.error(
+                        f"Cannot calculate P&L: position entry_price is None for {asset}"
+                    )
+                    entry_price_value = executed_price_value  # Use executed price as fallback
+                else:
+                    # Handle both Price object and float (defensive)
+                    if hasattr(position.entry_price, 'value'):
+                        entry_price_value = float(position.entry_price.value)
+                    else:
+                        entry_price_value = float(position.entry_price)
+                
                 pnl = (
-                    (float(result.executed_price.value) - float(position.entry_price.value)) *
+                    (executed_price_value - entry_price_value) *
                     float(trade.quantity.value) -
-                    float(result.fees.amount)
+                    (float(result.fees.amount) if result.fees else 0.0)
                 )
                 position.realized_pnl = Money(pnl, trade.pair.quote)
             else:
