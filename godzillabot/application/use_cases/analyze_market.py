@@ -196,12 +196,21 @@ class AnalyzeMarketUseCase:
         
         # Add Donchian channel info if available
         if turtle_signal.donchian_data:
-            entry_data = turtle_signal.donchian_data.get('entry_channels', {})
-            if entry_data:
-                parts.append(
-                    f"Donchian Channels: Upper=${entry_data.get('upper_channel', 0):.2f}, "
-                    f"Lower=${entry_data.get('lower_channel', 0):.2f}"
-                )
+            # For exit signals, show exit channels; for entry signals, show entry channels
+            if turtle_signal.signal in [TurtleSignal.EXIT_LONG, TurtleSignal.EXIT_SHORT]:
+                exit_data = turtle_signal.donchian_data.get('exit_channels', {})
+                if exit_data:
+                    parts.append(
+                        f"Donchian Channels (Exit): Upper=${exit_data.get('upper_channel', 0):.2f}, "
+                        f"Lower=${exit_data.get('lower_channel', 0):.2f}"
+                    )
+            else:
+                entry_data = turtle_signal.donchian_data.get('entry_channels', {})
+                if entry_data:
+                    parts.append(
+                        f"Donchian Channels: Upper=${entry_data.get('upper_channel', 0):.2f}, "
+                        f"Lower=${entry_data.get('lower_channel', 0):.2f}"
+                    )
         
         return " | ".join(parts)
     

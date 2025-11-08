@@ -216,13 +216,35 @@ class TradingCycleOrchestrator:
         """Market data fetch with formatting and asset discovery.
         
         Fetches both current ticker data and OHLCV historical candles for 4h and 1d timeframes.
+        Only fetches data for ADA/USD and ZEC/USD (allowed trading pairs).
         """
         try:
             # Discover new assets from portfolio before fetching market data
             await self._discover_new_assets()
             
-            # Get trading pairs from settings (may have been updated by asset discovery)
-            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+            # SAFEGUARD: Filter to only allowed trading pairs (ADA/USD and ZEC/USD)
+            ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
+            allowed_pairs = [
+                pair for pair in self._settings.trading.pairs 
+                if pair in ALLOWED_TRADING_PAIRS
+            ]
+            
+            if not allowed_pairs:
+                self._logger.warning(
+                    f"No allowed trading pairs found. Expected {ALLOWED_TRADING_PAIRS}, "
+                    f"got {self._settings.trading.pairs}"
+                )
+                self._output.warning(
+                    f"No allowed trading pairs configured. Only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted."
+                )
+                return
+            
+            # Get trading pairs from filtered list
+            pairs = [TradingPair.from_symbol(pair) for pair in allowed_pairs]
+            
+            self._logger.info(
+                f"[Market Data] Fetching data for allowed pairs: {', '.join(allowed_pairs)}"
+            )
             
             # Fetch market data for each pair
             market_data = {}
@@ -241,10 +263,17 @@ class TradingCycleOrchestrator:
                         )
                         market_data[str(pair)] = data
                     
-                    # Proactively fetch OHLCV data for 4h and 1d timeframes with timeout
+                    # Proactively fetch OHLCV historical candles for 4h and 1d timeframes with timeout
+                    # This ensures Donchian Channel calculations have sufficient data
+                    self._logger.info(
+                        f"[OHLCV] Fetching historical candles for {pair} (4h, 1d) for Donchian Channel analysis"
+                    )
                     await asyncio.wait_for(
                         self._fetch_ohlcv_data(pair, ['4h', '1d']),
                         timeout=self._config.exchange_timeout * 2  # OHLCV can take longer
+                    )
+                    self._logger.info(
+                        f"[OHLCV] Successfully fetched historical candles for {pair}"
                     )
                     
                 except asyncio.TimeoutError:
@@ -278,6 +307,10 @@ class TradingCycleOrchestrator:
     async def _fetch_ohlcv_data(self, pair: TradingPair, timeframes: List[str]) -> None:
         """Fetch OHLCV candlestick data for specified timeframes.
         
+        Fetches historical candles needed for Donchian Channel calculations:
+        - System 1: 20-day entry (120 candles for 4h, 20 for 1d), 10-day exit (60 candles for 4h, 10 for 1d)
+        - System 2: 55-day entry (330 candles for 4h, 55 for 1d), 20-day exit (120 candles for 4h, 20 for 1d)
+        
         Args:
             pair: Trading pair to fetch data for
             timeframes: List of timeframes (e.g., ['4h', '1d'])
@@ -285,8 +318,17 @@ class TradingCycleOrchestrator:
         try:
             symbol = f"{pair.base}/{pair.quote}"
             
+            # Calculate required candles: System 2 needs 330 candles for 4h (55 days * 6), 55 for 1d
+            # Fetch extra for safety (400 candles covers all requirements)
+            required_candles = 400
+            
             for timeframe in timeframes:
                 try:
+                    self._logger.info(
+                        f"[OHLCV] Fetching {required_candles} historical candles for {symbol} ({timeframe}) "
+                        f"for Donchian Channel analysis"
+                    )
+                    
                     # Fetch OHLCV data from exchange with timeout
                     raw_ohlcv = None
                     if hasattr(self._exchange_service, 'fetch_ohlcv'):
@@ -294,7 +336,7 @@ class TradingCycleOrchestrator:
                             self._exchange_service.fetch_ohlcv(
                                 symbol,
                                 timeframe,
-                                limit=400  # Fetch enough for 55-day periods (330 candles for 4h, 55 for 1d)
+                                limit=required_candles  # Fetch enough for 55-day periods (330 candles for 4h, 55 for 1d)
                             ),
                             timeout=self._config.exchange_timeout
                         )
@@ -315,6 +357,20 @@ class TradingCycleOrchestrator:
                         continue
                     
                     if raw_ohlcv:
+                        candles_fetched = len(raw_ohlcv)
+                        self._logger.info(
+                            f"[OHLCV] Fetched {candles_fetched} candles for {symbol} ({timeframe}). "
+                            f"Required: {required_candles} for Donchian Channel calculations"
+                        )
+                        
+                        # Verify we have enough candles for System 2 (330 for 4h, 55 for 1d)
+                        min_required = 330 if timeframe == '4h' else 55
+                        if candles_fetched < min_required:
+                            self._logger.warning(
+                                f"[OHLCV] Insufficient candles for {symbol} ({timeframe}): "
+                                f"got {candles_fetched}, need at least {min_required} for System 2 analysis"
+                            )
+                        
                         # Convert to our format
                         ohlcv_data = []
                         for candle in raw_ohlcv:
@@ -349,53 +405,84 @@ class TradingCycleOrchestrator:
             # Don't raise - OHLCV fetch failure shouldn't stop trading cycle
     
     async def _discover_new_assets(self) -> None:
-        """Discover new assets from portfolio and add them to trading pairs."""
-        if not self._asset_discovery_service:
-            return
+        """Discover new assets from portfolio and add them to trading pairs.
         
-        try:
-            # Get portfolio status to discover assets with timeout
-            portfolio_status = await asyncio.wait_for(
-                self._get_portfolio_status(),
-                timeout=self._config.database_timeout
-            )
-            if not portfolio_status:
-                return
-            
-            # Extract asset names from portfolio
-            portfolio_assets = []
-            for position in portfolio_status.positions:
-                portfolio_assets.append(position.asset)
-            
-            # Add cash balance as an asset if it's not USD
-            if portfolio_status.cash_balance.currency != "USD":
-                portfolio_assets.append(portfolio_status.cash_balance.currency)
-            
-            # Discover and add new assets
-            newly_added_pairs = await self._asset_discovery_service.discover_and_add_assets(
-                portfolio_assets=portfolio_assets,
-                base_currency="USD"
-            )
-            
-            # Reload settings if new pairs were added
-            if newly_added_pairs:
-                from godzillabot.shared.config import ConfigLoader
-                config_loader = ConfigLoader()
-                self._settings = config_loader.load_from_file('config.json')
-                
-                self._output.info(
-                    f"{Colors.SUCCESS}[Asset Discovery]{Colors.RESET} "
-                    f"Added {len(newly_added_pairs)} new trading pairs: {', '.join(newly_added_pairs)}"
-                )
-                
-        except Exception as e:
-            self._logger.warning(f"Asset discovery failed: {e}")
-            # Don't raise - asset discovery failure shouldn't stop trading cycle
+        DISABLED: Asset discovery is disabled to prevent adding non-allowed trading pairs.
+        Only ADA/USD and ZEC/USD are allowed for trading.
+        """
+        # Asset discovery disabled - only ADA/USD and ZEC/USD are allowed
+        # This prevents wasting API calls on assets we won't trade
+        return
+        
+        # OLD CODE (disabled):
+        # if not self._asset_discovery_service:
+        #     return
+        # 
+        # try:
+        #     # Get portfolio status to discover assets with timeout
+        #     portfolio_status = await asyncio.wait_for(
+        #         self._get_portfolio_status(),
+        #         timeout=self._config.database_timeout
+        #     )
+        #     if not portfolio_status:
+        #         return
+        #     
+        #     # Extract asset names from portfolio
+        #     portfolio_assets = []
+        #     for position in portfolio_status.positions:
+        #         portfolio_assets.append(position.asset)
+        #     
+        #     # Add cash balance as an asset if it's not USD
+        #     if portfolio_status.cash_balance.currency != "USD":
+        #         portfolio_assets.append(portfolio_status.cash_balance.currency)
+        #     
+        #     # Discover and add new assets
+        #     newly_added_pairs = await self._asset_discovery_service.discover_and_add_assets(
+        #         portfolio_assets=portfolio_assets,
+        #         base_currency="USD"
+        #     )
+        #     
+        #     # Reload settings if new pairs were added
+        #     if newly_added_pairs:
+        #         from godzillabot.shared.config import ConfigLoader
+        #         config_loader = ConfigLoader()
+        #         self._settings = config_loader.load_from_file('config.json')
+        #         
+        #         self._output.info(
+        #             f"{Colors.SUCCESS}[Asset Discovery]{Colors.RESET} "
+        #             f"Added {len(newly_added_pairs)} new trading pairs: {', '.join(newly_added_pairs)}"
+        #         )
+        #     
+        # except Exception as e:
+        #     self._logger.warning(f"Asset discovery failed: {e}")
+        #     # Don't raise - asset discovery failure shouldn't stop trading cycle
     
     async def _analyze_markets(self) -> None:
-        """Market analysis with clean visual display."""
+        """Market analysis with clean visual display.
+        
+        Analyzes all allowed trading pairs (ADA/USD and ZEC/USD) using Donchian Channels
+        and Turtle Trading strategy. Ensures historical candles are available for analysis.
+        """
         try:
-            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+            # SAFEGUARD: Filter to only allowed trading pairs
+            ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
+            allowed_pairs = [
+                pair for pair in self._settings.trading.pairs 
+                if pair in ALLOWED_TRADING_PAIRS
+            ]
+            
+            if not allowed_pairs:
+                self._logger.warning(
+                    f"No allowed trading pairs found for analysis. Expected {ALLOWED_TRADING_PAIRS}"
+                )
+                return
+            
+            pairs = [TradingPair.from_symbol(pair) for pair in allowed_pairs]
+            
+            self._logger.info(
+                f"[Analysis] Analyzing {len(pairs)} allowed pairs: {', '.join(allowed_pairs)} "
+                f"using Donchian Channels and Turtle Trading strategy"
+            )
             analysis_results = {}
             
             for pair in pairs:
@@ -609,6 +696,22 @@ class TradingCycleOrchestrator:
         try:
             action = decision.get('action')
             pair_str = decision.get('pair', self._settings.trading.pairs[0])
+            
+            # SAFEGUARD: Only allow trading ADA/USD and ZEC/USD
+            ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
+            if pair_str not in ALLOWED_TRADING_PAIRS:
+                self._logger.error(
+                    f"TRADE BLOCKED: {pair_str} is not in allowed trading pairs {ALLOWED_TRADING_PAIRS}"
+                )
+                self._output.error(
+                    f"Trade blocked: {pair_str} is not an allowed trading pair. "
+                    f"Only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted."
+                )
+                raise ValueError(
+                    f"Trading pair {pair_str} is not allowed. "
+                    f"Only {', '.join(ALLOWED_TRADING_PAIRS)} can be traded."
+                )
+            
             quantity = decision.get('quantity')
             
             if not quantity:

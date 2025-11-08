@@ -507,7 +507,8 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             get_balance_fn=exchange_service.get_balance,
             get_trade_history_fn=get_trade_history,
             get_btc_usd_rate_fn=get_btc_usd_rate,
-            asset_discovery_service=asset_discovery_service
+            asset_discovery_service=asset_discovery_service,
+            exchange_service=exchange_service
         )
     
     # Register unified portfolio handler

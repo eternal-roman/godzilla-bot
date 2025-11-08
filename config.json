@@ -1,7 +1,7 @@
 {
   "trading": {
     "mode": "dry_run",
-    "pairs": ["ADA/USD"],
+    "pairs": ["ADA/USD", "ZEC/USD"],
     "intervals": ["4h", "1d"],
     "confidence_threshold": 0.7,
     "query_interval": 3600,

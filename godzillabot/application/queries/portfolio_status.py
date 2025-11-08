@@ -109,7 +109,8 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         get_trade_history_fn: Optional[Callable[[str], Awaitable[List[Dict[str, Any]]]]] = None,
         get_btc_usd_rate_fn: Optional[Callable[[], Awaitable[Decimal]]] = None,
         logger: Optional[StructuredLogger] = None,
-        asset_discovery_service: Optional[Any] = None
+        asset_discovery_service: Optional[Any] = None,
+        exchange_service: Optional[Any] = None
     ):
         """Initialize handler.
         
@@ -121,6 +122,8 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
             get_trade_history_fn: Function to get trade history by asset
             get_btc_usd_rate_fn: Function to get current BTC/USD rate
             logger: Optional logger
+            asset_discovery_service: Optional asset discovery service
+            exchange_service: Optional exchange service for fetching missing market data
         """
         self._position_repo = position_repo
         self._market_data_repo = market_data_repo
@@ -130,6 +133,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         self._get_btc_usd_rate_fn = get_btc_usd_rate_fn
         self._logger = logger or StructuredLogger(__name__)
         self._asset_discovery_service = asset_discovery_service
+        self._exchange_service = exchange_service
         
         # Debug logging for asset discovery service injection
         if self._asset_discovery_service:
@@ -169,72 +173,32 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         balance: float, 
         base_currency: str
     ) -> bool:
-        """Handle unsupported asset by triggering discovery and fetching market data.
+        """Handle unsupported asset by checking if it's in allowed trading pairs.
+        
+        DISABLED: Asset discovery is disabled. Only ADA/USD and ZEC/USD are allowed.
+        This prevents wasting API calls on assets we won't trade.
         
         Returns:
-            bool: True if asset was successfully added to supported pairs, False otherwise
+            bool: False (asset discovery disabled)
         """
-        try:
-            # Log the discovery attempt with clean messaging
-            self._logger.info(f"[Kraken] Asset {asset} detected ({balance:.6f}) - initiating discovery")
-            
-            if not self._asset_discovery_service:
-                self._logger.warning(f"[Kraken] Discovery service unavailable - skipping {asset}")
-                return False
-            
-            # Trigger asset discovery for this specific asset
-            newly_added_pairs = await self._asset_discovery_service.discover_and_add_assets(
-                portfolio_assets=[asset],
-                base_currency=base_currency
-            )
-            
-            if newly_added_pairs:
-                pair_symbol = f"{asset}/{base_currency}"
-                self._logger.info(
-                    f"[Kraken] Successfully added {pair_symbol} to supported pairs. "
-                    f"Market data fetch initiated for seamless integration."
-                )
-                
-                # Fetch market data immediately for the new pair
-                try:
-                    from godzillabot.core.value_objects import TradingPair
-                    pair = TradingPair(asset, base_currency)
-                    market_data = await self._market_data_repo.get_latest(pair)
-                    
-                    if not market_data:
-                        # If no market data exists, fetch it from exchange
-                        from godzillabot.shared.constants import Colors
-                        self._logger.info(
-                            f"{Colors.INFO}[Kraken]{Colors.RESET} "
-                            f"Fetching market data for newly discovered {pair_symbol}..."
-                        )
-                        
-                        # This would typically be done by the exchange service
-                        # For now, we'll log that it needs to be fetched
-                        self._logger.info(
-                            f"[Kraken] Market data fetch required for {pair_symbol} "
-                            f"to complete seamless integration."
-                        )
-                    
-                except Exception as e:
-                    self._logger.warning(f"Failed to fetch market data for {asset}: {e}")
-                
-                return True  # Asset was successfully added to supported pairs
-            else:
-                self._logger.warning(
-                    f"[Kraken] Asset {asset} could not be added to supported pairs. "
-                    f"May not be tradeable with {base_currency}. Balance: {balance:.6f} {asset}"
-                )
-                return False
-                
-        except Exception as e:
-            self._logger.error(f"Failed to handle unsupported asset {asset}: {e}")
-            # Fallback to original behavior
-            self._logger.info(
-                f"Asset {asset} not in supported trading pairs, "
-                f"skipping virtual position creation. Balance: {balance:.6f} {asset}"
+        # SAFEGUARD: Only allow ADA/USD and ZEC/USD
+        ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
+        base_asset = asset.split('.')[0]  # Remove suffixes
+        
+        if base_asset not in ['ADA', 'ZEC']:
+            self._logger.debug(
+                f"Skipping asset discovery for {asset} - not in allowed trading pairs "
+                f"(only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted)"
             )
             return False
+        
+        # For allowed assets, still skip discovery to prevent adding to config
+        # They will be handled by portfolio status if they exist in positions
+        self._logger.debug(
+            f"Asset {asset} is in allowed list but discovery disabled. "
+            f"Will use existing market data if available."
+        )
+        return False
     
     async def handle(self, query: PortfolioQuery) -> PortfolioSummary:
         """Handle portfolio status query with accurate calculations."""
@@ -365,8 +329,16 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         positions: List[Position],
         base_currency: str
     ) -> Dict[str, Price]:
-        """Get current market prices for all positions."""
+        """Get current market prices for all positions.
+        
+        Only fetches market data for allowed trading pairs (ADA/USD, ZEC/USD).
+        Skips other assets to conserve API calls.
+        """
         market_prices = {}
+        
+        # SAFEGUARD: Only fetch market data for allowed trading pairs
+        ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
+        allowed_assets = ['ADA', 'ZEC']  # Base assets from allowed pairs
         
         from godzillabot.core.value_objects import TradingPair
         
@@ -374,22 +346,63 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
             if position.is_closed:
                 continue
             
+            # Skip assets not in allowed trading pairs to conserve API calls
+            base_asset = position.asset.split('.')[0]  # Remove suffixes like .STAKED
+            if base_asset not in allowed_assets:
+                self._logger.debug(
+                    f"Skipping market data fetch for {position.asset} - not in allowed trading pairs "
+                    f"(only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted)"
+                )
+                continue
+            
             try:
                 pair = TradingPair(position.asset, base_currency)
+                pair_symbol = f"{position.asset}/{base_currency}"
+                
+                # Verify pair is in allowed list
+                if pair_symbol not in ALLOWED_TRADING_PAIRS:
+                    # Try to match base asset (e.g., ADA.XXX/USD should match ADA/USD)
+                    base_pair = f"{base_asset}/{base_currency}"
+                    if base_pair not in ALLOWED_TRADING_PAIRS:
+                        self._logger.debug(
+                            f"Skipping {pair_symbol} - not in allowed trading pairs"
+                        )
+                        continue
+                
+                # Try repository first
                 market_data = await self._market_data_repo.get_latest(pair)
                 
-                if market_data:
+                # If not in repository, try fetching from exchange (only for allowed pairs)
+                if not market_data and self._exchange_service:
+                    try:
+                        self._logger.info(f"Market data not in repository for {position.asset}, fetching from exchange...")
+                        market_data = await self._exchange_service.get_market_data(pair)
+                        
+                        # Save to repository for future use
+                        if market_data:
+                            await self._market_data_repo.save(market_data)
+                            self._logger.info(f"Fetched and saved market data for {position.asset}")
+                    except Exception as fetch_error:
+                        self._logger.warning(
+                            f"Could not fetch market data for {position.asset} from exchange: {fetch_error}"
+                        )
+                
+                if market_data and market_data.last:
                     market_prices[position.asset] = market_data.last
                 else:
-                    self._logger.error(
+                    self._logger.warning(
                         f"No market data available for {position.asset}. "
-                        f"Cannot calculate accurate portfolio value."
+                        f"Skipping this position in portfolio calculation."
                     )
-                    raise ValueError(f"Missing market data for {position.asset}")
+                    # Continue with other positions - don't fail entire calculation
                     
             except Exception as e:
-                self._logger.error(f"Failed to get market price for {position.asset}: {e}")
-                raise
+                self._logger.warning(
+                    f"Failed to get market price for {position.asset}: {e}. "
+                    f"Skipping this position."
+                )
+                # Continue with other positions - don't fail entire calculation
+                continue
         
         return market_prices
     

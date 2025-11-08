@@ -246,7 +246,8 @@ class ConsoleApplication:
                 cost_basis_calculator=cost_basis_calc,
                 get_balance_fn=self._exchange_service.get_balance,
                 get_trade_history_fn=get_trade_history,
-                get_btc_usd_rate_fn=get_btc_usd_rate
+                get_btc_usd_rate_fn=get_btc_usd_rate,
+                exchange_service=self._exchange_service
             )
             
             query_bus.register(

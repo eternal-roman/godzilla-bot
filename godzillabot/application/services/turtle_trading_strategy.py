@@ -205,8 +205,57 @@ class TurtleTradingStrategy:
             upper_exit = exit_channels['upper_channel']
             lower_exit = exit_channels['lower_channel']
             
+            # Validate channel relationships
+            # Exit channels should be within entry channels (exit period < entry period)
+            # For System 1: 10-day exit should be within 20-day entry range
+            if lower_exit < lower_entry or upper_exit > upper_entry:
+                self._logger.warning(
+                    f"Invalid channel relationship for {pair} ({timeframe}): "
+                    f"Exit channels (Lower=${lower_exit:.2f}, Upper=${upper_exit:.2f}) "
+                    f"outside entry channels (Lower=${lower_entry:.2f}, Upper=${upper_entry:.2f})"
+                )
+            
+            # IMPORTANT: Check exit signals FIRST (they take priority when position exists)
+            # Check for long exit (price below 10-day low)
+            if current_price < lower_exit:
+                return TurtleTradingSignal(
+                    signal=TurtleSignal.EXIT_LONG,
+                    system="System1",
+                    entry_price=None,
+                    stop_loss=None,
+                    take_profit=None,
+                    confidence=0.9,
+                    reasoning=(
+                        f"System 1 Long Exit: Price ${current_price:.2f} broke below "
+                        f"{exit_period}-period low ${lower_exit:.2f} on {timeframe}"
+                    ),
+                    donchian_data={
+                        'entry_channels': entry_channels,
+                        'exit_channels': exit_channels
+                    }
+                )
+            
+            # Check for short exit (price above 10-day high)
+            elif current_price > upper_exit:
+                return TurtleTradingSignal(
+                    signal=TurtleSignal.EXIT_SHORT,
+                    system="System1",
+                    entry_price=None,
+                    stop_loss=None,
+                    take_profit=None,
+                    confidence=0.9,
+                    reasoning=(
+                        f"System 1 Short Exit: Price ${current_price:.2f} broke above "
+                        f"{exit_period}-period high ${upper_exit:.2f} on {timeframe}"
+                    ),
+                    donchian_data={
+                        'entry_channels': entry_channels,
+                        'exit_channels': exit_channels
+                    }
+                )
+            
             # Check for long entry (breakout above 20-day high)
-            if current_price > upper_entry:
+            elif current_price > upper_entry:
                 # Calculate stop loss (below 10-day low)
                 stop_loss_price = max(lower_exit, 0.0001)  # Ensure positive
                 # Take profit: Use channel width as proxy for volatility
@@ -336,8 +385,62 @@ class TurtleTradingStrategy:
             upper_exit = exit_channels['upper_channel']
             lower_exit = exit_channels['lower_channel']
             
+            # Validate channel relationships
+            # Exit channels should be within entry channels (exit period < entry period)
+            # For System 2: 20-day exit should be within 55-day entry range
+            if lower_exit < lower_entry or upper_exit > upper_entry:
+                self._logger.warning(
+                    f"Invalid channel relationship for {pair} ({timeframe}): "
+                    f"Exit channels (Lower=${lower_exit:.2f}, Upper=${upper_exit:.2f}) "
+                    f"outside entry channels (Lower=${lower_entry:.2f}, Upper=${upper_entry:.2f})"
+                )
+            
+            # IMPORTANT: Check exit signals FIRST (they take priority when position exists)
+            # Check for long exit (price below 20-day low)
+            # Note: Exit signals should only be acted upon if there's an existing position
+            if current_price < lower_exit:
+                self._logger.info(
+                    f"[Turtle System2] Long Exit Signal: Price ${current_price:.2f} < "
+                    f"Exit Lower ${lower_exit:.2f} (120-period on {timeframe})"
+                )
+                return TurtleTradingSignal(
+                    signal=TurtleSignal.EXIT_LONG,
+                    system="System2",
+                    entry_price=None,
+                    stop_loss=None,
+                    take_profit=None,
+                    confidence=0.9,
+                    reasoning=(
+                        f"System 2 Long Exit: Price ${current_price:.2f} broke below "
+                        f"{exit_period}-period low ${lower_exit:.2f} on {timeframe}"
+                    ),
+                    donchian_data={
+                        'entry_channels': entry_channels,
+                        'exit_channels': exit_channels
+                    }
+                )
+            
+            # Check for short exit (price above 20-day high)
+            elif current_price > upper_exit:
+                return TurtleTradingSignal(
+                    signal=TurtleSignal.EXIT_SHORT,
+                    system="System2",
+                    entry_price=None,
+                    stop_loss=None,
+                    take_profit=None,
+                    confidence=0.9,
+                    reasoning=(
+                        f"System 2 Short Exit: Price ${current_price:.2f} broke above "
+                        f"{exit_period}-period high ${upper_exit:.2f} on {timeframe}"
+                    ),
+                    donchian_data={
+                        'entry_channels': entry_channels,
+                        'exit_channels': exit_channels
+                    }
+                )
+            
             # Check for long entry (breakout above 55-day high)
-            if current_price > upper_entry:
+            elif current_price > upper_entry:
                 # Calculate stop loss (below 20-day low)
                 stop_loss_price = max(lower_exit, 0.0001)  # Ensure positive
                 # Take profit: Use channel width as proxy for volatility
