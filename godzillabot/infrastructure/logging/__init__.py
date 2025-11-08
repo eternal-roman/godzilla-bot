@@ -2,14 +2,13 @@
 
 from .console_formatter import ConsoleFormatter
 from .structured_logger import StructuredLogger, LogContext
-from .dual_logging_adapter import DualLoggingAdapter, ConsoleLogger
+from .trading_output import TradingOutput
 from .setup import setup_logging
 
 __all__ = [
     'ConsoleFormatter',
     'StructuredLogger',
     'LogContext',
-    'DualLoggingAdapter',
-    'ConsoleLogger',
+    'TradingOutput',
     'setup_logging',
 ]

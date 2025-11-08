@@ -129,9 +129,9 @@ class SQLitePositionRepository(PositionRepository):
         )
         
         # Set stop loss and take profit if available
-        if row.get('stop_loss'):
+        if 'stop_loss' in row.keys() and row['stop_loss'] is not None:
             position.stop_loss = Price(row['stop_loss'])
-        if row.get('take_profit'):
+        if 'take_profit' in row.keys() and row['take_profit'] is not None:
             position.take_profit = Price(row['take_profit'])
         
         # Set closed state if applicable

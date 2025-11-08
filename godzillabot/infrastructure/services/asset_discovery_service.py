@@ -115,8 +115,8 @@ class AssetDiscoveryService:
             settings = self._config_loader.load_from_file('config.json')
             return settings.trading.pairs
         except Exception as e:
-            self._logger.warning(f"Failed to load trading pairs from config: {e}")
-            return ["ADA/USD"]  # Fallback
+            self._logger.error(f"Failed to load trading pairs from config: {e}")
+            raise RuntimeError(f"Cannot discover assets: failed to load trading pairs from config: {e}")
     
     def _extract_assets_from_pairs(self, pairs: List[str]) -> Set[str]:
         """Extract base assets from trading pair symbols."""

@@ -233,9 +233,12 @@ class ConsoleApplication:
             async def get_btc_usd_rate():
                 try:
                     market_data = await self._exchange_service.get_market_data(TradingPair('BTC', 'USD'))
+                    if not market_data or not market_data.last:
+                        raise ValueError("No BTC/USD market data available")
                     return Decimal(str(market_data.last.value))
-                except Exception:
-                    return Decimal('100000')  # Fallback rate
+                except Exception as e:
+                    self._logger.error(f"Cannot get BTC/USD rate for portfolio conversion: {e}")
+                    raise RuntimeError(f"Cannot convert portfolio: BTC/USD rate unavailable: {e}")
             
             portfolio_handler = PortfolioHandler(
                 position_repo=position_repo,

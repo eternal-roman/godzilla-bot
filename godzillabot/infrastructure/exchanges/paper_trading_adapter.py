@@ -84,17 +84,13 @@ class PaperTradingAdapter:
             )
             
         except Exception as e:
-            self._logger.warning(
-                f"{Colors.WARNING}[Paper Trading]{Colors.RESET} "
-                f"Failed to sync real balances: {e}. Using fallback balances."
+            self._logger.error(
+                f"{Colors.ERROR}[Paper Trading]{Colors.RESET} "
+                f"Failed to sync real balances: {e}. Paper trading requires real balance data."
             )
-            # Fallback to basic balances if real balances can't be fetched
-            self._paper_balances = {
-                'USD': 10000.0,
-                'BTC': 0.0,
-                'ADA': 0.0
-            }
-            self._initialized_balances = True
+            raise RuntimeError(
+                f"Cannot initialize paper trading: failed to fetch real balances from exchange: {e}"
+            )
     
     async def close(self) -> None:
         """Close the adapter."""

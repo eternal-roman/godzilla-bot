@@ -618,7 +618,9 @@ class TradingCycleOrchestrator:
                 quantity_float = float(quantity.value)
             else:
                 # It's already a number
-                quantity_float = float(quantity) if quantity else 0.01
+                if not quantity or quantity <= 0:
+                    raise ValueError(f"Invalid quantity for {pair_str}: {quantity}")
+                quantity_float = float(quantity)
             
             # Create and execute trade command with Turtle Trading stop_loss and take_profit
             from godzillabot.core.value_objects import Price
@@ -647,20 +649,27 @@ class TradingCycleOrchestrator:
             
             # Trade execution logging
             if result and hasattr(result, 'success') and result.success:
+                executed_price = float(result.executed_price.value) if hasattr(result, 'executed_price') and result.executed_price else None
+                if executed_price is None:
+                    self._logger.warning(f"Trade executed but no execution price available for {pair_str}")
+                    executed_price = decision.get('entry') or 0.0
+                
                 self._dual_logger.log_trade_execution(
                     side=action,
                     pair=pair_str,
                     volume=quantity_float,
-                    price=float(result.executed_price.value) if hasattr(result, 'executed_price') and result.executed_price else 0.0,
+                    price=executed_price,
                     order_type='MARKET',
                     status='executed'
                 )
             else:
+                # Failed trade - use attempted entry price if available, otherwise None
+                attempted_price = decision.get('entry')
                 self._dual_logger.log_trade_execution(
                     side=action,
                     pair=pair_str,
                     volume=quantity_float,
-                    price=0.0,
+                    price=attempted_price if attempted_price else 0.0,
                     order_type='MARKET',
                     status='failed'
                 )

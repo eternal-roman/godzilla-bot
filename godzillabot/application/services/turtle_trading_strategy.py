@@ -208,7 +208,7 @@ class TurtleTradingStrategy:
             # Check for long entry (breakout above 20-day high)
             if current_price > upper_entry:
                 # Calculate stop loss (below 10-day low)
-                stop_loss_price = lower_exit
+                stop_loss_price = max(lower_exit, 0.0001)  # Ensure positive
                 # Take profit: Use channel width as proxy for volatility
                 # Original Turtle Trading uses 2x ATR, but we use 2x channel width as approximation
                 channel_width = upper_entry - lower_entry
@@ -235,11 +235,11 @@ class TurtleTradingStrategy:
             # Check for short entry (breakdown below 20-day low)
             elif current_price < lower_entry:
                 # Calculate stop loss (above 10-day high)
-                stop_loss_price = upper_exit
+                stop_loss_price = max(upper_exit, current_price * 1.1)  # Ensure above entry
                 # Take profit: Use channel width as proxy for volatility
                 channel_width = upper_entry - lower_entry
                 take_profit_multiplier = 2.0
-                take_profit_price = current_price - (channel_width * take_profit_multiplier)
+                take_profit_price = max(current_price - (channel_width * take_profit_multiplier), 0.0001)  # Ensure positive
                 
                 return TurtleTradingSignal(
                     signal=TurtleSignal.SELL_SHORT,
@@ -339,7 +339,7 @@ class TurtleTradingStrategy:
             # Check for long entry (breakout above 55-day high)
             if current_price > upper_entry:
                 # Calculate stop loss (below 20-day low)
-                stop_loss_price = lower_exit
+                stop_loss_price = max(lower_exit, 0.0001)  # Ensure positive
                 # Take profit: Use channel width as proxy for volatility
                 channel_width = upper_entry - lower_entry
                 take_profit_multiplier = 2.0
@@ -365,11 +365,11 @@ class TurtleTradingStrategy:
             # Check for short entry (breakdown below 55-day low)
             elif current_price < lower_entry:
                 # Calculate stop loss (above 20-day high)
-                stop_loss_price = upper_exit
+                stop_loss_price = max(upper_exit, current_price * 1.1)  # Ensure above entry
                 # Take profit: Use channel width as proxy for volatility
                 channel_width = upper_entry - lower_entry
                 take_profit_multiplier = 2.0
-                take_profit_price = current_price - (channel_width * take_profit_multiplier)
+                take_profit_price = max(current_price - (channel_width * take_profit_multiplier), 0.0001)  # Ensure positive
                 
                 return TurtleTradingSignal(
                     signal=TurtleSignal.SELL_SHORT,

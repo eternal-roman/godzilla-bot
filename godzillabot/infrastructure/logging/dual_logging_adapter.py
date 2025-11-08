@@ -1,4 +1,4 @@
-"""Dual logging adapter combining console output with structured logging."""
+"""Simple logging adapter for console output."""
 
 from typing import Dict, Any, Optional
 from datetime import datetime
@@ -8,85 +8,49 @@ from godzillabot.shared.constants import Colors
 
 
 class DualLoggingAdapter:
-    """Dual logging system combining console output with structured logging.
-    
-    Provides both console output for user feedback and structured logging for analysis.
-    """
+    """Simple logging adapter for console output and basic structured logging."""
     
     def __init__(
         self,
         structured_logger: StructuredLogger,
-        console_logger: StructuredLogger,
-        batch_size: int = 100,
-        batch_timeout: float = 0.1
+        console_logger: StructuredLogger
     ):
-        """Initialize dual logging adapter.
+        """Initialize logging adapter.
         
         Args:
-            structured_logger: Logger for background structured data
-            console_logger: Logger for user-facing console output
-            batch_size: Batch size for logging
-            batch_timeout: Timeout for batch processing
+            structured_logger: Logger for structured data
+            console_logger: Logger for console output
         """
         self.structured = structured_logger
         self.console = console_logger
-        
-        self.batch_size = batch_size
-        self.batch_timeout = batch_timeout
-        self._pending_structured_logs = []
     
     def log_cycle_start(self, cycle_number: int) -> None:
-        """Log trading cycle start with visual partitioning."""
-        # Console: Clean user feedback
-        self.console.info("")  # Visual separation
-        self.console.info("=" * 60)  # Top bar
+        """Log trading cycle start."""
+        self.console.info("")
+        self.console.info("=" * 60)
         self.console.info(f"{Colors.SYSTEM}[Cycle {cycle_number}]{Colors.RESET} Starting trading cycle")
-        self.console.info("=" * 60)  # Bottom bar
-        
-        # Background: Structured logging for analysis
-        self._log_structured("cycle_started", {
-            "cycle_number": cycle_number,
-            "timestamp": datetime.now().isoformat()
-        })
+        self.console.info("=" * 60)
+        self.structured.info(f"Cycle {cycle_number} started", cycle_number=cycle_number)
     
     def log_cycle_complete(self, cycle_number: int) -> None:
         """Log trading cycle completion."""
-        # Console: Visual completion
         self.console.info(f"{Colors.SUCCESS}[Cycle {cycle_number}]{Colors.RESET} Trading cycle completed")
         self.console.info("=" * 60)
-        self.console.info("")  # Visual separation
-        
-        # Background: Structured data
-        self._log_structured("cycle_completed", {
-            "cycle_number": cycle_number,
-            "timestamp": datetime.now().isoformat()
-        })
+        self.console.info("")
+        self.structured.info(f"Cycle {cycle_number} completed", cycle_number=cycle_number)
     
     def log_cycle_wait(self, cycle_number: int, wait_seconds: int) -> None:
-        """Log cycle wait period with proper formatting."""
-        # Console: Clean wait message with proper formatting
+        """Log cycle wait period."""
         self.console.info(f"{Colors.SYSTEM}[Cycle {cycle_number}]{Colors.RESET} Next trading cycle in {wait_seconds} seconds...")
-        
-        # Background: Structured logging
-        self._log_structured("cycle_wait_started", {
-            "cycle_number": cycle_number,
-            "wait_seconds": wait_seconds,
-            "timestamp": datetime.now().isoformat()
-        })
+        self.structured.info(f"Cycle {cycle_number} waiting", cycle_number=cycle_number, wait_seconds=wait_seconds)
     
     def log_market_data_fetch(self, pairs: list, success: bool = True) -> None:
-        """Log market data fetch with clean formatting."""
+        """Log market data fetch."""
         if success:
             self.console.info(f"{Colors.INFO}[Market Data]{Colors.RESET} Updated {len(pairs)} pairs")
         else:
             self.console.error(f"{Colors.ERROR}[Market Data]{Colors.RESET} Fetch failed")
-        
-        # Background logging
-        self._log_structured("market_data_fetched", {
-            "pairs": pairs,
-            "success": success,
-            "pair_count": len(pairs)
-        })
+        self.structured.info("Market data fetched", pairs=pairs, success=success)
     
     def log_trade_execution(
         self,
@@ -98,7 +62,6 @@ class DualLoggingAdapter:
         status: str = "executed"
     ) -> None:
         """Log trade execution."""
-        # Console: Clean user feedback
         side_color = Colors.SUCCESS if side.upper() == 'BUY' else Colors.ERROR
         order_tag = f"[{side.upper()} | {order_type}]"
         
@@ -112,20 +75,10 @@ class DualLoggingAdapter:
                 f"{Colors.WARNING}{order_tag}{Colors.RESET} "
                 f"{status} - {volume:.8f} {pair}"
             )
-        
-        # Background: Structured logging for analysis
-        self._log_structured("trade_executed", {
-            "side": side,
-            "pair": pair,
-            "volume": volume,
-            "price": price,
-            "order_type": order_type,
-            "status": status
-        })
+        self.structured.info("Trade executed", side=side, pair=pair, volume=volume, price=price, order_type=order_type, status=status)
     
     def log_portfolio_update(self, total_value: float, pnl: float, positions: int) -> None:
-        """Log portfolio updates with clean formatting."""
-        # Console: Compact portfolio status
+        """Log portfolio updates."""
         pnl_color = Colors.SUCCESS if pnl >= 0 else Colors.ERROR
         pnl_sign = "+" if pnl >= 0 else ""
         
@@ -135,23 +88,13 @@ class DualLoggingAdapter:
             f"P&L: {pnl_color}{pnl_sign}${abs(pnl):,.2f}{Colors.RESET} | "
             f"Positions: {positions}"
         )
-        
-        # Background: Detailed data
-        self._log_structured("portfolio_updated", {
-            "total_value": total_value,
-            "unrealized_pnl": pnl,
-            "position_count": positions
-        })
+        self.structured.info("Portfolio updated", total_value=total_value, unrealized_pnl=pnl, position_count=positions)
     
     def log_analysis_start(self, pair: str) -> None:
-        """Log analysis start with clean formatting."""
-        self.console.info("")  # Add blank line before analysis
+        """Log analysis start."""
+        self.console.info("")
         self.console.info(f"{Colors.INFO}[Analysis]{Colors.RESET} Analyzing market conditions for {pair}...")
-        
-        self._log_structured("analysis_started", {
-            "pair": pair,
-            "timestamp": datetime.now().isoformat()
-        })
+        self.structured.info("Analysis started", pair=pair)
     
     def log_analysis_complete(
         self,
@@ -160,8 +103,7 @@ class DualLoggingAdapter:
         signal: str,
         confidence: float
     ) -> None:
-        """Log analysis completion with visual formatting."""
-        # Console: Clean analysis result display
+        """Log analysis completion."""
         signal_color = Colors.SUCCESS if signal == 'BUY' else Colors.ERROR if signal == 'SELL' else Colors.WARNING
         signal_icon = "▲" if signal == 'BUY' else "▼" if signal == 'SELL' else "━"
         
@@ -170,14 +112,7 @@ class DualLoggingAdapter:
             f"{signal_color}{signal_icon} {signal}{Colors.RESET} "
             f"(Confidence: {confidence:.1%})"
         )
-        
-        # Background: Complete analysis data
-        self._log_structured("analysis_completed", {
-            "pair": pair,
-            "condition": condition,
-            "signal": signal,
-            "confidence": confidence
-        })
+        self.structured.info("Analysis completed", pair=pair, condition=condition, signal=signal, confidence=confidence)
     
     def log_workflow_transition(
         self,
@@ -185,10 +120,9 @@ class DualLoggingAdapter:
         to_state: str,
         reason: str = ""
     ) -> None:
-        """Log workflow state transition with clean formatting and divider bar."""
-        # Console: Clean workflow transition display with divider
-        self.console.info("")  # Visual separation
-        self.console.info("=" * 60)  # Divider bar
+        """Log workflow state transition."""
+        self.console.info("")
+        self.console.info("=" * 60)
         transition_arrow = "→"
         reason_text = f" | {reason}" if reason else ""
         
@@ -196,87 +130,32 @@ class DualLoggingAdapter:
             f"{Colors.INFO}[Workflow]{Colors.RESET} "
             f"{from_state} {transition_arrow} {to_state}{reason_text}"
         )
-        self.console.info("=" * 60)  # Bottom divider bar
-        
-        # Background: Structured workflow data
-        self._log_structured("workflow_transition", {
-            "from_state": from_state,
-            "to_state": to_state,
-            "reason": reason,
-            "timestamp": datetime.now().isoformat()
-        })
+        self.console.info("=" * 60)
+        self.structured.info("Workflow transition", from_state=from_state, to_state=to_state, reason=reason)
     
     def log_error(self, error_type: str, message: str, service: str = "") -> None:
-        """Log errors with clear formatting."""
-        # Console: Clear error display
+        """Log errors."""
         self.console.error(f"{Colors.ERROR}[Error]{Colors.RESET} {message}")
-        
-        # Background: Structured error data
-        self._log_structured("error_occurred", {
-            "error_type": error_type,
-            "message": message,
-            "service": service,
-            "timestamp": datetime.now().isoformat()
-        })
+        self.structured.error("Error occurred", error_type=error_type, message=message, service=service)
     
     def log_system_event(self, event_type: str, message: str, data: Optional[Dict[str, Any]] = None) -> None:
-        """Log system events with clean formatting."""
-        # Console: System status
+        """Log system events."""
         self.console.system(f"{Colors.SYSTEM}[System]{Colors.RESET} {message}")
-        
-        # Background: Complete event data
-        event_data = {
-            "event_type": event_type,
-            "message": message,
-            "timestamp": datetime.now().isoformat()
-        }
+        event_data = {"event_type": event_type, "message": message}
         if data:
             event_data.update(data)
-        
-        self._log_structured("system_event", event_data)
-    
-    def _log_structured(self, event_type: str, data: Dict[str, Any]) -> None:
-        """Log structured data with batching optimization."""
-        # Add to pending batch
-        self._pending_structured_logs.append({
-            "event_type": event_type,
-            "data": data,
-            "timestamp": datetime.now().isoformat()
-        })
-        
-        # Flush batch if full
-        if len(self._pending_structured_logs) >= self.batch_size:
-            self._flush_structured_logs()
-    
-    def _flush_structured_logs(self) -> None:
-        """Flush pending structured logs."""
-        if not self._pending_structured_logs:
-            return
-        
-        # Log all pending entries
-        for log_entry in self._pending_structured_logs:
-            self.structured.info(
-                f"Structured event: {log_entry['event_type']}",
-                **log_entry['data']
-            )
-        
-        # Clear the batch
-        self._pending_structured_logs.clear()
+        self.structured.info("System event", **event_data)
     
     def flush(self) -> None:
         """Flush any pending logs."""
-        self._flush_structured_logs()
+        pass  # No batching, so nothing to flush
 
 
 class ConsoleLogger:
-    """Console logger."""
+    """Console logger wrapper."""
     
     def __init__(self, dual_logger: DualLoggingAdapter):
-        """Initialize console logger.
-        
-        Args:
-            dual_logger: Dual logging adapter
-        """
+        """Initialize console logger."""
         self.dual_logger = dual_logger
         self.logger = dual_logger.console
     
@@ -290,7 +169,6 @@ class ConsoleLogger:
         """Format portfolio display."""
         lines = []
         
-        # Header with exact format
         total_value = portfolio_data.get('total_value', 0)
         cash = portfolio_data.get('cash_balance', 0)
         lines.append(f"PORTFOLIO VALUE: ${total_value:,.2f} (${cash:,.2f} cash)")
@@ -301,7 +179,6 @@ class ConsoleLogger:
             lines.append("HOLDINGS BREAKDOWN:")
             
             for pos in positions:
-                # Main position line - EXACT user format
                 asset = pos.get('asset', '')
                 amount = pos.get('quantity', 0)
                 current_value = pos.get('current_value', 0)
@@ -312,7 +189,6 @@ class ConsoleLogger:
                     f"(${current_value:,.4f} USD @ ${current_price:.4f})"
                 )
                 
-                # Cost basis line
                 cost_basis = pos.get('cost_basis', 0)
                 total_invested = pos.get('total_invested', 0)
                 lines.append(
@@ -320,7 +196,6 @@ class ConsoleLogger:
                     f"Total Invested: ${total_invested:.2f}"
                 )
                 
-                # P&L line with status
                 pnl_pct = pos.get('pnl_percentage', 0)
                 pnl_usd = pos.get('pnl_usd', 0)
                 status = pos.get('status', 'UNKNOWN')
@@ -332,7 +207,6 @@ class ConsoleLogger:
                     f"(${pnl_sign}{pnl_usd:.2f}) {status}"
                 )
         
-        # Total P&L
         total_pnl = portfolio_data.get('total_unrealized_pnl', 0)
         if total_pnl != 0:
             lines.append("")
@@ -347,11 +221,11 @@ class ConsoleLogger:
         self.logger.info("═" * length)
     
     def display_section_header(self, title: str) -> None:
-        """Display section header with formatting."""
+        """Display section header."""
         self.logger.info("")
         self.logger.info(f"{Colors.INFO}[{title}]{Colors.RESET}")
         self.display_separator()
     
     def display_visual_partition(self) -> None:
-        """Display visual partition (blank line)."""
+        """Display visual partition."""
         self.logger.info("")

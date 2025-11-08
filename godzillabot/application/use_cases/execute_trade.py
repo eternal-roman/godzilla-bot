@@ -180,24 +180,25 @@ class ExecuteTradeUseCase:
             if request.limit_price:
                 estimated_cost = float(request.quantity.value) * float(request.limit_price.value)
             else:
-                # For market orders, fetch current market price
-                try:
-                    # Try to get market data from exchange service
-                    if hasattr(self._exchange_service, 'get_market_data'):
-                        market_data = await self._exchange_service.get_market_data(request.pair)
-                        if market_data:
-                            # Use ask price (what we'll pay) for buy orders
-                            current_price = float(market_data.ask.value)
-                        else:
-                            # Fallback: use last price
-                            current_price = float(market_data.last.value) if market_data else 1000
-                    else:
-                        # No market data method, use conservative fallback
-                        current_price = 1000
-                except Exception:
-                    # Final fallback: conservative estimate
-                    current_price = 1000  # Conservative placeholder
+                # For market orders, fetch current market price - REQUIRED, no fallbacks
+                if not hasattr(self._exchange_service, 'get_market_data'):
+                    raise ExecutionError(
+                        f"Cannot validate balance for market order: exchange service does not provide market data"
+                    )
                 
+                market_data = await self._exchange_service.get_market_data(request.pair)
+                if not market_data:
+                    raise ExecutionError(
+                        f"Cannot validate balance: no market data available for {request.pair}"
+                    )
+                
+                # Use ask price (what we'll pay) for buy orders
+                if not market_data.ask:
+                    raise ExecutionError(
+                        f"Cannot validate balance: market data missing ask price for {request.pair}"
+                    )
+                
+                current_price = float(market_data.ask.value)
                 estimated_cost = float(request.quantity.value) * current_price
             
             if available < estimated_cost * 1.02:  # Add 2% buffer for fees
