@@ -396,6 +396,43 @@ class ExecuteTradeUseCase:
                 self._logger.warning(f"No position found for {asset} when selling")
                 return
             
+            # Fetch cost basis from Kraken before selling to ensure accuracy
+            try:
+                # Check if exchange service has cost basis method
+                if hasattr(self._exchange_service, 'get_cost_basis_from_kraken'):
+                    cost_basis_data = await self._exchange_service.get_cost_basis_from_kraken(
+                        asset=asset,
+                        quote_currency=trade.pair.quote
+                    )
+                    
+                    if cost_basis_data:
+                        kraken_avg_price = cost_basis_data['avg_entry_price']
+                        current_avg_price = float(position.entry_price.value)
+                        
+                        # Log cost basis comparison
+                        price_diff = abs(kraken_avg_price - current_avg_price)
+                        price_diff_pct = (price_diff / current_avg_price * 100) if current_avg_price > 0 else 0
+                        
+                        self._logger.info(
+                            f"Cost basis verification for {asset}: "
+                            f"Database: ${current_avg_price:.4f}, "
+                            f"Kraken: ${kraken_avg_price:.4f}, "
+                            f"Difference: {price_diff_pct:.2f}%"
+                        )
+                        
+                        # Update position entry price if Kraken data is more recent/accurate
+                        if cost_basis_data['confidence_score'] > 0.7 and price_diff_pct > 1.0:
+                            self._logger.info(
+                                f"Updating position entry price from Kraken data "
+                                f"(confidence: {cost_basis_data['confidence_score']:.1%}, "
+                                f"difference: {price_diff_pct:.2f}%)"
+                            )
+                            position.entry_price = Price(kraken_avg_price)
+                            await self._position_repo.update(position)
+            except Exception as e:
+                # Don't block sell if cost basis fetch fails
+                self._logger.warning(f"Failed to fetch cost basis from Kraken before sell: {e}")
+            
             # Reduce position
             new_quantity = float(position.quantity.value) - float(trade.quantity.value)
             

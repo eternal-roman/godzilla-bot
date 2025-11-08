@@ -215,47 +215,10 @@ class TurtleTradingStrategy:
                     f"outside entry channels (Lower=${lower_entry:.2f}, Upper=${upper_entry:.2f})"
                 )
             
-            # IMPORTANT: Check exit signals FIRST (they take priority when position exists)
-            # Check for long exit (price below 10-day low)
-            if current_price < lower_exit:
-                return TurtleTradingSignal(
-                    signal=TurtleSignal.EXIT_LONG,
-                    system="System1",
-                    entry_price=None,
-                    stop_loss=None,
-                    take_profit=None,
-                    confidence=0.9,
-                    reasoning=(
-                        f"System 1 Long Exit: Price ${current_price:.2f} broke below "
-                        f"{exit_period}-period low ${lower_exit:.2f} on {timeframe}"
-                    ),
-                    donchian_data={
-                        'entry_channels': entry_channels,
-                        'exit_channels': exit_channels
-                    }
-                )
-            
-            # Check for short exit (price above 10-day high)
-            elif current_price > upper_exit:
-                return TurtleTradingSignal(
-                    signal=TurtleSignal.EXIT_SHORT,
-                    system="System1",
-                    entry_price=None,
-                    stop_loss=None,
-                    take_profit=None,
-                    confidence=0.9,
-                    reasoning=(
-                        f"System 1 Short Exit: Price ${current_price:.2f} broke above "
-                        f"{exit_period}-period high ${upper_exit:.2f} on {timeframe}"
-                    ),
-                    donchian_data={
-                        'entry_channels': entry_channels,
-                        'exit_channels': exit_channels
-                    }
-                )
-            
+            # IMPORTANT: For entry decisions, check entry signals first
+            # Exit signals are handled separately by MonitorPositionsUseCase
             # Check for long entry (breakout above 20-day high)
-            elif current_price > upper_entry:
+            if current_price > upper_entry:
                 # Calculate stop loss (below 10-day low)
                 stop_loss_price = max(lower_exit, 0.0001)  # Ensure positive
                 # Take profit: Use channel width as proxy for volatility
@@ -307,8 +270,8 @@ class TurtleTradingStrategy:
                     }
                 )
             
-            # Check for long exit (price below 10-day low)
-            # Note: Exit signals should only be acted upon if there's an existing position
+            # Check for exit signals (for position monitoring)
+            # These are checked after entry signals to allow entry opportunities
             elif current_price < lower_exit:
                 return TurtleTradingSignal(
                     signal=TurtleSignal.EXIT_LONG,
@@ -327,8 +290,6 @@ class TurtleTradingStrategy:
                     }
                 )
             
-            # Check for short exit (price above 10-day high)
-            # Note: Exit signals should only be acted upon if there's an existing position
             elif current_price > upper_exit:
                 return TurtleTradingSignal(
                     signal=TurtleSignal.EXIT_SHORT,
@@ -395,52 +356,10 @@ class TurtleTradingStrategy:
                     f"outside entry channels (Lower=${lower_entry:.2f}, Upper=${upper_entry:.2f})"
                 )
             
-            # IMPORTANT: Check exit signals FIRST (they take priority when position exists)
-            # Check for long exit (price below 20-day low)
-            # Note: Exit signals should only be acted upon if there's an existing position
-            if current_price < lower_exit:
-                self._logger.info(
-                    f"[Turtle System2] Long Exit Signal: Price ${current_price:.2f} < "
-                    f"Exit Lower ${lower_exit:.2f} (120-period on {timeframe})"
-                )
-                return TurtleTradingSignal(
-                    signal=TurtleSignal.EXIT_LONG,
-                    system="System2",
-                    entry_price=None,
-                    stop_loss=None,
-                    take_profit=None,
-                    confidence=0.9,
-                    reasoning=(
-                        f"System 2 Long Exit: Price ${current_price:.2f} broke below "
-                        f"{exit_period}-period low ${lower_exit:.2f} on {timeframe}"
-                    ),
-                    donchian_data={
-                        'entry_channels': entry_channels,
-                        'exit_channels': exit_channels
-                    }
-                )
-            
-            # Check for short exit (price above 20-day high)
-            elif current_price > upper_exit:
-                return TurtleTradingSignal(
-                    signal=TurtleSignal.EXIT_SHORT,
-                    system="System2",
-                    entry_price=None,
-                    stop_loss=None,
-                    take_profit=None,
-                    confidence=0.9,
-                    reasoning=(
-                        f"System 2 Short Exit: Price ${current_price:.2f} broke above "
-                        f"{exit_period}-period high ${upper_exit:.2f} on {timeframe}"
-                    ),
-                    donchian_data={
-                        'entry_channels': entry_channels,
-                        'exit_channels': exit_channels
-                    }
-                )
-            
+            # IMPORTANT: For entry decisions, check entry signals first
+            # Exit signals are handled separately by MonitorPositionsUseCase
             # Check for long entry (breakout above 55-day high)
-            elif current_price > upper_entry:
+            if current_price > upper_entry:
                 # Calculate stop loss (below 20-day low)
                 stop_loss_price = max(lower_exit, 0.0001)  # Ensure positive
                 # Take profit: Use channel width as proxy for volatility
@@ -491,9 +410,13 @@ class TurtleTradingStrategy:
                     }
                 )
             
-            # Check for long exit (price below 20-day low)
-            # Note: Exit signals should only be acted upon if there's an existing position
+            # Check for exit signals (for position monitoring)
+            # These are checked after entry signals to allow entry opportunities
             elif current_price < lower_exit:
+                self._logger.info(
+                    f"[Turtle System2] Long Exit Signal: Price ${current_price:.2f} < "
+                    f"Exit Lower ${lower_exit:.2f} (120-period on {timeframe})"
+                )
                 return TurtleTradingSignal(
                     signal=TurtleSignal.EXIT_LONG,
                     system="System2",
@@ -511,8 +434,6 @@ class TurtleTradingStrategy:
                     }
                 )
             
-            # Check for short exit (price above 20-day high)
-            # Note: Exit signals should only be acted upon if there's an existing position
             elif current_price > upper_exit:
                 return TurtleTradingSignal(
                     signal=TurtleSignal.EXIT_SHORT,

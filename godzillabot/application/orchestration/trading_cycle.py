@@ -31,6 +31,10 @@ from godzillabot.infrastructure.logging import (
     TradingOutput
 )
 from godzillabot.infrastructure.services.asset_discovery_service import AssetDiscoveryService
+from godzillabot.application.use_cases.evaluate_candidates import (
+    EvaluateCandidatesUseCase,
+    CandidateEvaluationRequest
+)
 from godzillabot.shared.constants import Colors
 from .trading_state import TradingState, TradingStateMachine
 
@@ -78,7 +82,8 @@ class TradingCycleOrchestrator:
         market_data_repo,  # Market data repository
         portfolio_handler: Optional[PortfolioHandler] = None,
         config: Optional[TradingCycleConfig] = None,
-        asset_discovery_service: Optional[AssetDiscoveryService] = None
+        asset_discovery_service: Optional[AssetDiscoveryService] = None,
+        evaluate_candidates_use_case: Optional[EvaluateCandidatesUseCase] = None
     ):
         """Initialize orchestrator.
         
@@ -105,6 +110,7 @@ class TradingCycleOrchestrator:
         self._portfolio_handler = portfolio_handler
         self._config = config or TradingCycleConfig()
         self._asset_discovery_service = asset_discovery_service
+        self._evaluate_candidates = evaluate_candidates_use_case
         
         # Trading output setup
         self._logger = StructuredLogger(__name__)
@@ -578,10 +584,83 @@ class TradingCycleOrchestrator:
             
             # Log summary
             self._log_turtle_signals(decisions)
+            
+            # Check if we have any actionable signals (BUY/SELL with sufficient confidence)
+            actionable_signals = [
+                (pair, data['decision'])
+                for pair, data in decisions.items()
+                if data['decision'].get('action') in ['BUY', 'SELL']
+                and data['decision'].get('confidence', 0.0) >= self._settings.trading.confidence_threshold
+            ]
+            
+            # If no actionable signals, evaluate candidates
+            if not actionable_signals and self._evaluate_candidates:
+                await self._evaluate_candidate_pairs(decisions.keys())
                     
         except Exception as e:
             self._output.error(f"Turtle signal evaluation error: {str(e)}")
             self._state_machine.transition_to(TradingState.ERROR, f"Signal evaluation error: {str(e)}")
+    
+    async def _evaluate_candidate_pairs(self, current_pairs: List[str]) -> None:
+        """Evaluate alternative trading candidates when current pairs lack signals.
+        
+        Only evaluates candidates when:
+        - Current pairs don't have actionable signals
+        - Candidate evaluation is enabled
+        - Respects API rate limits
+        
+        Args:
+            current_pairs: List of current trading pair symbols
+        """
+        try:
+            self._logger.info(
+                f"[Candidate Evaluation] Current pairs ({', '.join(current_pairs)}) "
+                f"lack actionable signals. Evaluating alternative candidates..."
+            )
+            
+            # Create evaluation request
+            request = CandidateEvaluationRequest(
+                exclude_pairs=list(current_pairs),
+                max_candidates=10,  # Evaluate top 10 candidates
+                min_confidence_threshold=self._settings.trading.confidence_threshold
+            )
+            
+            # Evaluate candidates with timeout
+            result = await asyncio.wait_for(
+                self._evaluate_candidates.execute(request),
+                timeout=self._config.analysis_timeout * 2  # Allow more time for batch evaluation
+            )
+            
+            if result.candidates_with_signals > 0:
+                self._output.info("")
+                self._output.info(f"{Colors.INFO}[Candidate Discovery]{Colors.RESET} Found {result.candidates_with_signals} candidates with signals:")
+                
+                # Display top candidates
+                for i, candidate in enumerate(result.top_candidates[:5], 1):  # Show top 5
+                    self._output.info(
+                        f"  {i}. {candidate['pair']}: {candidate['signal']} "
+                        f"(confidence: {candidate['confidence']:.1%}, score: {candidate['score']:.2f})"
+                    )
+                    if candidate.get('reasoning'):
+                        self._output.info(f"     └─ {candidate['reasoning'][:100]}...")
+                
+                self._logger.info(
+                    f"[Candidate Evaluation] Top candidate: {result.top_candidates[0]['pair']} "
+                    f"({result.top_candidates[0]['signal']}, confidence: {result.top_candidates[0]['confidence']:.1%})"
+                )
+            else:
+                self._logger.info(
+                    f"[Candidate Evaluation] No candidates found with signals above "
+                    f"{self._settings.trading.confidence_threshold:.1%} threshold"
+                )
+                
+        except asyncio.TimeoutError:
+            self._logger.warning(
+                f"[Candidate Evaluation] Evaluation timeout (>{self._config.analysis_timeout * 2}s)"
+            )
+        except Exception as e:
+            self._logger.warning(f"[Candidate Evaluation] Failed to evaluate candidates: {e}")
+            # Don't raise - candidate evaluation failure shouldn't stop trading cycle
     
     def _log_turtle_signals(self, decisions: Dict[str, Dict[str, Any]]) -> None:
         """Log Turtle Trading signals for all trading pairs."""

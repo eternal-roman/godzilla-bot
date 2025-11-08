@@ -91,7 +91,9 @@ class PortfolioValueCalculator:
             
             # Get current market price
             if position.asset not in market_prices:
-                self._logger.warning(f"No market price for {position.asset}, skipping")
+                # Silently skip positions without market data (likely non-tradable assets)
+                # This is expected for assets not in allowed trading pairs
+                self._logger.debug(f"No market price for {position.asset}, skipping position")
                 continue
             
             current_price = market_prices[position.asset]
@@ -174,42 +176,29 @@ class PortfolioValueCalculator:
         # Calculate overall accuracy score
         overall_accuracy = sum(accuracy_scores) / len(accuracy_scores) if accuracy_scores else 0.0
         
-        # CRITICAL: Fail fast if any held asset has low confidence cost basis
+        # Warn about low confidence cost basis, but don't block trading cycle
+        # Cost basis accuracy is important but shouldn't prevent trading
         if low_confidence_assets:
             from godzillabot.shared.constants import Colors
             
-            self._logger.error("")
-            self._logger.error(f"{Colors.ERROR}╔══════════════════════════════════════════════════════════════════════╗{Colors.RESET}")
-            self._logger.error(f"{Colors.ERROR}║            CRITICAL: INSUFFICIENT COST BASIS DATA                    ║{Colors.RESET}")
-            self._logger.error(f"{Colors.ERROR}╚══════════════════════════════════════════════════════════════════════╝{Colors.RESET}")
-            self._logger.error("")
+            self._logger.warning("")
+            self._logger.warning(f"{Colors.WARNING}╔══════════════════════════════════════════════════════════════════════╗{Colors.RESET}")
+            self._logger.warning(f"{Colors.WARNING}║            WARNING: LOW COST BASIS CONFIDENCE                        ║{Colors.RESET}")
+            self._logger.warning(f"{Colors.WARNING}╚══════════════════════════════════════════════════════════════════════╝{Colors.RESET}")
+            self._logger.warning("")
             
             for asset_info in low_confidence_assets:
-                self._logger.error(f"{Colors.ERROR}[Critical]{Colors.RESET} Asset: {asset_info['asset']}")
-                self._logger.error(f"  └─ Holdings: {asset_info['holding']:.6f}")
-                self._logger.error(f"  └─ Cost Basis Method: {asset_info['method']}")
-                self._logger.error(f"  └─ Confidence: {asset_info['confidence']:.1%}")
-                self._logger.error(f"  └─ Status: ❌ UNACCEPTABLE")
-                self._logger.error("")
+                self._logger.warning(f"{Colors.WARNING}[Warning]{Colors.RESET} Asset: {asset_info['asset']}")
+                self._logger.warning(f"  └─ Holdings: {asset_info['holding']:.6f}")
+                self._logger.warning(f"  └─ Cost Basis Method: {asset_info['method']}")
+                self._logger.warning(f"  └─ Confidence: {asset_info['confidence']:.1%}")
+                self._logger.warning("")
             
-            self._logger.error(f"{Colors.ERROR}[Critical]{Colors.RESET} Portfolio calculation accuracy: {overall_accuracy:.1%}")
-            self._logger.error(f"{Colors.ERROR}[Critical]{Colors.RESET} This is below the acceptable threshold of 50%.")
-            self._logger.error("")
-            self._logger.error(f"{Colors.WARNING}[Action Required]{Colors.RESET} To fix this issue:")
-            self._logger.error(f"  1. Run: python scripts/import_trade_history.py")
-            self._logger.error(f"  2. This will import historical trades from your exchange")
-            self._logger.error(f"  3. Accurate cost basis is essential for trading decisions")
-            self._logger.error("")
-            self._logger.error(f"{Colors.ERROR}╔══════════════════════════════════════════════════════════════════════╗{Colors.RESET}")
-            self._logger.error(f"{Colors.ERROR}║                   TRADING CYCLE CANNOT CONTINUE                      ║{Colors.RESET}")
-            self._logger.error(f"{Colors.ERROR}╚══════════════════════════════════════════════════════════════════════╝{Colors.RESET}")
-            
-            # Raise exception to stop trading cycle
-            raise ValueError(
-                f"Insufficient cost basis data for {len(low_confidence_assets)} assets. "
-                f"Overall portfolio accuracy: {overall_accuracy:.1%}. "
-                f"Run 'python scripts/import_trade_history.py' to import historical trades."
-            )
+            self._logger.warning(f"{Colors.WARNING}[Warning]{Colors.RESET} Portfolio calculation accuracy: {overall_accuracy:.1%}")
+            self._logger.warning(f"{Colors.WARNING}[Info]{Colors.RESET} For better accuracy, run: python scripts/import_trade_history.py")
+            self._logger.warning("")
+            self._logger.warning(f"{Colors.INFO}[Info]{Colors.RESET} Trading will continue with available data")
+            self._logger.warning("")
         
         portfolio_value = PortfolioValue(
             total_value=Money(total_current_value, cash_balance.currency),

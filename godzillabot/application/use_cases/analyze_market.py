@@ -157,13 +157,19 @@ class AnalyzeMarketUseCase:
         )
     
     def _convert_turtle_signal(self, turtle_signal: TurtleSignal) -> TechnicalSignal:
-        """Convert Turtle Trading signal to TechnicalSignal."""
+        """Convert Turtle Trading signal to TechnicalSignal.
+        
+        For entry decisions, only BUY_LONG and SELL_SHORT are actionable.
+        EXIT_LONG and EXIT_SHORT are handled separately by MonitorPositionsUseCase.
+        """
         if turtle_signal in [TurtleSignal.BUY_LONG]:
             return TechnicalSignal.BUY
         elif turtle_signal in [TurtleSignal.SELL_SHORT]:
             return TechnicalSignal.SELL
         elif turtle_signal in [TurtleSignal.EXIT_LONG, TurtleSignal.EXIT_SHORT]:
-            return TechnicalSignal.SELL  # Exit signals become sell signals
+            # Exit signals should not trigger new trades - they're for closing positions
+            # Return HOLD so trading cycle doesn't act on exit signals
+            return TechnicalSignal.HOLD
         else:
             return TechnicalSignal.HOLD
     

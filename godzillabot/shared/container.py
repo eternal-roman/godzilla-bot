@@ -64,6 +64,8 @@ from godzillabot.application.orchestration.trading_cycle import TradingCycleOrch
 # Turtle Trading Strategy
 from godzillabot.infrastructure.analysis.donchian_service import DonchianChannelsService
 from godzillabot.application.services.turtle_trading_strategy import TurtleTradingStrategy
+from godzillabot.application.services.candidate_discovery_service import CandidateDiscoveryService
+from godzillabot.application.use_cases.evaluate_candidates import EvaluateCandidatesUseCase
 
 
 T = TypeVar('T')
@@ -351,6 +353,24 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     
     container.register_singleton(AnalyzeMarketUseCase, factory=create_analyze_market_use_case)
     
+    # Register Candidate Discovery Service
+    def create_candidate_discovery_service():
+        return CandidateDiscoveryService(
+            max_candidates_per_evaluation=10,
+            evaluation_cache_minutes=60
+        )
+    
+    container.register_singleton(CandidateDiscoveryService, factory=create_candidate_discovery_service)
+    
+    # Register Evaluate Candidates Use Case
+    def create_evaluate_candidates_use_case():
+        return EvaluateCandidatesUseCase(
+            candidate_service=container.get(CandidateDiscoveryService),
+            analyze_market=container.get(AnalyzeMarketUseCase)
+        )
+    
+    container.register_singleton(EvaluateCandidatesUseCase, factory=create_evaluate_candidates_use_case)
+    
     # Register exchange service - ALL modes use real Kraken with API keys
     def create_exchange_service():
         # Validate API keys are available for ALL modes
@@ -567,7 +587,8 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
                 signal_evaluation_interval=trading_constants.signal_evaluation_interval_sec,  # Used for signal evaluation
                 position_monitoring_interval=trading_constants.position_monitoring_interval_sec
             ),
-            asset_discovery_service=container.get(AssetDiscoveryService)
+            asset_discovery_service=container.get(AssetDiscoveryService),
+            evaluate_candidates_use_case=container.get(EvaluateCandidatesUseCase)
         )
     
     container.register_singleton(TradingCycleOrchestrator, factory=create_trading_orchestrator)

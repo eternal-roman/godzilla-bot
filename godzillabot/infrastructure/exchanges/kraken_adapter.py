@@ -589,8 +589,186 @@ class KrakenExchangeAdapter:
                     self._logger.error(f"Failed to fetch trade history: {e}")
                     raise
         
-        # This should never be reached, but just in case
-        raise Exception("Unexpected error in trade history fetch")
+    async def get_cost_basis_from_kraken(
+        self,
+        asset: str,
+        quote_currency: str = 'USD'
+    ) -> Optional[Dict[str, Any]]:
+        """Fetch cost basis from Kraken for a specific asset before selling.
+        
+        Fetches ALL trade history from Kraken using pagination and calculates FIFO cost basis.
+        This ensures accurate P&L calculations before executing sell orders.
+        
+        According to Kraken API documentation:
+        - Max 50 trades per request (requires pagination with 'ofs' parameter)
+        - Trading fees are NOT included in Kraken's cost basis - we must add them manually
+        - Need to fetch ALL buy trades for accurate FIFO calculation
+        
+        Args:
+            asset: Base asset symbol (e.g., 'ADA', 'BTC')
+            quote_currency: Quote currency (default 'USD')
+            
+        Returns:
+            Dictionary with cost basis information:
+            {
+                'avg_entry_price': float,
+                'total_cost_usd': float,
+                'total_quantity': float,
+                'trades_count': int,
+                'confidence_score': float
+            }
+            Returns None if unable to fetch or calculate
+        """
+        self._ensure_initialized()
+        
+        try:
+            # Build symbol for trade history fetch
+            symbol = f"{asset}/{quote_currency}"
+            
+            # Fetch ALL trade history from Kraken using pagination
+            # Kraken returns max 50 trades per request, so we need to paginate
+            all_trades = []
+            offset = 0
+            batch_size = 50  # Kraken's max per request
+            max_iterations = 100  # Safety limit (5000 trades max)
+            
+            self._logger.debug(
+                f"Fetching cost basis trades for {symbol} (pagination enabled)"
+            )
+            
+            for iteration in range(max_iterations):
+                try:
+                    # Fetch batch with pagination
+                    # CCXT's fetch_my_trades accepts params dict for Kraken-specific options
+                    params = {'ofs': offset} if offset > 0 else {}
+                    
+                    batch = await asyncio.wait_for(
+                        self._exchange.fetch_my_trades(
+                            symbol=symbol,
+                            since=None,  # Fetch all trades, not just recent
+                            limit=batch_size,
+                            params=params
+                        ),
+                        timeout=self._timeout
+                    )
+                    
+                    if not batch or len(batch) == 0:
+                        # No more trades
+                        break
+                    
+                    all_trades.extend(batch)
+                    
+                    # If we got fewer than batch_size, we've reached the end
+                    if len(batch) < batch_size:
+                        break
+                    
+                    offset += len(batch)
+                    
+                    # Small delay to respect rate limits
+                    if iteration > 0:
+                        await asyncio.sleep(0.5)
+                        
+                except Exception as e:
+                    self._logger.warning(
+                        f"Error fetching trade batch {iteration} for {symbol}: {e}"
+                    )
+                    # Continue with what we have
+                    break
+            
+            if not all_trades:
+                self._logger.warning(
+                    f"No trade history found for {symbol} - cannot calculate cost basis"
+                )
+                return None
+            
+            # Filter to only buy trades for this asset
+            buy_trades = [
+                t for t in all_trades
+                if t.get('side') == 'buy' and t.get('symbol') == symbol
+            ]
+            
+            if not buy_trades:
+                self._logger.warning(
+                    f"No buy trades found for {symbol} - cannot calculate cost basis"
+                )
+                return None
+            
+            # Calculate FIFO cost basis
+            # Sort by timestamp (oldest first for FIFO)
+            buy_trades.sort(key=lambda x: x.get('timestamp', 0))
+            
+            # Calculate weighted average entry price INCLUDING fees
+            # Kraken does NOT include fees in cost basis, so we must add them
+            total_cost = Decimal('0')
+            total_quantity = Decimal('0')
+            
+            for trade in buy_trades:
+                try:
+                    quantity = Decimal(str(trade.get('amount', 0)))
+                    price = Decimal(str(trade.get('price', 0)))
+                    cost = Decimal(str(trade.get('cost', quantity * price)))
+                    
+                    # Extract fee cost (Kraken format: fee can be dict or number)
+                    fee_cost = Decimal('0')
+                    fee_info = trade.get('fee', {})
+                    if isinstance(fee_info, dict):
+                        fee_cost = Decimal(str(fee_info.get('cost', 0)))
+                    elif isinstance(fee_info, (int, float)):
+                        fee_cost = Decimal(str(fee_info))
+                    
+                    # Include fees in cost basis (Kraken doesn't include them)
+                    total_cost += cost + fee_cost
+                    total_quantity += quantity
+                    
+                except (ValueError, TypeError) as e:
+                    self._logger.warning(
+                        f"Skipping invalid trade in cost basis calculation: {e}"
+                    )
+                    continue
+            
+            if total_quantity == 0:
+                self._logger.warning(
+                    f"Total quantity is zero for {symbol} - cannot calculate cost basis"
+                )
+                return None
+            
+            avg_entry_price = total_cost / total_quantity
+            
+            # Calculate confidence score based on trade count and data quality
+            trades_count = len(buy_trades)
+            confidence_score = min(1.0, trades_count / 10.0)  # Higher confidence with more trades
+            
+            # Check if trades are recent (within last 30 days) - older trades reduce confidence
+            if buy_trades:
+                latest_trade_time = buy_trades[-1].get('timestamp', 0) / 1000  # Convert to seconds
+                if latest_trade_time > 0:
+                    days_old = (time.time() - latest_trade_time) / 86400
+                    if days_old > 30:
+                        confidence_score *= 0.8  # Reduce confidence for old trades
+            
+            self._logger.info(
+                f"{Colors.INFO}[Cost Basis]{Colors.RESET} "
+                f"Fetched from Kraken for {asset}: "
+                f"Avg Entry: ${float(avg_entry_price):.4f}, "
+                f"Total Cost: ${float(total_cost):.2f}, "
+                f"Quantity: {float(total_quantity):.6f}, "
+                f"Trades: {trades_count}, "
+                f"Confidence: {confidence_score:.1%}"
+            )
+            
+            return {
+                'avg_entry_price': float(avg_entry_price),
+                'total_cost_usd': float(total_cost),
+                'total_quantity': float(total_quantity),
+                'trades_count': trades_count,
+                'confidence_score': confidence_score
+            }
+            
+        except Exception as e:
+            self._logger.warning(
+                f"Failed to fetch cost basis from Kraken for {asset}: {e}"
+            )
+            return None
 
 
 @asynccontextmanager
