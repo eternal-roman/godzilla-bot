@@ -52,14 +52,21 @@ class KrakenAssetMapper:
 class KrakenExchangeAdapter:
     """Adapter for Kraken exchange using CCXT with comprehensive resource management."""
     
-    def __init__(self, api_key: str, api_secret: str):
-        """Initialize Kraken adapter."""
+    def __init__(self, api_key: str, api_secret: str, timeout: float = 30.0):
+        """Initialize Kraken adapter.
+        
+        Args:
+            api_key: Kraken API key
+            api_secret: Kraken API secret
+            timeout: Timeout for API calls in seconds (default 30.0)
+        """
         self._api_key = api_key
         self._logger = StructuredLogger(__name__)  # Initialize logger first
         self._api_secret = self._fix_base64_padding(api_secret)  # Fix padding
         self._exchange = None
         self._initialized = False
         self._closed = False
+        self._timeout = timeout  # API call timeout
         
         # Suppress Kraken close warnings during cleanup
         self._suppress_warnings = True
@@ -141,8 +148,14 @@ class KrakenExchangeAdapter:
                 }
             })
             
-            await self._exchange.load_markets()
-            await self._exchange.fetch_balance()
+            await asyncio.wait_for(
+                self._exchange.load_markets(),
+                timeout=self._timeout
+            )
+            await asyncio.wait_for(
+                self._exchange.fetch_balance(),
+                timeout=self._timeout
+            )
             self._initialized = True
         except Exception as e:
             self._logger.error(f"{Colors.ERROR}[Exchange]{Colors.RESET} Failed to initialize Kraken: {e}")
@@ -214,7 +227,10 @@ class KrakenExchangeAdapter:
                 if attempt > 0:
                     await asyncio.sleep(retry_delay * attempt)
                 
-                balances = await self._exchange.fetch_balance()
+                balances = await asyncio.wait_for(
+                    self._exchange.fetch_balance(),
+                    timeout=self._timeout
+                )
                 result = {}
                 
                 # Use the 'total' field which contains the actual balances
@@ -275,7 +291,10 @@ class KrakenExchangeAdapter:
             
             # Debug logging for troubleshooting
             self._logger.debug(f"Fetching ticker for {symbol}")
-            ticker = await self._exchange.fetch_ticker(symbol)
+            ticker = await asyncio.wait_for(
+                self._exchange.fetch_ticker(symbol),
+                timeout=self._timeout
+            )
             
             # Validate required fields exist and are not None
             if not ticker:
@@ -343,13 +362,16 @@ class KrakenExchangeAdapter:
             if kraken_params.get('validate'):
                 kraken_params['dry_run'] = kraken_params.pop('validate')
             
-            order = await self._exchange.create_order(
-                symbol=symbol,
-                type=type if type not in ['stop_loss', 'take_profit'] else 'limit',
-                side=side,
-                amount=amount,
-                price=price,
-                params=kraken_params
+            order = await asyncio.wait_for(
+                self._exchange.create_order(
+                    symbol=symbol,
+                    type=type if type not in ['stop_loss', 'take_profit'] else 'limit',
+                    side=side,
+                    amount=amount,
+                    price=price,
+                    params=kraken_params
+                ),
+                timeout=self._timeout
             )
             
             self._logger.info(
@@ -367,7 +389,10 @@ class KrakenExchangeAdapter:
         """Cancel an order."""
         self._ensure_initialized()
         try:
-            await self._exchange.cancel_order(order_id, symbol)
+            await asyncio.wait_for(
+                self._exchange.cancel_order(order_id, symbol),
+                timeout=self._timeout
+            )
             self._logger.info(f"{Colors.INFO}[Order]{Colors.RESET} Order {order_id} cancelled")
             return True
         except Exception as e:
@@ -378,7 +403,10 @@ class KrakenExchangeAdapter:
         """Get order status."""
         self._ensure_initialized()
         try:
-            order = await self._exchange.fetch_order(order_id, symbol)
+            order = await asyncio.wait_for(
+                self._exchange.fetch_order(order_id, symbol),
+                timeout=self._timeout
+            )
             return order
         except Exception as e:
             self._logger.error(f"Failed to fetch order {order_id}: {e}")
@@ -388,7 +416,10 @@ class KrakenExchangeAdapter:
         """Get open orders."""
         self._ensure_initialized()
         try:
-            orders = await self._exchange.fetch_open_orders(symbol)
+            orders = await asyncio.wait_for(
+                self._exchange.fetch_open_orders(symbol),
+                timeout=self._timeout
+            )
             return orders
         except Exception as e:
             self._logger.error(f"Failed to fetch open orders: {e}")
@@ -439,12 +470,15 @@ class KrakenExchangeAdapter:
                 if attempt > 0:
                     await asyncio.sleep(retry_delay * attempt)
                 
-                # Fetch OHLCV data using CCXT
-                ohlcv = await self._exchange.fetch_ohlcv(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    since=since,
-                    limit=limit or 100
+                # Fetch OHLCV data using CCXT with timeout
+                ohlcv = await asyncio.wait_for(
+                    self._exchange.fetch_ohlcv(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        since=since,
+                        limit=limit or 100
+                    ),
+                    timeout=self._timeout
                 )
                 
                 self._logger.debug(
@@ -497,8 +531,11 @@ class KrakenExchangeAdapter:
                 if attempt > 0:
                     await asyncio.sleep(retry_delay * attempt)
                 
-                # Fetch trades from Kraken
-                trades = await self._exchange.fetch_my_trades(symbol, since, limit)
+                # Fetch trades from Kraken with timeout
+                trades = await asyncio.wait_for(
+                    self._exchange.fetch_my_trades(symbol, since, limit),
+                    timeout=self._timeout
+                )
                 
                 # Convert Kraken asset names to standard format
                 standardized_trades = []

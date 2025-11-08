@@ -20,7 +20,7 @@ from godzillabot.infrastructure.persistence.sqlite.database import Database
 from godzillabot.infrastructure.logging import (
     setup_logging, 
     StructuredLogger, 
-    DualLoggingAdapter
+    TradingOutput
 )
 from godzillabot.infrastructure.validation.calculation_validator import CalculationValidator
 from godzillabot.infrastructure.services.asset_discovery_service import AssetDiscoveryService
@@ -284,12 +284,11 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     container.register_singleton(Database, factory=create_database)
     
     # Register logging infrastructure
-    def create_dual_logger():
-        structured_logger = StructuredLogger("godzillabot.structured")
+    def create_trading_output():
         console_logger = StructuredLogger("godzillabot.console")
-        return DualLoggingAdapter(structured_logger, console_logger)
+        return TradingOutput(console_logger)
     
-    container.register_singleton(DualLoggingAdapter, factory=create_dual_logger)
+    container.register_singleton(TradingOutput, factory=create_trading_output)
     
     # Register repositories
     container.register_singleton(TradeRepository, SQLiteTradeRepository)
@@ -362,7 +361,11 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             raise ValueError(f"Kraken API credentials required for {mode} mode. All modes use real market data.")
         
         # Create real Kraken adapter
-        real_exchange = KrakenExchangeAdapter(api_key, api_secret)
+        real_exchange = KrakenExchangeAdapter(
+            api_key, 
+            api_secret,
+            timeout=settings.exchange.timeout
+        )
         
         if mode == "live":
             # Live trading with real money
@@ -594,7 +597,7 @@ def validate_container_integration(container: DIContainer) -> Dict[str, Any]:
         KrakenFeeService,
         TradingLedger,
         CalculationValidator,
-        DualLoggingAdapter,
+        TradingOutput,
         DonchianChannelsService,
         TurtleTradingStrategy
     ]
@@ -615,7 +618,7 @@ def validate_container_integration(container: DIContainer) -> Dict[str, Any]:
         'turtle_trading': 'TurtleTradingStrategy' not in [s.__name__ for s in validation_results['missing_services']],
         'ai_learning': 'AIDecisionTracker' not in [s.__name__ for s in validation_results['missing_services']],
         'balance_management': 'TradingLedger' not in [s.__name__ for s in validation_results['missing_services']],
-        'dual_logging': 'DualLoggingAdapter' not in [s.__name__ for s in validation_results['missing_services']],
+        'trading_output': 'TradingOutput' not in [s.__name__ for s in validation_results['missing_services']],
         'validation_framework': 'CalculationValidator' not in [s.__name__ for s in validation_results['missing_services']]
     }
     
@@ -671,9 +674,8 @@ def register_integrated_services(container: DIContainer) -> None:
     # Asset discovery service already registered in main container setup
     
     # Register dual logging
-    def create_dual_logger():
-        structured_logger = StructuredLogger("godzillabot.structured")
+    def create_trading_output():
         console_logger = StructuredLogger("godzillabot.console")
-        return DualLoggingAdapter(structured_logger, console_logger)
+        return TradingOutput(console_logger)
     
-    container.register_singleton(DualLoggingAdapter, factory=create_dual_logger)
+    container.register_singleton(TradingOutput, factory=create_trading_output)

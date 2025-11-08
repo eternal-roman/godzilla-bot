@@ -28,8 +28,7 @@ from godzillabot.infrastructure.messaging.event_bus import AsyncEventBus
 from godzillabot.infrastructure.logging import (
     StructuredLogger, 
     LogContext, 
-    DualLoggingAdapter, 
-    ConsoleLogger
+    TradingOutput
 )
 from godzillabot.infrastructure.services.asset_discovery_service import AssetDiscoveryService
 from godzillabot.shared.constants import Colors
@@ -44,6 +43,11 @@ class TradingCycleConfig:
     position_monitoring_interval: int = 300  # 5 minutes - check positions frequently
     max_consecutive_errors: int = 5
     error_cooldown_seconds: int = 300  # 5 minutes
+    # Timeout configurations (seconds)
+    exchange_timeout: float = 30.0  # Exchange API calls
+    database_timeout: float = 10.0  # Database operations
+    analysis_timeout: float = 60.0  # Market analysis operations
+    trade_execution_timeout: float = 30.0  # Trade execution
 
 
 @dataclass
@@ -102,21 +106,13 @@ class TradingCycleOrchestrator:
         self._config = config or TradingCycleConfig()
         self._asset_discovery_service = asset_discovery_service
         
-        # Dual logging setup
-        self._structured_logger = StructuredLogger(__name__ + ".structured")
-        self._console_logger = StructuredLogger(__name__ + ".console")
-        self._dual_logger = DualLoggingAdapter(
-            structured_logger=self._structured_logger,
-            console_logger=self._console_logger
-        )
-        self._console_logger_helper = ConsoleLogger(self._dual_logger)
-        
-        # Initialize state machine with dual logger
-        self._state_machine = TradingStateMachine(dual_logger=self._dual_logger)
-        self._context = TradingContext(cycle_number=0, start_time=datetime.now())
-        
-        # Standard logger for system messages
+        # Trading output setup
         self._logger = StructuredLogger(__name__)
+        self._output = TradingOutput(StructuredLogger(__name__ + ".console"))
+        
+        # Initialize state machine with trading output
+        self._state_machine = TradingStateMachine(trading_output=self._output)
+        self._context = TradingContext(cycle_number=0, start_time=datetime.now())
         
         self._running = False
         self._cycle_task: Optional[asyncio.Task] = None
@@ -149,10 +145,7 @@ class TradingCycleOrchestrator:
         self._running = False
         
         # Shutdown message
-        self._dual_logger.log_system_event(
-            "trading_cycle_shutdown",
-            "Shutting down trading cycle"
-        )
+        self._output.system("Shutting down trading cycle")
         
         if self._cycle_task and not self._cycle_task.done():
             self._cycle_task.cancel()
@@ -164,7 +157,7 @@ class TradingCycleOrchestrator:
                 pass  # Expected
         
         # Flush any pending logs
-        self._dual_logger.flush()
+        # No flush needed
     
     async def _run_cycle(self) -> None:
         """Trading cycle with visual interface."""
@@ -175,21 +168,21 @@ class TradingCycleOrchestrator:
                 
                 with LogContext(cycle=self._context.cycle_number):
                     # Cycle start with visual formatting
-                    self._dual_logger.log_cycle_start(self._context.cycle_number)
+                    self._output.cycle_start(self._context.cycle_number)
                     
                     # Execute cycle steps - start with fetching market data
                     self._state_machine.transition_to(TradingState.FETCHING_MARKET_DATA, "Fetching market data")
                     await self._fetch_market_data()
                     
                     # Visual partition between activities
-                    self._dual_logger.console.info("")
+                    self._output.info("")
                     
                     if self._should_analyze_market():
                         self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Analyzing market")
                         await self._analyze_markets()
                         
                         # Visual partition
-                        self._dual_logger.console.info("")
+                        self._output.info("")
                         
                         # Evaluate Turtle Trading signals from market analysis
                         self._state_machine.transition_to(TradingState.EVALUATING_SIGNALS, "Evaluating Turtle Trading signals")
@@ -199,7 +192,7 @@ class TradingCycleOrchestrator:
                         await self._evaluate_and_execute()
                         
                         # Visual partition before position monitoring
-                        self._dual_logger.console.info("")
+                        self._output.info("")
                         
                     # State transition to MONITORING_POSITIONS handled by _evaluate_and_execute or error handlers
                     # Only transition if not already in MONITORING_POSITIONS state
@@ -208,7 +201,7 @@ class TradingCycleOrchestrator:
                     await self._monitor_positions()
                     
                     # Cycle completion
-                    self._dual_logger.log_cycle_complete(self._context.cycle_number)
+                    self._output.cycle_complete(self._context.cycle_number)
                     
                     # Reset error count on successful cycle
                     self._context.consecutive_errors = 0
@@ -235,38 +228,50 @@ class TradingCycleOrchestrator:
             market_data = {}
             for pair in pairs:
                 try:
-                    # Fetch current ticker data
-                    data = await self._exchange_service.get_market_data(pair)
+                    # Fetch current ticker data with timeout
+                    data = await asyncio.wait_for(
+                        self._exchange_service.get_market_data(pair),
+                        timeout=self._config.exchange_timeout
+                    )
                     if data:
-                        # Store in repository
-                        await self._market_data_repo.save(data)
+                        # Store in repository with timeout
+                        await asyncio.wait_for(
+                            self._market_data_repo.save(data),
+                            timeout=self._config.database_timeout
+                        )
                         market_data[str(pair)] = data
                     
-                    # Proactively fetch OHLCV data for 4h and 1d timeframes
-                    # This ensures we have historical candles for Donchian Channels
-                    await self._fetch_ohlcv_data(pair, ['4h', '1d'])
+                    # Proactively fetch OHLCV data for 4h and 1d timeframes with timeout
+                    await asyncio.wait_for(
+                        self._fetch_ohlcv_data(pair, ['4h', '1d']),
+                        timeout=self._config.exchange_timeout * 2  # OHLCV can take longer
+                    )
                     
+                except asyncio.TimeoutError:
+                    self._logger.warning(f"Timeout fetching data for {pair} (>{self._config.exchange_timeout}s)")
+                    continue
                 except Exception as e:
                     self._logger.warning(f"Failed to fetch data for {pair}: {e}")
             
             if market_data:
                 # Success logging with details
-                self._dual_logger.log_market_data_fetch(list(market_data.keys()), True)
+                self._output.market_data(list(market_data.keys()))
                 
                 # Show price summary
                 for pair_str, data in market_data.items():
-                    self._dual_logger.console.info(
-                        f"  └─ {pair_str}: ${data.last.value:,.8f} "
-                        f"(Spread: {data.calculate_spread_percentage().value:.3f}%)"
+                    self._output.market_price(
+                        pair_str,
+                        float(data.last.value),
+                        float(data.calculate_spread_percentage().value)
                     )
                 
                 # Market data fetched successfully - state transition handled by main cycle
             else:
-                self._dual_logger.log_market_data_fetch([], False)
+                self._output.market_data([])
                 self._state_machine.transition_to(TradingState.ERROR, "Market data fetch failed")
                 
         except Exception as e:
-            self._dual_logger.log_error("market_data_fetch", str(e), "market_data")
+            self._output.error(f"Market data fetch error: {str(e)}")
             self._state_machine.transition_to(TradingState.ERROR, f"Market data fetch error: {str(e)}")
             raise
     
@@ -282,20 +287,27 @@ class TradingCycleOrchestrator:
             
             for timeframe in timeframes:
                 try:
-                    # Fetch OHLCV data from exchange
+                    # Fetch OHLCV data from exchange with timeout
+                    raw_ohlcv = None
                     if hasattr(self._exchange_service, 'fetch_ohlcv'):
-                        raw_ohlcv = await self._exchange_service.fetch_ohlcv(
-                            symbol,
-                            timeframe,
-                            limit=400  # Fetch enough for 55-day periods (330 candles for 4h, 55 for 1d)
+                        raw_ohlcv = await asyncio.wait_for(
+                            self._exchange_service.fetch_ohlcv(
+                                symbol,
+                                timeframe,
+                                limit=400  # Fetch enough for 55-day periods (330 candles for 4h, 55 for 1d)
+                            ),
+                            timeout=self._config.exchange_timeout
                         )
                     elif hasattr(self._exchange_service, '_exchange'):
                         ccxt_exchange = self._exchange_service._exchange
                         if ccxt_exchange:
-                            raw_ohlcv = await ccxt_exchange.fetch_ohlcv(
-                                symbol,
-                                timeframe,
-                                limit=400
+                            raw_ohlcv = await asyncio.wait_for(
+                                ccxt_exchange.fetch_ohlcv(
+                                    symbol,
+                                    timeframe,
+                                    limit=400
+                                ),
+                                timeout=self._config.exchange_timeout
                             )
                         else:
                             continue
@@ -315,12 +327,18 @@ class TradingCycleOrchestrator:
                                 'volume': float(candle[5])
                             })
                         
-                        # Save to database
-                        await self._market_data_repo.save_ohlcv(pair, timeframe, ohlcv_data)
+                        # Save to database with timeout
+                        await asyncio.wait_for(
+                            self._market_data_repo.save_ohlcv(pair, timeframe, ohlcv_data),
+                            timeout=self._config.database_timeout
+                        )
                         self._logger.debug(
                             f"[OHLCV] Saved {len(ohlcv_data)} {timeframe} candles for {pair}"
                         )
                         
+                except asyncio.TimeoutError:
+                    self._logger.warning(f"Timeout fetching {timeframe} OHLCV for {pair} (>{self._config.exchange_timeout}s)")
+                    continue
                 except Exception as e:
                     self._logger.warning(f"Failed to fetch {timeframe} OHLCV for {pair}: {e}")
                     # Continue with other timeframes
@@ -336,8 +354,11 @@ class TradingCycleOrchestrator:
             return
         
         try:
-            # Get portfolio status to discover assets
-            portfolio_status = await self._get_portfolio_status()
+            # Get portfolio status to discover assets with timeout
+            portfolio_status = await asyncio.wait_for(
+                self._get_portfolio_status(),
+                timeout=self._config.database_timeout
+            )
             if not portfolio_status:
                 return
             
@@ -362,7 +383,7 @@ class TradingCycleOrchestrator:
                 config_loader = ConfigLoader()
                 self._settings = config_loader.load_from_file('config.json')
                 
-                self._dual_logger.console.info(
+                self._output.info(
                     f"{Colors.SUCCESS}[Asset Discovery]{Colors.RESET} "
                     f"Added {len(newly_added_pairs)} new trading pairs: {', '.join(newly_added_pairs)}"
                 )
@@ -379,7 +400,7 @@ class TradingCycleOrchestrator:
             
             for pair in pairs:
                 # Analysis start logging
-                self._dual_logger.log_analysis_start(str(pair))
+                self._output.analysis_start(str(pair))
                 
                 request = MarketAnalysisRequest(
                     pair=pair,
@@ -387,17 +408,18 @@ class TradingCycleOrchestrator:
                 )
                 
                 try:
-                    result = await self._analyze_market.execute(request)
+                    result = await asyncio.wait_for(
+                        self._analyze_market.execute(request),
+                        timeout=self._config.analysis_timeout
+                    )
                     analysis_results[str(pair)] = result
                     
                     # Analysis completion logging
-                    self._dual_logger.log_analysis_complete(
-                        str(pair),
-                        result.condition.value,
-                        result.signal.value,
-                        result.confidence
-                    )
+                    self._output.analysis_result(str(pair), result.condition.value, result.signal.value, result.confidence)
                     
+                except asyncio.TimeoutError:
+                    self._logger.warning(f"Analysis timeout for {pair} (>{self._config.analysis_timeout}s)")
+                    continue
                 except ValueError as e:
                     # Donchian Channel calculation errors - log and continue
                     self._logger.warning(f"Analysis failed for {pair} (insufficient data?): {e}")
@@ -418,7 +440,7 @@ class TradingCycleOrchestrator:
                 pass
                 
         except Exception as e:
-            self._dual_logger.log_error("market_analysis", str(e), "analysis")
+            self._output.error(f"Market analysis error: {str(e)}")
             self._state_machine.transition_to(TradingState.ERROR, f"Market analysis error: {str(e)}")
     
     async def _evaluate_turtle_signals(self) -> None:
@@ -471,7 +493,7 @@ class TradingCycleOrchestrator:
             self._log_turtle_signals(decisions)
                     
         except Exception as e:
-            self._dual_logger.log_error("turtle_signal_evaluation", str(e), "turtle_trading")
+            self._output.error(f"Turtle signal evaluation error: {str(e)}")
             self._state_machine.transition_to(TradingState.ERROR, f"Signal evaluation error: {str(e)}")
     
     def _log_turtle_signals(self, decisions: Dict[str, Dict[str, Any]]) -> None:
@@ -485,34 +507,25 @@ class TradingCycleOrchestrator:
             reasoning = decision.get('reasoning', 'No reasoning provided')
             turtle_system = decision.get('turtle_system', 'Unknown')
             
-            # Get action color
-            action_color = Colors.SUCCESS if action == 'BUY' else Colors.ERROR if action == 'SELL' else Colors.WARNING
-            
-            # Main decision line
-            self._dual_logger.console.info(
-                f"{action_color}[{action}]{Colors.RESET} Action: {action} | Confidence: {confidence:.1%} | System: {turtle_system}"
-            )
-            self._dual_logger.console.info(f"  └─ Target: {pair_symbol}")
-            
-            # Display reasoning
+            # Use signal() method for consistent formatting
             clean_reasoning = ' '.join(str(reasoning).strip().split())
-            self._dual_logger.console.info(f"  └─ Reasoning: {clean_reasoning}")
+            self._output.signal(action, pair_symbol, confidence, turtle_system, clean_reasoning)
             
             # Add visual separation between pairs
             if list(decisions.keys()).index(pair_symbol) < len(decisions) - 1:
-                self._dual_logger.console.info("")
+                self._output.info("")
     
     def _display_full_reasoning(self, reasoning: str) -> None:
         """Display reasoning with clean formatting."""
         if not reasoning or reasoning is None:
-            self._dual_logger.console.info("  └─ Reasoning: No reasoning provided")
+            self._output.info("  └─ Reasoning: No reasoning provided")
             return
         
         # Clean up the reasoning text - remove extra whitespace and newlines
         clean_reasoning = ' '.join(str(reasoning).strip().split())
         
         # Display as a single clean line
-        self._dual_logger.console.info(f"  └─ Reasoning: {clean_reasoning}")
+        self._output.info(f"  └─ Reasoning: {clean_reasoning}")
     
     async def _evaluate_and_execute(self) -> None:
         """Trade evaluation and execution for all trading pairs."""
@@ -539,7 +552,7 @@ class TradingCycleOrchestrator:
                     
                     # Check confidence threshold for this pair
                     if confidence < self._settings.trading.confidence_threshold:
-                        self._dual_logger.console.info(
+                        self._output.info(
                             f"{Colors.WARNING}[Decision]{Colors.RESET} "
                             f"{pair_symbol}: Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
                         )
@@ -548,8 +561,14 @@ class TradingCycleOrchestrator:
                     # Execute trade if action is BUY or SELL
                     if action in ['BUY', 'SELL']:
                         try:
-                            await self._execute_trade(decision)
+                            await asyncio.wait_for(
+                                self._execute_trade(decision),
+                                timeout=self._config.trade_execution_timeout
+                            )
                             executed_any = True
+                        except asyncio.TimeoutError:
+                            self._logger.error(f"Trade execution timeout for {pair_symbol} (>{self._config.trade_execution_timeout}s)")
+                            continue
                         except Exception as trade_error:
                             self._logger.error(f"Failed to execute trade for {pair_symbol}: {trade_error}")
                             continue
@@ -565,7 +584,7 @@ class TradingCycleOrchestrator:
                 
                 # Check confidence threshold
                 if confidence < self._settings.trading.confidence_threshold:
-                    self._dual_logger.console.info(
+                    self._output.info(
                         f"{Colors.WARNING}[Decision]{Colors.RESET} "
                         f"Confidence {confidence:.1%} below threshold {self._settings.trading.confidence_threshold:.1%} - HOLDING"
                     )
@@ -574,12 +593,15 @@ class TradingCycleOrchestrator:
                 
                 # Execute trade if action is BUY or SELL
                 if action in ['BUY', 'SELL']:
-                    await self._execute_trade(decision)
+                    await asyncio.wait_for(
+                        self._execute_trade(decision),
+                        timeout=self._config.trade_execution_timeout
+                    )
                 
                 self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Evaluation complete")
             
         except Exception as e:
-            self._dual_logger.log_error("trade_execution", str(e), "trading")
+            self._output.error(f"Trade execution error: {str(e)}")
             self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, f"Execution error: {str(e)}")
     
     async def _execute_trade(self, decision: Dict[str, Any]) -> None:
@@ -591,16 +613,22 @@ class TradingCycleOrchestrator:
             
             if not quantity:
                 # Calculate position size based on portfolio
-                portfolio_status = await self._get_portfolio_status()
+                portfolio_status = await asyncio.wait_for(
+                    self._get_portfolio_status(),
+                    timeout=self._config.database_timeout
+                )
                 available_cash = float(portfolio_status.cash_balance.amount)
                 
                 # Use max_position_size from config (default 0.1 = 10%)
                 max_position_pct = self._settings.risk.max_position_size
                 position_value = available_cash * max_position_pct
                 
-                # Get current price for quantity calculation
+                # Get current price for quantity calculation with timeout
                 pair = TradingPair.from_symbol(pair_str)
-                market_data = await self._market_data_repo.get_latest(pair)
+                market_data = await asyncio.wait_for(
+                    self._market_data_repo.get_latest(pair),
+                    timeout=self._config.database_timeout
+                )
                 if market_data:
                     price = float(market_data.last.value)
                     quantity = position_value / price
@@ -654,38 +682,29 @@ class TradingCycleOrchestrator:
                     self._logger.warning(f"Trade executed but no execution price available for {pair_str}")
                     executed_price = decision.get('entry') or 0.0
                 
-                self._dual_logger.log_trade_execution(
-                    side=action,
-                    pair=pair_str,
-                    volume=quantity_float,
-                    price=executed_price,
-                    order_type='MARKET',
-                    status='executed'
+                self._output.trade(action, pair_str, quantity_float, executed_price, 'MARKET', 'executed'
                 )
             else:
                 # Failed trade - use attempted entry price if available, otherwise None
                 attempted_price = decision.get('entry')
-                self._dual_logger.log_trade_execution(
-                    side=action,
-                    pair=pair_str,
-                    volume=quantity_float,
-                    price=attempted_price if attempted_price else 0.0,
-                    order_type='MARKET',
-                    status='failed'
+                self._output.trade(action, pair_str, quantity_float, attempted_price if attempted_price else 0.0, 'MARKET', 'failed'
                 )
                 
         except Exception as e:
-            self._dual_logger.log_error("trade_execution", str(e), "trading")
+            self._output.error(f"Trade execution error: {str(e)}")
     
     async def _monitor_positions(self) -> None:
         """Position monitoring with visual display."""
         try:
-            # Get portfolio status
-            portfolio_status = await self._get_portfolio_status()
+            # Get portfolio status with timeout
+            portfolio_status = await asyncio.wait_for(
+                self._get_portfolio_status(),
+                timeout=self._config.database_timeout
+            )
             
             if portfolio_status:
                 # Portfolio logging
-                self._dual_logger.log_portfolio_update(
+                self._output.portfolio(
                     total_value=float(portfolio_status.total_value.amount),
                     pnl=float(portfolio_status.total_unrealized_pnl.amount),
                     positions=len(portfolio_status.positions)
@@ -695,29 +714,40 @@ class TradingCycleOrchestrator:
                 if portfolio_status.positions:
                     self._display_portfolio(portfolio_status)
                     
-                    # Call the position monitoring use case for alerts
+                    # Call the position monitoring use case for alerts with timeout
                     from godzillabot.application.use_cases.monitor_positions import PositionMonitoringRequest
                     request = PositionMonitoringRequest()
-                    alerts = await self._monitor_positions_use_case.execute(request)
+                    alerts = await asyncio.wait_for(
+                        self._monitor_positions_use_case.execute(request),
+                        timeout=self._config.analysis_timeout
+                    )
                     
                     # Handle any alerts - close positions if needed
                     for alert in alerts:
                         if alert.recommended_action == "CLOSE":
-                            self._dual_logger.console.warning(
+                            self._output.warning(
                                 f"{Colors.WARNING}[Position Alert]{Colors.RESET} {alert.message}"
                             )
-                            # Close the position
+                            # Close the position with timeout
                             try:
-                                await self._close_position_for_alert(alert)
+                                await asyncio.wait_for(
+                                    self._close_position_for_alert(alert),
+                                    timeout=self._config.trade_execution_timeout
+                                )
+                            except asyncio.TimeoutError:
+                                self._logger.error(f"Timeout closing position for alert: {alert.asset}")
                             except Exception as close_error:
                                 self._logger.error(f"Failed to close position for alert: {close_error}")
                         else:
-                            self._dual_logger.console.info(f"{Colors.INFO}[Position Alert]{Colors.RESET} {alert.message}")
+                            self._output.info(f"{Colors.INFO}[Position Alert]{Colors.RESET} {alert.message}")
             
             self._state_machine.transition_to(TradingState.IDLE, "Monitoring complete")
             
+        except asyncio.TimeoutError:
+            self._output.error(f"Position monitoring timeout (>{self._config.database_timeout}s)")
+            self._state_machine.transition_to(TradingState.IDLE, "Monitoring timeout")
         except Exception as e:
-            self._dual_logger.log_error("position_monitoring", str(e), "monitoring")
+            self._output.error(f"Position monitoring error: {str(e)}")
             self._state_machine.transition_to(TradingState.IDLE, f"Monitoring error: {str(e)}")
     
     def _display_portfolio(self, portfolio_status) -> None:
@@ -726,11 +756,12 @@ class TradingCycleOrchestrator:
         formatted_display = portfolio_status.format_for_display()
         
         # Display with visual partitioning
-        self._dual_logger.console.info("")
-        self._console_logger_helper.display_section_header("CURRENT PORTFOLIO")
-        self._dual_logger.console.info(formatted_display)
-        self._console_logger_helper.display_separator()
-        self._dual_logger.console.info("")
+        self._output.info("")
+        self._output.info("[CURRENT PORTFOLIO]")
+        self._output.info("=" * 60)
+        self._output.info(formatted_display)
+        self._output.info("=" * 60)
+        self._output.info("")
     
     async def _get_portfolio_status(self):
         """Get portfolio status with accurate cost basis."""
@@ -740,7 +771,10 @@ class TradingCycleOrchestrator:
                 include_closed_positions=False,
                 base_currency="USD"
             )
-            return await self._portfolio_handler.handle(query)
+            return await asyncio.wait_for(
+                self._portfolio_handler.handle(query),
+                timeout=self._config.database_timeout
+            )
         else:
             # Fallback to regular portfolio status
             from godzillabot.application.queries.portfolio_status import PortfolioQuery
@@ -748,22 +782,20 @@ class TradingCycleOrchestrator:
                 include_closed_positions=False,
                 base_currency="USD"
             )
-            return await self._query_bus.execute(query)
+            return await asyncio.wait_for(
+                self._query_bus.execute(query),
+                timeout=self._config.database_timeout
+            )
     
     async def _handle_cycle_error(self, error: Exception) -> None:
         """Error handling with visual feedback."""
         self._context.consecutive_errors += 1
         
         # Error logging
-        self._dual_logger.log_error(
-            error_type=type(error).__name__,
-            message=str(error),
-            service="trading_cycle"
-        )
+        self._output.error(f"Cycle error ({type(error).__name__}): {str(error)}")
         
         if self._context.consecutive_errors >= self._config.max_consecutive_errors:
-            self._dual_logger.log_system_event(
-                "max_errors_reached",
+            self._output.system(
                 f"Maximum consecutive errors ({self._config.max_consecutive_errors}) reached. Entering cooldown."
             )
             
@@ -812,7 +844,7 @@ class TradingCycleOrchestrator:
             result = await self._command_bus.execute(command)
             
             if result and hasattr(result, 'success') and result.success:
-                self._dual_logger.console.info(
+                self._output.info(
                     f"{Colors.SUCCESS}[Position Closed]{Colors.RESET} "
                     f"{asset} closed due to {alert.alert_type}"
                 )
@@ -830,5 +862,5 @@ class TradingCycleOrchestrator:
         cycle_interval = self._config.market_data_interval  # 3600 seconds (1 hour)
         
         # Use proper cycle logging with consistent formatting
-        self._dual_logger.log_cycle_wait(self._context.cycle_number, cycle_interval)
+        self._output.cycle_wait(self._context.cycle_number, cycle_interval)
         await asyncio.sleep(cycle_interval)

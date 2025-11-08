@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Optional, Dict, Any
 
 from godzillabot.infrastructure.logging import StructuredLogger
-from godzillabot.infrastructure.logging.dual_logging_adapter import DualLoggingAdapter
+from godzillabot.infrastructure.logging.trading_output import TradingOutput
 
 
 class TradingState(Enum):
@@ -80,17 +80,17 @@ class TradingStateMachine:
         TradingState.SHUTDOWN: []  # Terminal state
     }
     
-    def __init__(self, initial_state: TradingState = TradingState.IDLE, dual_logger: Optional[DualLoggingAdapter] = None):
+    def __init__(self, initial_state: TradingState = TradingState.IDLE, trading_output: Optional[TradingOutput] = None):
         """Initialize state machine.
         
         Args:
             initial_state: Starting state
-            dual_logger: Optional dual logging adapter for consistent formatting
+            trading_output: Optional trading output for consistent formatting
         """
         self._current_state = initial_state
         self._state_history = []
         self._logger = StructuredLogger(__name__)
-        self._dual_logger = dual_logger
+        self._trading_output = trading_output
         
         # Record initial state
         self._state_history.append(
@@ -177,9 +177,9 @@ class TradingStateMachine:
         from_desc = state_descriptions.get(transition.from_state, transition.from_state.value)
         to_desc = state_descriptions.get(transition.to_state, transition.to_state.value)
         
-        # Use dual logger for consistent formatting if available
-        if self._dual_logger:
-            self._dual_logger.log_workflow_transition(
+        # Use trading output for consistent formatting if available
+        if self._trading_output:
+            self._trading_output.workflow(
                 from_state=transition.from_state.value,
                 to_state=transition.to_state.value,
                 reason=reason
