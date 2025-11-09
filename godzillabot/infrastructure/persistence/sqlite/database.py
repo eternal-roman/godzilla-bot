@@ -247,7 +247,7 @@ class Database:
         """
         try:
             # Check if positions table exists
-            table_check = await self._connection.fetchone(
+            table_check = await self.fetchone(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='positions'"
             )
             
@@ -257,7 +257,7 @@ class Database:
                 return
             
             # Table exists - check its columns using PRAGMA table_info
-            positions_info = await self._connection.fetchall(
+            positions_info = await self.fetchall(
                 "PRAGMA table_info(positions)"
             )
             
@@ -295,7 +295,7 @@ class Database:
                     raise  # Re-raise to prevent silent failure
             
             # Verify columns were added
-            verify_info = await self._connection.fetchall("PRAGMA table_info(positions)")
+            verify_info = await self.fetchall("PRAGMA table_info(positions)")
             verify_columns = [row['name'].lower() for row in verify_info]
             
             if 'stop_loss' in verify_columns and 'take_profit' in verify_columns:

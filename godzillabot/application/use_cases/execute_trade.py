@@ -589,7 +589,11 @@ class ExecuteTradeUseCase:
             base_asset = request.pair.base
             quote_asset = request.pair.quote
             quantity = request.quantity.value
-            executed_price = result.executed_price.value
+            # Handle both Price object and float (defensive)
+            if hasattr(result.executed_price, 'value'):
+                executed_price = result.executed_price.value
+            else:
+                executed_price = float(result.executed_price)
             is_buy = request.side.value == 'BUY'
             
             # Create base asset transaction using unified method

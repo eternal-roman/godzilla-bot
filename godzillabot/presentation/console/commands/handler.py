@@ -237,10 +237,21 @@ class CommandHandler:
             result = await self._command_bus.execute(trade_command)
             
             if result.status.value == "SUCCESS":
-                print(
-                    f"{Colors.SUCCESS}[Success]{Colors.RESET} "
-                    f"Order executed at ${result.executed_price.value:,.2f}"
-                )
+                # Handle both Price object and float (defensive)
+                if result.executed_price:
+                    if hasattr(result.executed_price, 'value'):
+                        price_value = float(result.executed_price.value)
+                    else:
+                        price_value = float(result.executed_price)
+                    print(
+                        f"{Colors.SUCCESS}[Success]{Colors.RESET} "
+                        f"Order executed at ${price_value:,.2f}"
+                    )
+                else:
+                    print(
+                        f"{Colors.SUCCESS}[Success]{Colors.RESET} "
+                        f"Order executed (price not available)"
+                    )
             else:
                 print(
                     f"{Colors.ERROR}[Failed]{Colors.RESET} "

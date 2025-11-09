@@ -135,7 +135,12 @@ class ClosePositionCommandHandler(CommandHandler[ClosePositionCommand, ClosePosi
             if trade_result.status.value == "SUCCESS":
                 # Calculate realized P&L
                 entry_value = float(position.entry_price.value) * float(quantity_to_close.value)
-                exit_value = float(trade_result.executed_price.value) * float(quantity_to_close.value)
+                # Handle both Price object and float (defensive)
+                if hasattr(trade_result.executed_price, 'value'):
+                    exit_price_value = float(trade_result.executed_price.value)
+                else:
+                    exit_price_value = float(trade_result.executed_price)
+                exit_value = exit_price_value * float(quantity_to_close.value)
                 fees = float(trade_result.fees.amount) if trade_result.fees else 0
                 realized_pnl = exit_value - entry_value - fees
                 

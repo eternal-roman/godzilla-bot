@@ -859,7 +859,14 @@ class TradingCycleOrchestrator:
             
             # Trade execution logging
             if result and hasattr(result, 'success') and result.success:
-                executed_price = float(result.executed_price.value) if hasattr(result, 'executed_price') and result.executed_price else None
+                # Handle both Price object and float (defensive)
+                executed_price = None
+                if hasattr(result, 'executed_price') and result.executed_price:
+                    if hasattr(result.executed_price, 'value'):
+                        executed_price = float(result.executed_price.value)
+                    else:
+                        executed_price = float(result.executed_price)
+                
                 if executed_price is None:
                     self._logger.warning(f"Trade executed but no execution price available for {pair_str}")
                     executed_price = decision.get('entry') or 0.0
