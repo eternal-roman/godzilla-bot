@@ -412,12 +412,17 @@ class ExecuteTradeUseCase:
                 return
             
             # Fetch cost basis from Kraken before selling to ensure accuracy
+            # Use short timeout (5s) to prevent blocking trade execution
             try:
+                import asyncio
                 # Check if exchange service has cost basis method
                 if hasattr(self._exchange_service, 'get_cost_basis_from_kraken'):
-                    cost_basis_data = await self._exchange_service.get_cost_basis_from_kraken(
-                        asset=asset,
-                        quote_currency=trade.pair.quote
+                    cost_basis_data = await asyncio.wait_for(
+                        self._exchange_service.get_cost_basis_from_kraken(
+                            asset=asset,
+                            quote_currency=trade.pair.quote
+                        ),
+                        timeout=5.0  # 5 second timeout - don't block trade execution
                     )
                     
                     if cost_basis_data:
@@ -459,6 +464,12 @@ class ExecuteTradeUseCase:
                                 )
                                 position.entry_price = Price(kraken_avg_price)
                                 await self._position_repo.update(position)
+            except asyncio.TimeoutError:
+                # Cost basis fetch timed out - don't block sell execution
+                self._logger.warning(
+                    f"Cost basis fetch from Kraken timed out (>5s) for {asset} - "
+                    f"proceeding with sell using database cost basis"
+                )
             except Exception as e:
                 # Don't block sell if cost basis fetch fails
                 self._logger.warning(f"Failed to fetch cost basis from Kraken before sell: {e}")
