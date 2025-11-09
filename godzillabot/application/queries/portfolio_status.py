@@ -146,6 +146,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         self._portfolio_calculator = PortfolioValueCalculator(
             cost_basis_calculator=cost_basis_calculator,
             get_trade_history_fn=get_trade_history_fn,
+            get_kraken_cost_basis_fn=self._create_kraken_cost_basis_fn(exchange_service),
             logger=logger
         )
     
@@ -545,3 +546,27 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         # Unsupported assets detected - detailed info moved to structured logs
         
         return virtual_positions
+    
+    def _create_kraken_cost_basis_fn(self, exchange_service: Optional[Any]):
+        """Create a function to fetch cost basis from Kraken API.
+        
+        Returns None if exchange service doesn't support Kraken cost basis fetch.
+        """
+        if not exchange_service:
+            return None
+        
+        if not hasattr(exchange_service, 'get_cost_basis_from_kraken'):
+            return None
+        
+        async def get_kraken_cost_basis(asset: str, quote_currency: str = 'USD'):
+            """Fetch cost basis directly from Kraken API."""
+            try:
+                return await exchange_service.get_cost_basis_from_kraken(
+                    asset=asset,
+                    quote_currency=quote_currency
+                )
+            except Exception as e:
+                self._logger.warning(f"Failed to fetch Kraken cost basis for {asset}: {e}")
+                return None
+        
+        return get_kraken_cost_basis

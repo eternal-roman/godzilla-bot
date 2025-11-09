@@ -45,6 +45,7 @@ class PortfolioValueCalculator:
         self,
         cost_basis_calculator: CostBasisCalculator,
         get_trade_history_fn: Optional[Callable[[str], Awaitable[List[Dict[str, Any]]]]] = None,
+        get_kraken_cost_basis_fn: Optional[Callable[[str, str], Awaitable[Optional[Dict[str, Any]]]]] = None,
         logger: Optional[StructuredLogger] = None
     ):
         """Initialize portfolio calculator.
@@ -52,10 +53,12 @@ class PortfolioValueCalculator:
         Args:
             cost_basis_calculator: Cost basis calculator service
             get_trade_history_fn: Function to fetch trade history for an asset
+            get_kraken_cost_basis_fn: Function to fetch cost basis directly from Kraken API
             logger: Optional logger
         """
         self._cost_basis_calculator = cost_basis_calculator
         self._get_trade_history_fn = get_trade_history_fn
+        self._get_kraken_cost_basis_fn = get_kraken_cost_basis_fn
         self._logger = logger or StructuredLogger(__name__)
     
     async def calculate_portfolio_value(
@@ -109,9 +112,46 @@ class PortfolioValueCalculator:
                 if cost_basis and cost_basis.is_valid:
                     # Use accurate cost basis from trading history
                     avg_entry_price = cost_basis.avg_entry_price
-                    total_cost_paid = cost_basis.total_cost_usd
+                    current_holding = position.quantity.value
+                    
+                    # CRITICAL: Use total_cost_usd from Kraken if available and matches current holding
+                    # Kraken's total_cost_usd is calculated for REMAINING holdings after FIFO
+                    # If total_quantity matches current_holding, use total_cost_usd directly
+                    # Otherwise, calculate: avg_entry_price * current_holding
+                    if hasattr(cost_basis, 'total_cost_usd') and cost_basis.total_cost_usd > 0:
+                        # Check if we have quantity info from Kraken
+                        # For Kraken API, total_cost_usd is already for remaining holdings
+                        # Use it directly if it seems reasonable
+                        total_cost_usd = cost_basis.total_cost_usd
+                        # Verify: total_cost_usd should approximately equal avg_entry_price * expected_quantity
+                        # If it's way off, recalculate
+                        expected_cost = avg_entry_price * current_holding
+                        cost_diff_pct = abs(total_cost_usd - expected_cost) / expected_cost if expected_cost > 0 else 1.0
+                        
+                        if cost_diff_pct < 0.1:  # Within 10% - use Kraken's calculation
+                            total_cost_paid = total_cost_usd
+                        else:
+                            # Discrepancy detected - recalculate using avg_entry_price
+                            self._logger.warning(
+                                f"Cost basis discrepancy for {position.asset}: "
+                                f"Kraken total_cost_usd=${total_cost_usd:.2f} vs "
+                                f"calculated=${expected_cost:.2f} ({cost_diff_pct:.1%} difference). "
+                                f"Using calculated value."
+                            )
+                            total_cost_paid = expected_cost
+                    else:
+                        # No total_cost_usd available - calculate from avg_entry_price
+                        total_cost_paid = avg_entry_price * current_holding
+                    
                     confidence_score = cost_basis.confidence_score
                     cost_basis_method = cost_basis.method_used.value
+                    
+                    self._logger.debug(
+                        f"Cost basis for {position.asset}: "
+                        f"Avg Entry: ${avg_entry_price:.4f}, "
+                        f"Current Holding: {current_holding:.6f}, "
+                        f"Total Cost Paid: ${total_cost_paid:.2f}"
+                    )
                 else:
                     # Fallback to position entry price (less accurate)
                     avg_entry_price = position.entry_price.value
@@ -220,30 +260,83 @@ class PortfolioValueCalculator:
         current_holding: Decimal,
         btc_usd_rate: Optional[Decimal]
     ) -> Optional[CostBasisResult]:
-        """Get accurate cost basis for an asset."""
-        if not self._get_trade_history_fn:
-            self._logger.debug(f"No trade history function available for {asset}")
-            return None
+        """Get accurate cost basis for an asset.
         
-        try:
-            # Fetch trade history for the asset
-            trade_history = await self._get_trade_history_fn(asset)
-            
-            if not trade_history:
-                self._logger.debug(f"No trade history available for {asset} - using fallback cost basis")
-                return None
-            
-            # Calculate cost basis using comprehensive algorithm
-            return await self._cost_basis_calculator.calculate_position_cost_basis(
-                asset=asset,
-                current_holding=current_holding,
-                trade_history=trade_history,
-                btc_usd_rate=btc_usd_rate
-            )
-            
-        except Exception as e:
-            self._logger.error(f"Failed to get trade history for {asset}: {e}")
-            return None
+        PRIORITY ORDER (as per user requirement):
+        1. Kraken API cost basis fetch (PRIMARY - source of truth)
+        2. Database trade history (SECONDARY - if Kraken unavailable)
+        3. Position entry price fallback (LAST RESORT - low confidence)
+        """
+        # PRIMARY: Try Kraken API FIRST (source of truth)
+        if self._get_kraken_cost_basis_fn:
+            try:
+                self._logger.info(
+                    f"Fetching cost basis from Kraken API for {asset}..."
+                )
+                
+                # Fetch cost basis from Kraken (uses USD as default quote currency)
+                kraken_data = await self._get_kraken_cost_basis_fn(asset, 'USD')
+                
+                if kraken_data and kraken_data.get('avg_entry_price'):
+                    # Convert Kraken cost basis data to CostBasisResult format
+                    from godzillabot.core.services.cost_basis_calculator import CostBasisMethod
+                    
+                    result = CostBasisResult(
+                        avg_entry_price=Decimal(str(kraken_data['avg_entry_price'])),
+                        total_cost_usd=Decimal(str(kraken_data.get('total_cost_usd', 0))),  # FIFO-adjusted cost for remaining holdings
+                        method_used=CostBasisMethod.FIFO,  # Kraken uses FIFO
+                        trades_count=kraken_data.get('trades_count', 0),
+                        is_valid=True,
+                        confidence_score=kraken_data.get('confidence_score', 0.9)
+                    )
+                    
+                    self._logger.info(
+                        f"Cost basis fetched from Kraken API for {asset}: "
+                        f"${result.avg_entry_price:.4f} "
+                        f"(trades: {result.trades_count}, confidence: {result.confidence_score:.1%})"
+                    )
+                    return result
+                else:
+                    self._logger.warning(
+                        f"Kraken API returned no cost basis data for {asset}, "
+                        f"trying database trade history..."
+                    )
+            except Exception as e:
+                self._logger.warning(
+                    f"Failed to fetch cost basis from Kraken for {asset}: {e}. "
+                    f"Trying database trade history..."
+                )
+        
+        # SECONDARY: Try database trade history if Kraken unavailable
+        if self._get_trade_history_fn:
+            try:
+                trade_history = await self._get_trade_history_fn(asset)
+                
+                if trade_history:
+                    # Calculate cost basis using comprehensive algorithm
+                    result = await self._cost_basis_calculator.calculate_position_cost_basis(
+                        asset=asset,
+                        current_holding=current_holding,
+                        trade_history=trade_history,
+                        btc_usd_rate=btc_usd_rate
+                    )
+                    
+                    if result and result.is_valid:
+                        self._logger.debug(
+                            f"Cost basis calculated from database trade history for {asset}: "
+                            f"${result.avg_entry_price:.4f} (method: {result.method_used.value}, "
+                            f"confidence: {result.confidence_score:.1%})"
+                        )
+                        return result
+            except Exception as e:
+                self._logger.warning(f"Failed to get trade history from database for {asset}: {e}")
+        
+        # LAST RESORT: No trade history available from any source
+        self._logger.warning(
+            f"No cost basis data available for {asset} from Kraken API or database. "
+            f"Using position entry price fallback (low confidence)."
+        )
+        return None
     
     def _determine_position_status(
         self,

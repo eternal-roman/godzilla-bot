@@ -687,34 +687,94 @@ class KrakenExchangeAdapter:
                 if t.get('side') == 'buy' and t.get('symbol') == symbol
             ]
             
+            # Filter sell trades for FIFO calculation
+            sell_trades = [
+                t for t in all_trades
+                if t.get('side') == 'sell' and t.get('symbol') == symbol
+            ]
+            
             if not buy_trades:
                 self._logger.warning(
                     f"No buy trades found for {symbol} - cannot calculate cost basis"
                 )
                 return None
             
-            # Calculate FIFO cost basis
+            # Calculate FIFO cost basis for CURRENT holding
             # Sort by timestamp (oldest first for FIFO)
             buy_trades.sort(key=lambda x: x.get('timestamp', 0))
+            sell_trades.sort(key=lambda x: x.get('timestamp', 0))
             
-            # Calculate weighted average entry price INCLUDING fees
+            # Apply FIFO: Match sells to oldest buys first
+            remaining_buys = []
+            remaining_sell_qty = Decimal('0')
+            
+            # Calculate total sold quantity
+            for sell in sell_trades:
+                remaining_sell_qty += Decimal(str(sell.get('amount', 0)))
+            
+            # Process buys and apply FIFO sell matching
+            for buy in buy_trades:
+                buy_qty = Decimal(str(buy.get('amount', 0)))
+                buy_price = Decimal(str(buy.get('price', 0)))
+                buy_cost = Decimal(str(buy.get('cost', buy_qty * buy_price)))
+                
+                # Extract fee cost for this buy
+                buy_fee_cost = Decimal('0')
+                buy_fee_info = buy.get('fee', {})
+                if isinstance(buy_fee_info, dict):
+                    buy_fee_cost = Decimal(str(buy_fee_info.get('cost', 0)))
+                elif isinstance(buy_fee_info, (int, float)):
+                    buy_fee_cost = Decimal(str(buy_fee_info))
+                
+                if remaining_sell_qty > 0:
+                    # Apply FIFO: Sell oldest buys first
+                    if buy_qty <= remaining_sell_qty:
+                        # Entire buy was sold
+                        remaining_sell_qty -= buy_qty
+                        continue  # Skip this buy (fully sold)
+                    else:
+                        # Partial sell - keep remaining portion
+                        remaining_qty = buy_qty - remaining_sell_qty
+                        remaining_sell_qty = Decimal('0')
+                        
+                        # Calculate proportional cost and fee for remaining quantity
+                        qty_ratio = remaining_qty / buy_qty
+                        remaining_cost = buy_cost * qty_ratio
+                        remaining_fee = buy_fee_cost * qty_ratio
+                        
+                        # Create adjusted buy trade with remaining quantity
+                        adjusted_buy = buy.copy()
+                        adjusted_buy['amount'] = float(remaining_qty)
+                        adjusted_buy['cost'] = float(remaining_cost)
+                        # Store adjusted fee for later use
+                        adjusted_buy['_adjusted_fee'] = float(remaining_fee)
+                        remaining_buys.append(adjusted_buy)
+                else:
+                    # No more sells to match - keep entire buy
+                    remaining_buys.append(buy)
+            
+            # Calculate weighted average entry price INCLUDING fees for REMAINING holdings only
             # Kraken does NOT include fees in cost basis, so we must add them
             total_cost = Decimal('0')
             total_quantity = Decimal('0')
             
-            for trade in buy_trades:
+            for trade in remaining_buys:
                 try:
                     quantity = Decimal(str(trade.get('amount', 0)))
                     price = Decimal(str(trade.get('price', 0)))
                     cost = Decimal(str(trade.get('cost', quantity * price)))
                     
                     # Extract fee cost (Kraken format: fee can be dict or number)
-                    fee_cost = Decimal('0')
-                    fee_info = trade.get('fee', {})
-                    if isinstance(fee_info, dict):
-                        fee_cost = Decimal(str(fee_info.get('cost', 0)))
-                    elif isinstance(fee_info, (int, float)):
-                        fee_cost = Decimal(str(fee_info))
+                    # Check if this is a FIFO-adjusted trade with pre-calculated fee
+                    if '_adjusted_fee' in trade:
+                        fee_cost = Decimal(str(trade['_adjusted_fee']))
+                    else:
+                        fee_cost = Decimal('0')
+                        fee_info = trade.get('fee', {})
+                        if isinstance(fee_info, dict):
+                            fee_cost = Decimal(str(fee_info.get('cost', 0)))
+                        elif isinstance(fee_info, (int, float)):
+                            fee_cost = Decimal(str(fee_info))
                     
                     # Include fees in cost basis (Kraken doesn't include them)
                     total_cost += cost + fee_cost
@@ -728,19 +788,19 @@ class KrakenExchangeAdapter:
             
             if total_quantity == 0:
                 self._logger.warning(
-                    f"Total quantity is zero for {symbol} - cannot calculate cost basis"
+                    f"Total quantity is zero for {symbol} after FIFO - cannot calculate cost basis"
                 )
                 return None
             
             avg_entry_price = total_cost / total_quantity
             
             # Calculate confidence score based on trade count and data quality
-            trades_count = len(buy_trades)
+            trades_count = len(remaining_buys)  # Use remaining buys count, not all buys
             confidence_score = min(1.0, trades_count / 10.0)  # Higher confidence with more trades
             
             # Check if trades are recent (within last 30 days) - older trades reduce confidence
-            if buy_trades:
-                latest_trade_time = buy_trades[-1].get('timestamp', 0) / 1000  # Convert to seconds
+            if remaining_buys:
+                latest_trade_time = max(t.get('timestamp', 0) for t in remaining_buys) / 1000  # Convert to seconds
                 if latest_trade_time > 0:
                     days_old = (time.time() - latest_trade_time) / 86400
                     if days_old > 30:
@@ -748,18 +808,18 @@ class KrakenExchangeAdapter:
             
             self._logger.info(
                 f"{Colors.INFO}[Cost Basis]{Colors.RESET} "
-                f"Fetched from Kraken for {asset}: "
+                f"Fetched from Kraken for {asset} (FIFO): "
                 f"Avg Entry: ${float(avg_entry_price):.4f}, "
                 f"Total Cost: ${float(total_cost):.2f}, "
-                f"Quantity: {float(total_quantity):.6f}, "
-                f"Trades: {trades_count}, "
+                f"Remaining Quantity: {float(total_quantity):.6f}, "
+                f"Trades Used: {trades_count}, "
                 f"Confidence: {confidence_score:.1%}"
             )
             
             return {
                 'avg_entry_price': float(avg_entry_price),
-                'total_cost_usd': float(total_cost),
-                'total_quantity': float(total_quantity),
+                'total_cost_usd': float(total_cost),  # Cost for REMAINING holdings only
+                'total_quantity': float(total_quantity),  # REMAINING quantity after FIFO
                 'trades_count': trades_count,
                 'confidence_score': confidence_score
             }

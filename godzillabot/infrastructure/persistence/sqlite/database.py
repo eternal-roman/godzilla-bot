@@ -242,6 +242,8 @@ class Database:
         SQLite doesn't support ALTER TABLE ADD COLUMN IF NOT EXISTS,
         so we check for column existence first using PRAGMA table_info.
         This ensures backward compatibility with existing databases.
+        
+        CRITICAL: This must work correctly or position monitoring will fail.
         """
         try:
             # Check if positions table exists
@@ -249,38 +251,68 @@ class Database:
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='positions'"
             )
             
-            if table_check:
-                # Table exists - check its columns
-                positions_info = await self._connection.fetchall(
-                    "PRAGMA table_info(positions)"
+            if not table_check:
+                # Table doesn't exist yet - will be created by _create_tables with all columns
+                logger.debug("Positions table doesn't exist yet - will be created with all columns")
+                return
+            
+            # Table exists - check its columns using PRAGMA table_info
+            positions_info = await self._connection.fetchall(
+                "PRAGMA table_info(positions)"
+            )
+            
+            if not positions_info:
+                logger.warning("Could not retrieve column info for positions table")
+                return
+            
+            # Get list of existing column names (case-insensitive comparison)
+            existing_columns = [row['name'].lower() for row in positions_info]
+            
+            # Add stop_loss column if missing
+            if 'stop_loss' not in existing_columns:
+                logger.info("Migration: Adding stop_loss column to positions table")
+                try:
+                    await self._connection.execute(
+                        "ALTER TABLE positions ADD COLUMN stop_loss REAL"
+                    )
+                    await self._connection.commit()
+                    logger.info("Successfully added stop_loss column")
+                except Exception as e:
+                    logger.error(f"Failed to add stop_loss column: {e}")
+                    raise  # Re-raise to prevent silent failure
+            
+            # Add take_profit column if missing
+            if 'take_profit' not in existing_columns:
+                logger.info("Migration: Adding take_profit column to positions table")
+                try:
+                    await self._connection.execute(
+                        "ALTER TABLE positions ADD COLUMN take_profit REAL"
+                    )
+                    await self._connection.commit()
+                    logger.info("Successfully added take_profit column")
+                except Exception as e:
+                    logger.error(f"Failed to add take_profit column: {e}")
+                    raise  # Re-raise to prevent silent failure
+            
+            # Verify columns were added
+            verify_info = await self._connection.fetchall("PRAGMA table_info(positions)")
+            verify_columns = [row['name'].lower() for row in verify_info]
+            
+            if 'stop_loss' in verify_columns and 'take_profit' in verify_columns:
+                logger.info("Database migrations completed successfully - stop_loss and take_profit columns verified")
+            else:
+                logger.warning(
+                    f"Migration verification failed. Expected columns: stop_loss, take_profit. "
+                    f"Found: {verify_columns}"
                 )
                 
-                if positions_info:
-                    # Get list of existing column names
-                    existing_columns = [row['name'] for row in positions_info]
-                    
-                    # Add stop_loss column if missing
-                    if 'stop_loss' not in existing_columns:
-                        logger.info("Migration: Adding stop_loss column to positions table")
-                        await self._connection.execute(
-                            "ALTER TABLE positions ADD COLUMN stop_loss REAL"
-                        )
-                    
-                    # Add take_profit column if missing
-                    if 'take_profit' not in existing_columns:
-                        logger.info("Migration: Adding take_profit column to positions table")
-                        await self._connection.execute(
-                            "ALTER TABLE positions ADD COLUMN take_profit REAL"
-                        )
-                    
-                    await self._connection.commit()
-                    logger.info("Database migrations completed successfully")
         except Exception as e:
-            logger.warning(f"Error applying migrations: {e}")
-            # Don't fail initialization if migrations fail
-            # The columns might already exist or there might be a temporary issue
-            # The next save operation will fail if columns are truly missing, which is better than silent failure
-            pass
+            logger.error(f"CRITICAL: Error applying migrations: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
+            # Don't fail initialization, but log the error clearly
+            # The next operation will fail if columns are truly missing
+            raise  # Re-raise to ensure we know about migration failures
     
     @asynccontextmanager
     async def transaction(self):

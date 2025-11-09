@@ -353,6 +353,14 @@ class ExecuteTradeUseCase:
         
         if trade.side == TradeSide.BUY:
             if position is None:
+                # Create new position - ensure executed_price is not None
+                if result.executed_price is None:
+                    self._logger.error(
+                        f"Cannot create position: executed_price is None for {asset}. "
+                        f"Trade execution may have failed."
+                    )
+                    return  # Cannot create position without executed price
+                
                 # Create new position
                 position = Position(
                     asset=asset,
@@ -371,7 +379,14 @@ class ExecuteTradeUseCase:
                     )
                 )
             else:
-                # Update existing position
+                # Update existing position - ensure executed_price is not None
+                if result.executed_price is None:
+                    self._logger.error(
+                        f"Cannot update position: executed_price is None for {asset}. "
+                        f"Trade execution may have failed."
+                    )
+                    return  # Cannot update position without executed price
+                
                 # Calculate new average price
                 total_cost = (
                     float(position.quantity.value) * float(position.entry_price.value) +
@@ -452,28 +467,37 @@ class ExecuteTradeUseCase:
             new_quantity = float(position.quantity.value) - float(trade.quantity.value)
             
             if new_quantity <= 0:
-                # Close position
-                position.close(result.executed_price)
-                
-                # Calculate P&L with defensive checks
+                # Calculate P&L with defensive checks BEFORE closing position
+                # Extract executed price value safely
                 if result.executed_price is None:
                     self._logger.error(
-                        f"Cannot calculate P&L: executed_price is None for {asset}"
+                        f"Cannot close position: executed_price is None for {asset}. "
+                        f"Using position entry price as fallback."
                     )
-                    # Use position entry price as fallback for P&L calculation
+                    # Use position entry price as fallback for closing
                     if position.entry_price and hasattr(position.entry_price, 'value'):
                         executed_price_value = float(position.entry_price.value)
+                        exit_price = position.entry_price  # Use entry price as exit price fallback
                     elif position.entry_price:
                         executed_price_value = float(position.entry_price)
+                        exit_price = Price(executed_price_value)
                     else:
-                        executed_price_value = 0.0
+                        self._logger.error(
+                            f"Cannot close position: both executed_price and entry_price are None for {asset}"
+                        )
+                        # Emergency fallback: use trade price
+                        executed_price_value = float(trade.price.value) if trade.price else 0.0
+                        exit_price = Price(executed_price_value) if executed_price_value > 0 else Price(0.01)
                 else:
                     # Handle both Price object and float (defensive)
                     if hasattr(result.executed_price, 'value'):
                         executed_price_value = float(result.executed_price.value)
+                        exit_price = result.executed_price
                     else:
                         executed_price_value = float(result.executed_price)
+                        exit_price = Price(executed_price_value)
                 
+                # Extract entry price value safely
                 if position.entry_price is None:
                     self._logger.error(
                         f"Cannot calculate P&L: position entry_price is None for {asset}"
@@ -486,11 +510,16 @@ class ExecuteTradeUseCase:
                     else:
                         entry_price_value = float(position.entry_price)
                 
+                # Close position with validated exit price
+                position.close(exit_price)
+                
+                # Calculate P&L (position.close() already calculates this, but we recalculate with fees)
                 pnl = (
                     (executed_price_value - entry_price_value) *
                     float(trade.quantity.value) -
                     (float(result.fees.amount) if result.fees else 0.0)
                 )
+                # Override the P&L calculated by close() to include fees
                 position.realized_pnl = Money(pnl, trade.pair.quote)
             else:
                 # Partial sell
