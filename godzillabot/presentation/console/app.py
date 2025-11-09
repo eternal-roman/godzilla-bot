@@ -436,9 +436,11 @@ class ConsoleApplication:
             # Stop event bus with timeout  
             if self._event_bus:
                 try:
-                    await asyncio.wait_for(self._event_bus.shutdown(timeout=1.0), timeout=shutdown_timeout)
+                    await asyncio.wait_for(self._event_bus.shutdown(timeout=5.0), timeout=shutdown_timeout)
                 except asyncio.TimeoutError:
                     self._logger.warning("Event bus shutdown timed out")
+                except Exception as e:
+                    self._logger.warning(f"Event bus shutdown error: {e}")
             
             self._logger.success(
                 f"{Colors.SUCCESS}[Shutdown]{Colors.RESET} GodzillaBot stopped"

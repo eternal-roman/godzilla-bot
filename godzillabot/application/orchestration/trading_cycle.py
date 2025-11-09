@@ -207,7 +207,7 @@ class TradingCycleOrchestrator:
         # No flush needed
     
     async def _run_cycle(self) -> None:
-        """Trading cycle with visual interface."""
+        """Trading cycle with visual interface and robust error handling."""
         while self._running and not self._state_machine.is_terminal():
             try:
                 # Start new cycle with visual partitioning
@@ -218,34 +218,47 @@ class TradingCycleOrchestrator:
                     self._output.cycle_start(self._context.cycle_number)
                     
                     # Execute cycle steps - start with fetching market data
-                    self._state_machine.transition_to(TradingState.FETCHING_MARKET_DATA, "Fetching market data")
-                    await self._fetch_market_data()
+                    try:
+                        self._state_machine.transition_to(TradingState.FETCHING_MARKET_DATA, "Fetching market data")
+                        await self._fetch_market_data()
+                    except Exception as e:
+                        self._logger.error(f"Market data fetch failed: {e}", exc_info=True)
+                        await self._handle_cycle_error(e)
+                        continue
                     
                     # Visual partition between activities
                     self._output.info("")
                     
                     if self._should_analyze_market():
-                        self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Analyzing market")
-                        await self._analyze_markets()
-                        
-                        # Visual partition
-                        self._output.info("")
-                        
-                        # Evaluate Turtle Trading signals from market analysis
-                        self._state_machine.transition_to(TradingState.EVALUATING_SIGNALS, "Evaluating Turtle Trading signals")
-                        await self._evaluate_turtle_signals()
-                        
-                        # Execute trades based on Turtle Trading signals
-                        await self._evaluate_and_execute()
-                        
-                        # Visual partition before position monitoring
-                        self._output.info("")
-                        
+                        try:
+                            self._state_machine.transition_to(TradingState.ANALYZING_MARKET, "Analyzing market")
+                            await self._analyze_markets()
+                            
+                            # Visual partition
+                            self._output.info("")
+                            
+                            # Evaluate Turtle Trading signals from market analysis
+                            self._state_machine.transition_to(TradingState.EVALUATING_SIGNALS, "Evaluating Turtle Trading signals")
+                            await self._evaluate_turtle_signals()
+                            
+                            # Execute trades based on Turtle Trading signals
+                            await self._evaluate_and_execute()
+                            
+                            # Visual partition before position monitoring
+                            self._output.info("")
+                        except Exception as e:
+                            self._logger.error(f"Market analysis/trading failed: {e}", exc_info=True)
+                            # Continue to position monitoring even if analysis fails
+                    
                     # State transition to MONITORING_POSITIONS handled by _evaluate_and_execute or error handlers
                     # Only transition if not already in MONITORING_POSITIONS state
-                    if self._state_machine.current_state != TradingState.MONITORING_POSITIONS:
-                        self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Monitoring positions")
-                    await self._monitor_positions()
+                    try:
+                        if self._state_machine.current_state != TradingState.MONITORING_POSITIONS:
+                            self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Monitoring positions")
+                        await self._monitor_positions()
+                    except Exception as e:
+                        self._logger.error(f"Position monitoring failed: {e}", exc_info=True)
+                        # Continue to next cycle even if monitoring fails
                     
                     # Cycle completion
                     self._output.cycle_complete(self._context.cycle_number)
@@ -256,8 +269,13 @@ class TradingCycleOrchestrator:
                     # Wait before next cycle
                     await self._wait_for_next_cycle()
                     
+            except asyncio.CancelledError:
+                # Task was cancelled - exit gracefully
+                self._logger.info("Trading cycle cancelled")
+                break
             except Exception as e:
                 await self._handle_cycle_error(e)
+                # Continue to next cycle even after error
     
     async def _fetch_market_data(self) -> None:
         """Market data fetch with formatting.
@@ -1328,68 +1346,84 @@ class TradingCycleOrchestrator:
         
         # Run Turtle Trading asset discovery during wait period
         # This discovers superior entry candidates without blocking the trading cycle
+        discovery_task = None
         try:
             if hasattr(self, '_turtle_discovery_service') and self._turtle_discovery_service:
                 # Get current trading pairs to exclude from discovery
                 # Also exclude accumulation-only pairs (e.g., BTC/USD)
                 current_pairs = set(self._settings.trading.pairs) | self.EXCLUDED_TRADING_PAIRS
                 
-                # Run discovery in background (non-blocking)
+                # Run discovery in background (non-blocking) with timeout
                 discovery_task = asyncio.create_task(
-                    self._turtle_discovery_service.discover_candidates_during_wait(
-                        wait_duration_seconds=cycle_interval,
-                        exclude_pairs=current_pairs,
-                        current_trading_pairs=self._settings.trading.pairs
+                    asyncio.wait_for(
+                        self._turtle_discovery_service.discover_candidates_during_wait(
+                            wait_duration_seconds=cycle_interval,
+                            exclude_pairs=current_pairs,
+                            current_trading_pairs=self._settings.trading.pairs
+                        ),
+                        timeout=cycle_interval - 60  # Timeout 1 minute before cycle ends
                     )
                 )
-                
-                # Wait for cycle interval (discovery runs concurrently)
-                await asyncio.sleep(cycle_interval)
-                
-                # Wait for discovery to complete (should be done by now)
-                try:
-                    suitable_candidates = await asyncio.wait_for(discovery_task, timeout=10.0)
-                    
-                    # CRITICAL: Reload settings if new pairs were added
-                    # Discovery service automatically adds suitable candidates to config.json
-                    # Reload settings to make them immediately available for purchase decisions
-                    if suitable_candidates:
-                        # Get config file path from discovery service if available
-                        config_file = getattr(self._turtle_discovery_service, '_config_file', 'config.json')
-                        
-                        from godzillabot.shared.config import ConfigLoader
-                        config_loader = ConfigLoader()
-                        
-                        # Small delay to ensure file write is complete
-                        await asyncio.sleep(0.1)
-                        
-                        try:
-                            updated_settings = config_loader.load_from_file(config_file)
-                            
-                            # Update settings in orchestrator
-                            self._settings = updated_settings
-                            
-                            newly_added_count = len(updated_settings.trading.pairs) - len(current_pairs)
-                            if newly_added_count > 0:
-                                self._logger.info(
-                                    f"{Colors.SUCCESS}[Discovery]{Colors.RESET} "
-                                    f"Reloaded settings - {len(updated_settings.trading.pairs)} trading pairs now available "
-                                    f"({newly_added_count} newly added)"
-                                )
-                        except Exception as e:
-                            self._logger.warning(f"Failed to reload settings after discovery: {e}")
-                            # Continue with existing settings - pairs will be available next cycle
-                        
-                except asyncio.TimeoutError:
-                    self._logger.warning("Asset discovery still running after cycle wait")
-            else:
-                # No discovery service available, just wait
-                await asyncio.sleep(cycle_interval)
         except Exception as e:
-            # Don't let discovery errors block trading cycle
-            self._logger.warning(f"Asset discovery error during wait: {e}")
-            # Still wait for the full cycle interval
+            self._logger.warning(f"Failed to start discovery task: {e}")
+            discovery_task = None
+        
+        # Wait for cycle interval (discovery runs concurrently)
+        try:
             await asyncio.sleep(cycle_interval)
+        except asyncio.CancelledError:
+            # Cancel discovery task if cycle is cancelled
+            if discovery_task and not discovery_task.done():
+                discovery_task.cancel()
+            raise
+        
+        # Wait for discovery to complete (should be done by now)
+        if discovery_task:
+            try:
+                suitable_candidates = await asyncio.wait_for(discovery_task, timeout=10.0)
+                
+                # CRITICAL: Reload settings if new pairs were added
+                # Discovery service automatically adds suitable candidates to config.json
+                # Reload settings to make them immediately available for purchase decisions
+                if suitable_candidates:
+                    # Get config file path from discovery service if available
+                    config_file = getattr(self._turtle_discovery_service, '_config_file', 'config.json')
+                    
+                    from godzillabot.shared.config import ConfigLoader
+                    config_loader = ConfigLoader()
+                    
+                    # Small delay to ensure file write is complete
+                    await asyncio.sleep(0.1)
+                    
+                    try:
+                        updated_settings = config_loader.load_from_file(config_file)
+                        
+                        # Update settings in orchestrator
+                        self._settings = updated_settings
+                        
+                        newly_added_count = len(updated_settings.trading.pairs) - len(current_pairs)
+                        if newly_added_count > 0:
+                            self._logger.info(
+                                f"{Colors.SUCCESS}[Discovery]{Colors.RESET} "
+                                f"Reloaded settings - {len(updated_settings.trading.pairs)} trading pairs now available "
+                                f"({newly_added_count} newly added)"
+                            )
+                    except Exception as e:
+                        self._logger.warning(f"Failed to reload settings after discovery: {e}")
+                        # Continue with existing settings - pairs will be available next cycle
+                        
+            except asyncio.TimeoutError:
+                self._logger.warning("Asset discovery still running after cycle wait, cancelling...")
+                if discovery_task and not discovery_task.done():
+                    discovery_task.cancel()
+            except asyncio.CancelledError:
+                # Discovery was cancelled - this is fine
+                pass
+            except Exception as e:
+                # Don't let discovery errors block trading cycle
+                self._logger.warning(f"Asset discovery error during wait: {e}")
+                if discovery_task and not discovery_task.done():
+                    discovery_task.cancel()
     
     async def _run_price_polling(self) -> None:
         """High-frequency price polling for immediate profit-taking on price spikes.
@@ -1398,8 +1432,13 @@ class TradingCycleOrchestrator:
         If price spikes into profit range unexpectedly, immediately closes position.
         This allows capturing profits from sudden price movements that occur
         between regular trading cycle intervals.
+        
+        Automatically restarts on errors to ensure continuous operation.
         """
         from godzillabot.core.utils.asset_utils import get_base_asset
+        
+        consecutive_errors = 0
+        max_consecutive_errors = 10
         
         while self._running:
             try:
@@ -1416,11 +1455,23 @@ class TradingCycleOrchestrator:
                 
                 # Get all open positions
                 try:
-                    open_positions = await position_repo.find_open_positions()
+                    open_positions = await asyncio.wait_for(
+                        position_repo.find_open_positions(),
+                        timeout=self._config.database_timeout
+                    )
                 except Exception as e:
-                    self._logger.debug(f"Price polling: Failed to get positions: {e}")
-                    await asyncio.sleep(self._config.price_polling_interval)
+                    consecutive_errors += 1
+                    self._logger.debug(f"Price polling: Failed to get positions: {e} (error {consecutive_errors}/{max_consecutive_errors})")
+                    if consecutive_errors >= max_consecutive_errors:
+                        self._logger.error(f"Price polling: Too many consecutive errors, waiting longer before retry")
+                        await asyncio.sleep(self._config.price_polling_interval * 5)
+                        consecutive_errors = 0
+                    else:
+                        await asyncio.sleep(self._config.price_polling_interval)
                     continue
+                
+                # Reset error count on success
+                consecutive_errors = 0
                 
                 if not open_positions:
                     # No positions to monitor - wait before next check
@@ -1510,18 +1561,30 @@ class TradingCycleOrchestrator:
                         
             except asyncio.CancelledError:
                 # Task was cancelled - exit gracefully
+                self._logger.info("Price polling task cancelled")
                 break
             except Exception as e:
                 # Don't let errors stop price polling - log and continue
-                self._logger.warning(f"Price polling error: {e}")
-                await asyncio.sleep(self._config.price_polling_interval)  # Wait before retrying
+                consecutive_errors += 1
+                self._logger.warning(f"Price polling error ({consecutive_errors}/{max_consecutive_errors}): {e}")
+                if consecutive_errors >= max_consecutive_errors:
+                    self._logger.error(f"Price polling: Too many consecutive errors, waiting longer before retry")
+                    await asyncio.sleep(self._config.price_polling_interval * 5)
+                    consecutive_errors = 0
+                else:
+                    await asyncio.sleep(self._config.price_polling_interval)  # Wait before retrying
     
     async def _run_price_monitoring(self) -> None:
         """Periodic price monitoring with clean display every 15 minutes.
         
         Displays current prices for all configured trading pairs in a clean format.
         This provides visibility into market movements between trading cycles.
+        
+        Automatically restarts on errors to ensure continuous operation.
         """
+        consecutive_errors = 0
+        max_consecutive_errors = 5
+        
         while self._running:
             try:
                 # Wait for the monitoring interval before first check
@@ -1559,6 +1622,9 @@ class TradingCycleOrchestrator:
                         self._logger.debug(f"Failed to fetch price for {pair} during monitoring: {e}")
                         continue
                 
+                # Reset error count on success
+                consecutive_errors = 0
+                
                 # Display prices in clean format
                 if market_data_dict:
                     self._output.info("")
@@ -1573,12 +1639,19 @@ class TradingCycleOrchestrator:
                 
             except asyncio.CancelledError:
                 # Task was cancelled - exit gracefully
+                self._logger.info("Price monitoring task cancelled")
                 break
             except Exception as e:
                 # Don't let errors stop price monitoring - log and continue
-                self._logger.warning(f"Price monitoring error: {e}")
-                # Wait before retrying
-                await asyncio.sleep(self._config.price_monitoring_interval)
+                consecutive_errors += 1
+                self._logger.warning(f"Price monitoring error ({consecutive_errors}/{max_consecutive_errors}): {e}")
+                if consecutive_errors >= max_consecutive_errors:
+                    self._logger.error(f"Price monitoring: Too many consecutive errors, waiting longer before retry")
+                    await asyncio.sleep(self._config.price_monitoring_interval * 2)
+                    consecutive_errors = 0
+                else:
+                    # Wait before retrying
+                    await asyncio.sleep(self._config.price_monitoring_interval)
     
     async def _close_position_for_profit_spike(
         self,

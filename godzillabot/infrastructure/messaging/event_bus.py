@@ -47,11 +47,13 @@ class EventSubscription:
 class AsyncEventBus:
     """Asynchronous event bus for publishing and handling domain events."""
     
-    def __init__(self, max_queue_size: int = 10000):
+    def __init__(self, max_queue_size: int = 10000, max_pending_tasks: int = 1000, task_timeout: float = 30.0):
         """Initialize the event bus.
         
         Args:
             max_queue_size: Maximum number of events in the queue
+            max_pending_tasks: Maximum number of pending handler tasks before throttling
+            task_timeout: Timeout in seconds for individual handler tasks
         """
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=max_queue_size)
         self._handlers: Dict[Type[DomainEvent], List[EventSubscription]] = defaultdict(list)
@@ -60,6 +62,8 @@ class AsyncEventBus:
         self._process_task: Optional[asyncio.Task] = None
         self._pending_tasks: Set[asyncio.Task] = set()
         self._shutdown_event = asyncio.Event()
+        self._max_pending_tasks = max_pending_tasks
+        self._task_timeout = task_timeout
     
     def subscribe(
         self,
@@ -174,13 +178,28 @@ class AsyncEventBus:
         try:
             while self._running:
                 try:
+                    # Clean up completed tasks first to prevent accumulation
+                    self._pending_tasks = {
+                        task for task in self._pending_tasks
+                        if not task.done()
+                    }
+                    
+                    # Throttle if too many pending tasks
+                    if len(self._pending_tasks) >= self._max_pending_tasks:
+                        logger.warning(
+                            f"Too many pending tasks ({len(self._pending_tasks)}), "
+                            f"waiting before processing more events"
+                        )
+                        await asyncio.sleep(0.5)
+                        continue
+                    
                     # Wait for event with timeout to allow checking shutdown
                     priority, event = await asyncio.wait_for(
                         self._queue.get(),
                         timeout=0.1
                     )
                     
-                    # Create tasks for all handlers
+                    # Create tasks for all handlers with timeout protection
                     tasks = []
                     
                     # Get specific handlers for this event type
@@ -188,7 +207,7 @@ class AsyncEventBus:
                     for subscription in self._handlers.get(event_type, []):
                         if subscription.predicate is None or subscription.predicate(event):
                             task = asyncio.create_task(
-                                self._handle_event(subscription.handler, event)
+                                self._handle_event_with_timeout(subscription.handler, event)
                             )
                             tasks.append(task)
                             self._pending_tasks.add(task)
@@ -197,16 +216,10 @@ class AsyncEventBus:
                     for subscription in self._all_handlers:
                         if subscription.predicate is None or subscription.predicate(event):
                             task = asyncio.create_task(
-                                self._handle_event(subscription.handler, event)
+                                self._handle_event_with_timeout(subscription.handler, event)
                             )
                             tasks.append(task)
                             self._pending_tasks.add(task)
-                    
-                    # Clean up completed tasks
-                    self._pending_tasks = {
-                        task for task in self._pending_tasks
-                        if not task.done()
-                    }
                     
                 except asyncio.TimeoutError:
                     # Check if we should shutdown
@@ -215,28 +228,44 @@ class AsyncEventBus:
                     continue
                     
         except Exception as e:
-            logger.error(f"Error in event processing loop: {e}")
-            raise
+            logger.error(f"Error in event processing loop: {e}", exc_info=True)
+            # Don't raise - continue processing events even if one fails
         finally:
             self._running = False
             logger.info("Event bus stopped processing events")
     
-    async def _handle_event(self, handler: EventHandler, event: DomainEvent) -> None:
-        """Handle a single event with error handling.
+    async def _handle_event_with_timeout(self, handler: EventHandler, event: DomainEvent) -> None:
+        """Handle a single event with timeout and error handling.
         
         Args:
             handler: The handler to invoke
             event: The event to handle
         """
         try:
-            await handler.handle(event)
+            await asyncio.wait_for(
+                handler.handle(event),
+                timeout=self._task_timeout
+            )
             logger.debug(f"Handler {handler} processed {type(event).__name__}")
+        except asyncio.TimeoutError:
+            logger.error(
+                f"Handler {handler} timed out after {self._task_timeout}s for event {type(event).__name__}"
+            )
         except Exception as e:
             logger.error(
                 f"Error in handler {handler} for event {type(event).__name__}: {e}",
                 exc_info=True
             )
             # Don't propagate - other handlers should still run
+    
+    async def _handle_event(self, handler: EventHandler, event: DomainEvent) -> None:
+        """Handle a single event with error handling (legacy method for compatibility).
+        
+        Args:
+            handler: The handler to invoke
+            event: The event to handle
+        """
+        await self._handle_event_with_timeout(handler, event)
     
     async def _process_pending_events(self) -> None:
         """Process all pending events in the queue."""
@@ -276,11 +305,11 @@ class AsyncEventBus:
             self._running = True
             self._process_task = asyncio.create_task(self.process_events())
     
-    async def shutdown(self, timeout: float = 1.0) -> None:
-        """Aggressively shutdown the event bus to prevent hanging.
+    async def shutdown(self, timeout: float = 5.0) -> None:
+        """Shutdown the event bus gracefully, waiting for pending tasks.
         
         Args:
-            timeout: Maximum time to wait for shutdown (default: 1 second)
+            timeout: Maximum time to wait for shutdown (default: 5 seconds)
         """
         logger.info("Shutting down event bus")
         
@@ -288,19 +317,33 @@ class AsyncEventBus:
         self._running = False
         self._shutdown_event.set()
         
-        # Cancel all pending tasks immediately
+        # Wait for pending tasks to complete (with timeout)
         if self._pending_tasks:
-            for task in self._pending_tasks:
-                task.cancel()
+            logger.info(f"Waiting for {len(self._pending_tasks)} pending tasks to complete...")
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*self._pending_tasks, return_exceptions=True),
+                    timeout=timeout
+                )
+            except asyncio.TimeoutError:
+                logger.warning(f"Some tasks did not complete within {timeout}s, cancelling...")
+                # Cancel remaining tasks
+                for task in self._pending_tasks:
+                    if not task.done():
+                        task.cancel()
+                # Wait briefly for cancellations
+                await asyncio.sleep(0.1)
         
         # Cancel main processing task
         if self._process_task and not self._process_task.done():
             self._process_task.cancel()
             try:
-                await asyncio.wait_for(self._process_task, timeout=0.5)
+                await asyncio.wait_for(self._process_task, timeout=1.0)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 pass  # Expected
         
+        # Final cleanup
+        self._pending_tasks.clear()
         logger.info("Event bus shutdown complete")
     
     def get_handler_count(self, event_type: Optional[Type[DomainEvent]] = None) -> int:

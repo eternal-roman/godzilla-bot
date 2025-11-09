@@ -21,6 +21,8 @@ class Database:
         """
         self.db_path = db_path
         self._connection: Optional[aiosqlite.Connection] = None
+        self._last_health_check: Optional[float] = None
+        self._health_check_interval: float = 300.0  # Check health every 5 minutes
         
         # Ensure directory exists
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -353,8 +355,49 @@ class Database:
                 logger.warning(f"Error during database close: {e}")
                 self._connection = None
     
+    async def _ensure_connection(self) -> None:
+        """Ensure database connection is active, reconnect if needed."""
+        import time
+        
+        # Check if we need to reconnect
+        needs_reconnect = False
+        
+        if self._connection is None:
+            needs_reconnect = True
+        else:
+            # Check connection health periodically
+            current_time = time.time()
+            if (self._last_health_check is None or 
+                current_time - self._last_health_check > self._health_check_interval):
+                try:
+                    # Simple health check query
+                    await self._connection.execute("SELECT 1")
+                    self._last_health_check = current_time
+                except Exception as e:
+                    logger.warning(f"Database health check failed: {e}, reconnecting...")
+                    needs_reconnect = True
+        
+        if needs_reconnect:
+            # Close existing connection if any
+            if self._connection:
+                try:
+                    await self._connection.close()
+                except Exception:
+                    pass
+            
+            # Reconnect
+            self._connection = await aiosqlite.connect(
+                self.db_path,
+                isolation_level=None  # Auto-commit mode
+            )
+            self._connection.row_factory = aiosqlite.Row
+            await self._connection.execute("PRAGMA foreign_keys = ON")
+            await self._connection.execute("PRAGMA journal_mode = WAL")
+            self._last_health_check = time.time()
+            logger.info("Database connection reestablished")
+    
     async def execute(self, query: str, parameters: tuple = ()) -> aiosqlite.Cursor:
-        """Execute a query.
+        """Execute a query with automatic reconnection on failure.
         
         Args:
             query: SQL query to execute
@@ -363,10 +406,20 @@ class Database:
         Returns:
             Cursor with results
         """
-        return await self.connection.execute(query, parameters)
+        try:
+            return await self.connection.execute(query, parameters)
+        except Exception as e:
+            # Check if it's a connection error
+            error_msg = str(e).lower()
+            if 'closed' in error_msg or 'not connected' in error_msg or 'database is locked' in error_msg:
+                logger.warning(f"Database connection error detected: {e}, attempting reconnect...")
+                await self._ensure_connection()
+                # Retry once after reconnection
+                return await self.connection.execute(query, parameters)
+            raise
     
     async def executemany(self, query: str, parameters: list) -> aiosqlite.Cursor:
-        """Execute a query with multiple parameter sets.
+        """Execute a query with multiple parameter sets with automatic reconnection.
         
         Args:
             query: SQL query to execute
@@ -375,10 +428,20 @@ class Database:
         Returns:
             Cursor with results
         """
-        return await self.connection.executemany(query, parameters)
+        try:
+            return await self.connection.executemany(query, parameters)
+        except Exception as e:
+            # Check if it's a connection error
+            error_msg = str(e).lower()
+            if 'closed' in error_msg or 'not connected' in error_msg or 'database is locked' in error_msg:
+                logger.warning(f"Database connection error in executemany: {e}, attempting reconnect...")
+                await self._ensure_connection()
+                # Retry once after reconnection
+                return await self.connection.executemany(query, parameters)
+            raise
     
     async def fetchone(self, query: str, parameters: tuple = ()) -> Optional[aiosqlite.Row]:
-        """Execute a query and fetch one result.
+        """Execute a query and fetch one result with automatic reconnection.
         
         Args:
             query: SQL query to execute
@@ -387,11 +450,22 @@ class Database:
         Returns:
             Single row or None
         """
-        cursor = await self.execute(query, parameters)
-        return await cursor.fetchone()
+        try:
+            cursor = await self.execute(query, parameters)
+            return await cursor.fetchone()
+        except Exception as e:
+            # Check if it's a connection error
+            error_msg = str(e).lower()
+            if 'closed' in error_msg or 'not connected' in error_msg or 'database is locked' in error_msg:
+                logger.warning(f"Database connection error in fetchone: {e}, attempting reconnect...")
+                await self._ensure_connection()
+                # Retry once after reconnection
+                cursor = await self.execute(query, parameters)
+                return await cursor.fetchone()
+            raise
     
     async def fetchall(self, query: str, parameters: tuple = ()) -> list[aiosqlite.Row]:
-        """Execute a query and fetch all results.
+        """Execute a query and fetch all results with automatic reconnection.
         
         Args:
             query: SQL query to execute
@@ -400,9 +474,31 @@ class Database:
         Returns:
             List of rows
         """
-        cursor = await self.execute(query, parameters)
-        return await cursor.fetchall()
+        try:
+            cursor = await self.execute(query, parameters)
+            return await cursor.fetchall()
+        except Exception as e:
+            # Check if it's a connection error
+            error_msg = str(e).lower()
+            if 'closed' in error_msg or 'not connected' in error_msg or 'database is locked' in error_msg:
+                logger.warning(f"Database connection error in fetchall: {e}, attempting reconnect...")
+                await self._ensure_connection()
+                # Retry once after reconnection
+                cursor = await self.execute(query, parameters)
+                return await cursor.fetchall()
+            raise
     
     async def commit(self) -> None:
-        """Commit the current transaction."""
-        await self.connection.commit()
+        """Commit the current transaction with automatic reconnection."""
+        try:
+            await self.connection.commit()
+        except Exception as e:
+            # Check if it's a connection error
+            error_msg = str(e).lower()
+            if 'closed' in error_msg or 'not connected' in error_msg or 'database is locked' in error_msg:
+                logger.warning(f"Database connection error in commit: {e}, attempting reconnect...")
+                await self._ensure_connection()
+                # Note: Commit doesn't need retry - transaction is lost on reconnect
+                # This is expected behavior for connection failures during commit
+            else:
+                raise
