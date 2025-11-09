@@ -141,7 +141,15 @@ class ClosePositionCommandHandler(CommandHandler[ClosePositionCommand, ClosePosi
                 else:
                     exit_price_value = float(trade_result.executed_price)
                 exit_value = exit_price_value * float(quantity_to_close.value)
-                fees = float(trade_result.fees.amount) if trade_result.fees else 0
+                
+                # Handle fees safely - fees might be None or a Money object
+                fees = 0.0
+                if trade_result.fees:
+                    if hasattr(trade_result.fees, 'amount'):
+                        fees = float(trade_result.fees.amount)
+                    else:
+                        fees = float(trade_result.fees)
+                
                 realized_pnl = exit_value - entry_value - fees
                 
                 # Publish event

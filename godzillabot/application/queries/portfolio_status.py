@@ -490,21 +490,16 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 supported_pairs = self._get_supported_trading_pairs()
                 pair_symbol = f"{trading_asset}/{base_currency}"
                 
+                # CRITICAL: Only create virtual positions for assets in supported trading pairs
+                # This prevents monitoring positions for assets we don't trade (SOL, TRX, etc.)
                 if pair_symbol not in supported_pairs:
-                    # Trigger asset discovery for this unsupported asset
-                    discovery_success = await self._handle_unsupported_asset(trading_asset, balance, base_currency)
-                    
-                    # If discovery was successful, retry with updated configuration
-                    if discovery_success:
-                        # Reload supported pairs after discovery
-                        updated_supported_pairs = self._get_supported_trading_pairs()
-                        if pair_symbol in updated_supported_pairs:
-                            # Continue with position creation using updated config
-                            pass  # Will fall through to the position creation logic below
-                        else:
-                            continue
-                    else:
-                        continue
+                    # Skip this asset - it's not in our trading pairs configuration
+                    # Don't create virtual positions for assets we don't trade
+                    self._logger.debug(
+                        f"Skipping virtual position for {trading_asset}: "
+                        f"not in supported trading pairs ({pair_symbol})"
+                    )
+                    continue
                 
                 pair = TradingPair(trading_asset, base_currency)
                 market_data = await self._market_data_repo.get_latest(pair)

@@ -30,7 +30,7 @@ from godzillabot.infrastructure.logging import (
     LogContext, 
     TradingOutput
 )
-from godzillabot.infrastructure.services.asset_discovery_service import AssetDiscoveryService
+from godzillabot.infrastructure.services.turtle_trading_discovery import TurtleTradingDiscoveryService
 from godzillabot.application.use_cases.evaluate_candidates import (
     EvaluateCandidatesUseCase,
     CandidateEvaluationRequest
@@ -82,8 +82,8 @@ class TradingCycleOrchestrator:
         market_data_repo,  # Market data repository
         portfolio_handler: Optional[PortfolioHandler] = None,
         config: Optional[TradingCycleConfig] = None,
-        asset_discovery_service: Optional[AssetDiscoveryService] = None,
-        evaluate_candidates_use_case: Optional[EvaluateCandidatesUseCase] = None
+        evaluate_candidates_use_case: Optional[EvaluateCandidatesUseCase] = None,
+        turtle_discovery_service: Optional[TurtleTradingDiscoveryService] = None
     ):
         """Initialize orchestrator.
         
@@ -98,6 +98,8 @@ class TradingCycleOrchestrator:
             market_data_repo: Market data repository
             portfolio_handler: Portfolio query handler with cost basis support
             config: Trading cycle configuration
+            evaluate_candidates_use_case: Optional candidate evaluation use case
+            turtle_discovery_service: Optional Turtle Trading discovery service
         """
         self._settings = settings
         self._analyze_market = analyze_market_use_case
@@ -109,8 +111,8 @@ class TradingCycleOrchestrator:
         self._market_data_repo = market_data_repo
         self._portfolio_handler = portfolio_handler
         self._config = config or TradingCycleConfig()
-        self._asset_discovery_service = asset_discovery_service
         self._evaluate_candidates = evaluate_candidates_use_case
+        self._turtle_discovery_service = turtle_discovery_service
         
         # Trading output setup
         self._logger = StructuredLogger(__name__)
@@ -219,37 +221,24 @@ class TradingCycleOrchestrator:
                 await self._handle_cycle_error(e)
     
     async def _fetch_market_data(self) -> None:
-        """Market data fetch with formatting and asset discovery.
+        """Market data fetch with formatting.
         
         Fetches both current ticker data and OHLCV historical candles for 4h and 1d timeframes.
-        Only fetches data for ADA/USD and ZEC/USD (allowed trading pairs).
+        Fetches data for all configured trading pairs (including discovered candidates).
         """
         try:
             # Discover new assets from portfolio before fetching market data
             await self._discover_new_assets()
             
-            # SAFEGUARD: Filter to only allowed trading pairs (ADA/USD and ZEC/USD)
-            ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
-            allowed_pairs = [
-                pair for pair in self._settings.trading.pairs 
-                if pair in ALLOWED_TRADING_PAIRS
-            ]
-            
-            if not allowed_pairs:
-                self._logger.warning(
-                    f"No allowed trading pairs found. Expected {ALLOWED_TRADING_PAIRS}, "
-                    f"got {self._settings.trading.pairs}"
-                )
-                self._output.warning(
-                    f"No allowed trading pairs configured. Only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted."
-                )
+            # Use all configured trading pairs (includes discovered candidates)
+            if not self._settings.trading.pairs:
+                self._logger.warning("No trading pairs configured")
                 return
             
-            # Get trading pairs from filtered list
-            pairs = [TradingPair.from_symbol(pair) for pair in allowed_pairs]
+            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
             
             self._logger.info(
-                f"[Market Data] Fetching data for allowed pairs: {', '.join(allowed_pairs)}"
+                f"[Market Data] Fetching data for {len(pairs)} trading pairs: {', '.join(self._settings.trading.pairs)}"
             )
             
             # Fetch market data for each pair
@@ -466,27 +455,19 @@ class TradingCycleOrchestrator:
     async def _analyze_markets(self) -> None:
         """Market analysis with clean visual display.
         
-        Analyzes all allowed trading pairs (ADA/USD and ZEC/USD) using Donchian Channels
+        Analyzes all configured trading pairs (including discovered candidates) using Donchian Channels
         and Turtle Trading strategy. Ensures historical candles are available for analysis.
         """
         try:
-            # SAFEGUARD: Filter to only allowed trading pairs
-            ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
-            allowed_pairs = [
-                pair for pair in self._settings.trading.pairs 
-                if pair in ALLOWED_TRADING_PAIRS
-            ]
-            
-            if not allowed_pairs:
-                self._logger.warning(
-                    f"No allowed trading pairs found for analysis. Expected {ALLOWED_TRADING_PAIRS}"
-                )
+            # Use all configured trading pairs (includes discovered candidates)
+            if not self._settings.trading.pairs:
+                self._logger.warning("No trading pairs configured for analysis")
                 return
             
-            pairs = [TradingPair.from_symbol(pair) for pair in allowed_pairs]
+            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
             
             self._logger.info(
-                f"[Analysis] Analyzing {len(pairs)} allowed pairs: {', '.join(allowed_pairs)} "
+                f"[Analysis] Analyzing {len(pairs)} trading pairs: {', '.join(self._settings.trading.pairs)} "
                 f"using Donchian Channels and Turtle Trading strategy"
             )
             analysis_results = {}
@@ -776,19 +757,19 @@ class TradingCycleOrchestrator:
             action = decision.get('action')
             pair_str = decision.get('pair', self._settings.trading.pairs[0])
             
-            # SAFEGUARD: Only allow trading ADA/USD and ZEC/USD
-            ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
-            if pair_str not in ALLOWED_TRADING_PAIRS:
+            # Validate pair is in configured trading pairs (includes discovered candidates)
+            if pair_str not in self._settings.trading.pairs:
                 self._logger.error(
-                    f"TRADE BLOCKED: {pair_str} is not in allowed trading pairs {ALLOWED_TRADING_PAIRS}"
+                    f"TRADE BLOCKED: {pair_str} is not in configured trading pairs. "
+                    f"Current pairs: {', '.join(self._settings.trading.pairs)}"
                 )
                 self._output.error(
-                    f"Trade blocked: {pair_str} is not an allowed trading pair. "
-                    f"Only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted."
+                    f"Trade blocked: {pair_str} is not in configured trading pairs. "
+                    f"Add it to config.json to enable trading."
                 )
                 raise ValueError(
-                    f"Trading pair {pair_str} is not allowed. "
-                    f"Only {', '.join(ALLOWED_TRADING_PAIRS)} can be traded."
+                    f"Trading pair {pair_str} is not configured. "
+                    f"Configured pairs: {', '.join(self._settings.trading.pairs)}"
                 )
             
             quantity = decision.get('quantity')
@@ -1026,7 +1007,7 @@ class TradingCycleOrchestrator:
             pair = TradingPair(asset, quote_currency)
             
             command = ClosePositionCommand(
-                pair=pair,
+                asset=asset,
                 reason=alert.alert_type
             )
             
@@ -1044,7 +1025,7 @@ class TradingCycleOrchestrator:
             self._logger.error(f"Error closing position for alert: {e}")
     
     async def _wait_for_next_cycle(self) -> None:
-        """Wait before next cycle with appropriate interval."""
+        """Wait before next cycle with asset discovery during wait period."""
         # Use market_data_interval (hourly) as the main cycle interval
         # Each cycle includes: market data → market analysis → Turtle Trading signals → execution → position monitoring
         # Position monitoring happens every cycle, but market analysis only happens hourly
@@ -1052,4 +1033,67 @@ class TradingCycleOrchestrator:
         
         # Use proper cycle logging with consistent formatting
         self._output.cycle_wait(self._context.cycle_number, cycle_interval)
-        await asyncio.sleep(cycle_interval)
+        
+        # Run Turtle Trading asset discovery during wait period
+        # This discovers superior entry candidates without blocking the trading cycle
+        try:
+            if hasattr(self, '_turtle_discovery_service') and self._turtle_discovery_service:
+                # Get current trading pairs to exclude from discovery
+                current_pairs = set(self._settings.trading.pairs)
+                
+                # Run discovery in background (non-blocking)
+                discovery_task = asyncio.create_task(
+                    self._turtle_discovery_service.discover_candidates_during_wait(
+                        wait_duration_seconds=cycle_interval,
+                        exclude_pairs=current_pairs,
+                        current_trading_pairs=self._settings.trading.pairs
+                    )
+                )
+                
+                # Wait for cycle interval (discovery runs concurrently)
+                await asyncio.sleep(cycle_interval)
+                
+                # Wait for discovery to complete (should be done by now)
+                try:
+                    suitable_candidates = await asyncio.wait_for(discovery_task, timeout=10.0)
+                    
+                    # CRITICAL: Reload settings if new pairs were added
+                    # Discovery service automatically adds suitable candidates to config.json
+                    # Reload settings to make them immediately available for purchase decisions
+                    if suitable_candidates:
+                        # Get config file path from discovery service if available
+                        config_file = getattr(self._turtle_discovery_service, '_config_file', 'config.json')
+                        
+                        from godzillabot.shared.config import ConfigLoader
+                        config_loader = ConfigLoader()
+                        
+                        # Small delay to ensure file write is complete
+                        await asyncio.sleep(0.1)
+                        
+                        try:
+                            updated_settings = config_loader.load_from_file(config_file)
+                            
+                            # Update settings in orchestrator
+                            self._settings = updated_settings
+                            
+                            newly_added_count = len(updated_settings.trading.pairs) - len(current_pairs)
+                            if newly_added_count > 0:
+                                self._logger.info(
+                                    f"{Colors.SUCCESS}[Discovery]{Colors.RESET} "
+                                    f"Reloaded settings - {len(updated_settings.trading.pairs)} trading pairs now available "
+                                    f"({newly_added_count} newly added)"
+                                )
+                        except Exception as e:
+                            self._logger.warning(f"Failed to reload settings after discovery: {e}")
+                            # Continue with existing settings - pairs will be available next cycle
+                        
+                except asyncio.TimeoutError:
+                    self._logger.warning("Asset discovery still running after cycle wait")
+            else:
+                # No discovery service available, just wait
+                await asyncio.sleep(cycle_interval)
+        except Exception as e:
+            # Don't let discovery errors block trading cycle
+            self._logger.warning(f"Asset discovery error during wait: {e}")
+            # Still wait for the full cycle interval
+            await asyncio.sleep(cycle_interval)

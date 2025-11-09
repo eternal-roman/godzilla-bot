@@ -132,12 +132,21 @@ class PortfolioValueCalculator:
                             total_cost_paid = total_cost_usd
                         else:
                             # Discrepancy detected - recalculate using avg_entry_price
-                            self._logger.warning(
-                                f"Cost basis discrepancy for {position.asset}: "
-                                f"Kraken total_cost_usd=${total_cost_usd:.2f} vs "
-                                f"calculated=${expected_cost:.2f} ({cost_diff_pct:.1%} difference). "
-                                f"Using calculated value."
-                            )
+                            self._logger.warning("")
+                            self._logger.warning(f"╔══════════════════════════════════════════════════════════════════════╗")
+                            self._logger.warning(f"║  DISCLAIMER: Cost Basis Calculation Discrepancy Detected            ║")
+                            self._logger.warning(f"╚══════════════════════════════════════════════════════════════════════╝")
+                            self._logger.warning(f"")
+                            self._logger.warning(f"Asset: {position.asset}")
+                            self._logger.warning(f"  └─ Kraken API total_cost_usd: ${total_cost_usd:.2f}")
+                            self._logger.warning(f"  └─ Calculated from avg_entry_price: ${expected_cost:.2f}")
+                            self._logger.warning(f"  └─ Difference: {cost_diff_pct:.1%}")
+                            self._logger.warning(f"")
+                            self._logger.warning(f"Using calculated value for accuracy. This may occur when:")
+                            self._logger.warning(f"  • Current holdings differ from Kraken's FIFO calculation")
+                            self._logger.warning(f"  • Partial sells have been executed")
+                            self._logger.warning(f"  • Trade history synchronization is in progress")
+                            self._logger.warning(f"")
                             total_cost_paid = expected_cost
                     else:
                         # No total_cost_usd available - calculate from avg_entry_price
@@ -332,10 +341,16 @@ class PortfolioValueCalculator:
                 self._logger.warning(f"Failed to get trade history from database for {asset}: {e}")
         
         # LAST RESORT: No trade history available from any source
-        self._logger.warning(
-            f"No cost basis data available for {asset} from Kraken API or database. "
-            f"Using position entry price fallback (low confidence)."
-        )
+        self._logger.info("")
+        self._logger.info(f"╔══════════════════════════════════════════════════════════════════════╗")
+        self._logger.info(f"║  INFO: Using Position Entry Price for Cost Basis                   ║")
+        self._logger.info(f"╚══════════════════════════════════════════════════════════════════════╝")
+        self._logger.info(f"")
+        self._logger.info(f"Asset: {asset}")
+        self._logger.info(f"  └─ No cost basis data available from Kraken API or database")
+        self._logger.info(f"  └─ Using position entry price (acceptable for portfolio tracking)")
+        self._logger.info(f"  └─ For accurate cost basis, ensure trade history is imported")
+        self._logger.info(f"")
         return None
     
     def _determine_position_status(

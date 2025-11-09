@@ -204,6 +204,26 @@ class ConfigLoader:
         except json.JSONDecodeError as e:
             raise ConfigValidationError(f"Invalid JSON in config file: {e}")
     
+    def save_to_file(self, settings: Settings, file_path: str) -> None:
+        """Save configuration to JSON file.
+        
+        Args:
+            settings: Settings object to save
+            file_path: Path to configuration file
+        """
+        path = Path(file_path)
+        
+        # Ensure directory exists
+        path.parent.mkdir(parents=True, exist_ok=True)
+        
+        try:
+            # Convert to dict and save as JSON with indentation
+            data = settings.to_dict()
+            with open(path, 'w') as f:
+                json.dump(data, f, indent=2)
+        except Exception as e:
+            raise ConfigValidationError(f"Failed to save config file: {e}")
+    
     def load_from_env(self) -> Settings:
         """Load configuration from environment variables."""
         data = {

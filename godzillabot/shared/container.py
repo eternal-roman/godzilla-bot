@@ -562,6 +562,19 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
     
     container.register_singleton(MonitorPositionsUseCase, factory=create_monitor_positions_use_case)
     
+    # Register Turtle Trading Discovery Service
+    def create_turtle_discovery_service():
+        from godzillabot.infrastructure.services.turtle_trading_discovery import TurtleTradingDiscoveryService
+        return TurtleTradingDiscoveryService(
+            exchange_service=container.get('ExchangeService'),
+            market_data_repo=container.get(MarketDataRepository),
+            config_loader=container.get(ConfigLoader),
+            config_file=config_file,  # Use same config file as container
+            logger=StructuredLogger("godzillabot.turtle_discovery")
+        )
+    
+    container.register_singleton('TurtleTradingDiscoveryService', factory=create_turtle_discovery_service)
+    
     # Register trading cycle orchestrator with Turtle Trading Strategy
     def create_trading_orchestrator():
         from godzillabot.application.commands.base import CommandBus
@@ -587,8 +600,9 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
                 signal_evaluation_interval=trading_constants.signal_evaluation_interval_sec,  # Used for signal evaluation
                 position_monitoring_interval=trading_constants.position_monitoring_interval_sec
             ),
-            asset_discovery_service=container.get(AssetDiscoveryService),
-            evaluate_candidates_use_case=container.get(EvaluateCandidatesUseCase)
+            asset_discovery_service=None,  # Deprecated - using TurtleTradingDiscoveryService instead
+            evaluate_candidates_use_case=container.get(EvaluateCandidatesUseCase),
+            turtle_discovery_service=container.get('TurtleTradingDiscoveryService', None)
         )
     
     container.register_singleton(TradingCycleOrchestrator, factory=create_trading_orchestrator)
