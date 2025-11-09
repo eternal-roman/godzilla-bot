@@ -567,12 +567,13 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         if not hasattr(exchange_service, 'get_cost_basis_from_kraken'):
             return None
         
-        async def get_kraken_cost_basis(asset: str, quote_currency: str = 'USD'):
+        async def get_kraken_cost_basis(asset: str, quote_currency: str = 'USD', current_holding: Optional[Any] = None):
             """Fetch cost basis directly from Kraken API."""
             try:
                 return await exchange_service.get_cost_basis_from_kraken(
                     asset=asset,
-                    quote_currency=quote_currency
+                    quote_currency=quote_currency,
+                    current_holding=current_holding
                 )
             except Exception as e:
                 self._logger.warning(f"Failed to fetch Kraken cost basis for {asset}: {e}")

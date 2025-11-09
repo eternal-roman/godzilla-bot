@@ -46,7 +46,7 @@ class PortfolioValueCalculator:
         self,
         cost_basis_calculator: CostBasisCalculator,
         get_trade_history_fn: Optional[Callable[[str], Awaitable[List[Dict[str, Any]]]]] = None,
-        get_kraken_cost_basis_fn: Optional[Callable[[str, str], Awaitable[Optional[Dict[str, Any]]]]] = None,
+        get_kraken_cost_basis_fn: Optional[Callable[[str, str, Optional[Decimal]], Awaitable[Optional[Dict[str, Any]]]]] = None,
         logger: Optional[StructuredLogger] = None
     ):
         """Initialize portfolio calculator.
@@ -240,7 +240,9 @@ class PortfolioValueCalculator:
             for asset_info in low_confidence_assets:
                 self._logger.warning(f"{Colors.WARNING}[Warning]{Colors.RESET} Asset: {asset_info['asset']}")
                 self._logger.warning(f"  └─ Holdings: {asset_info['holding']:.6f}")
-                self._logger.warning(f"  └─ Cost Basis Method: {asset_info['method']}")
+                # Format method name: uppercase for acronyms (FIFO), title case for others
+                method_display = asset_info['method'].upper() if asset_info['method'] == 'fifo' else asset_info['method'].replace('_', ' ').title()
+                self._logger.warning(f"  └─ Cost Basis Method: {method_display}")
                 self._logger.warning(f"  └─ Confidence: {asset_info['confidence']:.1%}")
                 self._logger.warning("")
             
@@ -286,8 +288,9 @@ class PortfolioValueCalculator:
                 
                 # Fetch cost basis from Kraken (uses USD as default quote currency)
                 # Add timeout wrapper (30 seconds) to prevent hanging on slow API calls
+                # Pass current_holding for accurate confidence calculation
                 kraken_data = await asyncio.wait_for(
-                    self._get_kraken_cost_basis_fn(asset, 'USD'),
+                    self._get_kraken_cost_basis_fn(asset, 'USD', current_holding),
                     timeout=30.0
                 )
                 
@@ -341,9 +344,11 @@ class PortfolioValueCalculator:
                     )
                     
                     if result and result.is_valid:
+                        # Format method name for display
+                        method_display = result.method_used.value.upper() if result.method_used.value == 'fifo' else result.method_used.value.replace('_', ' ').title()
                         self._logger.debug(
                             f"Cost basis calculated from database trade history for {asset}: "
-                            f"${result.avg_entry_price:.4f} (method: {result.method_used.value}, "
+                            f"${result.avg_entry_price:.4f} (method: {method_display}, "
                             f"confidence: {result.confidence_score:.1%})"
                         )
                         return result
@@ -449,9 +454,11 @@ class PortfolioValueCalculator:
                 validation_results['medium_confidence_positions'] += 1
             else:
                 validation_results['low_confidence_positions'] += 1
+                # Format method name for display
+                method_display = detail.cost_basis_method.upper() if detail.cost_basis_method == 'fifo' else detail.cost_basis_method.replace('_', ' ').title()
                 validation_results['accuracy_issues'].append(
                     f"{detail.asset}: Low confidence ({detail.confidence_score:.1%}) "
-                    f"using {detail.cost_basis_method}"
+                    f"using {method_display}"
                 )
         
         # Overall assessment

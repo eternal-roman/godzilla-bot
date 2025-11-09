@@ -592,7 +592,8 @@ class KrakenExchangeAdapter:
     async def get_cost_basis_from_kraken(
         self,
         asset: str,
-        quote_currency: str = 'USD'
+        quote_currency: str = 'USD',
+        current_holding: Optional[Decimal] = None
     ) -> Optional[Dict[str, Any]]:
         """Fetch cost basis from Kraken for a specific asset before selling.
         
@@ -607,6 +608,7 @@ class KrakenExchangeAdapter:
         Args:
             asset: Base asset symbol (e.g., 'ADA', 'BTC')
             quote_currency: Quote currency (default 'USD')
+            current_holding: Current holding quantity for coverage-based confidence calculation
             
         Returns:
             Dictionary with cost basis information:
@@ -813,17 +815,34 @@ class KrakenExchangeAdapter:
             
             avg_entry_price = total_cost / total_quantity
             
-            # Calculate confidence score based on trade count and data quality
+            # Calculate confidence score based on coverage ratio (PRIMARY) and trade count (SECONDARY)
             trades_count = len(remaining_buys)  # Use remaining buys count, not all buys
-            confidence_score = min(1.0, trades_count / 10.0)  # Higher confidence with more trades
             
-            # Check if trades are recent (within last 30 days) - older trades reduce confidence
+            # PRIMARY: Coverage ratio - how much of current holding is accounted for by trade history
+            if current_holding and current_holding > 0:
+                coverage_ratio = min(float(total_quantity / current_holding), 1.0)
+            else:
+                # If current holding not provided, assume full coverage if we have trades
+                coverage_ratio = 1.0 if trades_count > 0 else 0.0
+            
+            # SECONDARY: Trade count factor (more trades = slightly higher confidence)
+            # But coverage is more important - 1 trade with 100% coverage > 10 trades with 50% coverage
+            trade_count_factor = min(1.0, 0.5 + (trades_count / 20.0))  # 0.5-1.0 range
+            
+            # Combine: Coverage is primary (80% weight), trade count is secondary (20% weight)
+            confidence_score = (coverage_ratio * 0.8) + (trade_count_factor * 0.2)
+            
+            # Ensure minimum confidence if we have any coverage
+            if coverage_ratio > 0:
+                confidence_score = max(confidence_score, 0.5)  # At least 50% if we have some coverage
+            
+            # Check if trades are recent (within last 30 days) - older trades reduce confidence slightly
             if remaining_buys:
                 latest_trade_time = max(t.get('timestamp', 0) for t in remaining_buys) / 1000  # Convert to seconds
                 if latest_trade_time > 0:
                     days_old = (time.time() - latest_trade_time) / 86400
                     if days_old > 30:
-                        confidence_score *= 0.8  # Reduce confidence for old trades
+                        confidence_score *= 0.95  # Slight reduction for old trades (was 0.8, too aggressive)
             
             self._logger.info(
                 f"{Colors.INFO}[Cost Basis]{Colors.RESET} "
@@ -832,6 +851,7 @@ class KrakenExchangeAdapter:
                 f"Total Cost: ${float(total_cost):.2f}, "
                 f"Remaining Quantity: {float(total_quantity):.6f}, "
                 f"Trades Used: {trades_count}, "
+                f"Coverage: {coverage_ratio:.1%}, "
                 f"Confidence: {confidence_score:.1%}"
             )
             
