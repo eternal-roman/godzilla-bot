@@ -662,7 +662,8 @@ class KrakenExchangeAdapter:
                     if len(batch) < batch_size:
                         break
                     
-                    offset += len(batch)
+                    # Increment offset by batch_size for next page (Kraken's ofs parameter)
+                    offset += batch_size
                     
                     # Small delay to respect rate limits
                     if iteration > 0:
@@ -681,15 +682,33 @@ class KrakenExchangeAdapter:
                 )
                 return None
             
+            # Standardize trade symbols (CCXT should do this, but ensure consistency)
+            standardized_trades = []
+            for trade in all_trades:
+                trade_symbol = trade.get('symbol', '')
+                # Standardize symbol format if needed
+                if '/' in trade_symbol:
+                    base, quote = trade_symbol.split('/')
+                    base = KrakenAssetMapper.from_kraken(base)
+                    quote = KrakenAssetMapper.from_kraken(quote)
+                    standardized_symbol = f"{base}/{quote}"
+                else:
+                    standardized_symbol = trade_symbol
+                
+                # Create standardized trade dict
+                standardized_trade = trade.copy()
+                standardized_trade['symbol'] = standardized_symbol
+                standardized_trades.append(standardized_trade)
+            
             # Filter to only buy trades for this asset
             buy_trades = [
-                t for t in all_trades
+                t for t in standardized_trades
                 if t.get('side') == 'buy' and t.get('symbol') == symbol
             ]
             
             # Filter sell trades for FIFO calculation
             sell_trades = [
-                t for t in all_trades
+                t for t in standardized_trades
                 if t.get('side') == 'sell' and t.get('symbol') == symbol
             ]
             
