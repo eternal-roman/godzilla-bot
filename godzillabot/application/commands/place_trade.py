@@ -129,9 +129,24 @@ class PlaceTradeCommandHandler(CommandHandler[PlaceTradeCommand, TradeExecutionR
                     elif isinstance(result.fees, (int, float)):
                         fees_value = float(result.fees)
                 
+                # Handle executed_price safely - might be Price object, float, or string
+                executed_price_value = None
+                if result.executed_price:
+                    if hasattr(result.executed_price, 'value'):
+                        executed_price_value = float(result.executed_price.value)
+                    elif isinstance(result.executed_price, (int, float)):
+                        executed_price_value = float(result.executed_price)
+                    elif isinstance(result.executed_price, str):
+                        try:
+                            executed_price_value = float(result.executed_price)
+                        except (ValueError, TypeError):
+                            self._logger.warning(
+                                f"Could not parse executed_price: {result.executed_price}"
+                            )
+                
                 self._logger.success(
                     f"Trade executed successfully: {result.exchange_order_id}",
-                    executed_price=float(result.executed_price.value) if result.executed_price else None,
+                    executed_price=executed_price_value,
                     fees=fees_value
                 )
             else:

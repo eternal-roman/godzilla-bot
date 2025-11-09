@@ -839,14 +839,22 @@ class TradingCycleOrchestrator:
             result = await self._command_bus.execute(command)
             
             # Trade execution logging
-            if result and hasattr(result, 'success') and result.success:
-                # Handle both Price object and float (defensive)
+            # Check result status - TradeExecutionResult has 'status' attribute
+            if result and hasattr(result, 'status') and result.status.value == "SUCCESS":
+                # Handle both Price object, float, or string (defensive)
                 executed_price = None
                 if hasattr(result, 'executed_price') and result.executed_price:
                     if hasattr(result.executed_price, 'value'):
                         executed_price = float(result.executed_price.value)
-                    else:
+                    elif isinstance(result.executed_price, (int, float)):
                         executed_price = float(result.executed_price)
+                    elif isinstance(result.executed_price, str):
+                        try:
+                            executed_price = float(result.executed_price)
+                        except (ValueError, TypeError):
+                            self._logger.warning(
+                                f"Could not parse executed_price: {result.executed_price}"
+                            )
                 
                 if executed_price is None:
                     self._logger.warning(f"Trade executed but no execution price available for {pair_str}")
@@ -938,8 +946,8 @@ class TradingCycleOrchestrator:
                     await position_repo.update(position)
                     
                     cleaned_count += 1
-                    self._logger.info(
-                        f"{Colors.WARNING}[Cleanup]{Colors.RESET} "
+                    # Log individual cleanup at debug level to avoid cluttering console
+                    self._logger.debug(
                         f"Closed stale position: {asset} "
                         f"(No balance: {balance_amount:.6f}, Not in trading pairs)"
                     )
@@ -950,9 +958,10 @@ class TradingCycleOrchestrator:
                         f"Position {asset} has no balance but is a trading candidate - keeping"
                     )
             
+            # Only log summary if positions were cleaned (keep console clean)
             if cleaned_count > 0:
-                self._logger.info(
-                    f"{Colors.SUCCESS}[Cleanup]{Colors.RESET} "
+                self._logger.debug(
+                    f"{Colors.CLEANUP}[Cleanup]{Colors.RESET} "
                     f"Cleaned up {cleaned_count} stale position(s)"
                 )
                 
