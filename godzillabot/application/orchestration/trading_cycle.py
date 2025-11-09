@@ -70,6 +70,9 @@ class TradingContext:
 class TradingCycleOrchestrator:
     """Trading cycle orchestrator with console interface and dual logging."""
     
+    # Pairs excluded from active trading (accumulation only - tracked but not traded)
+    EXCLUDED_TRADING_PAIRS = {"BTC/USD"}  # BTC/USD is accumulation-only, revenue stored here periodically
+    
     def __init__(
         self,
         settings: Settings,
@@ -235,17 +238,28 @@ class TradingCycleOrchestrator:
                 self._logger.warning("No trading pairs configured")
                 return
             
-            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+            # Filter out excluded pairs for trading analysis (but still fetch basic data for portfolio tracking)
+            trading_pairs = [
+                pair for pair in self._settings.trading.pairs 
+                if pair not in self.EXCLUDED_TRADING_PAIRS
+            ]
+            all_pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+            
+            excluded_info = ""
+            if self.EXCLUDED_TRADING_PAIRS:
+                excluded = [p for p in self._settings.trading.pairs if p in self.EXCLUDED_TRADING_PAIRS]
+                if excluded:
+                    excluded_info = f" (excluding accumulation-only: {', '.join(excluded)})"
             
             self._logger.info(
-                f"[Market Data] Fetching data for {len(pairs)} trading pairs: {', '.join(self._settings.trading.pairs)}"
+                f"[Market Data] Fetching data for {len(all_pairs)} pairs{excluded_info}"
             )
             
-            # Fetch market data for each pair
+            # Fetch market data for all pairs (including excluded ones for portfolio tracking)
             market_data = {}
-            for pair in pairs:
+            for pair in all_pairs:
                 try:
-                    # Fetch current ticker data with timeout
+                    # Fetch current ticker data with timeout (needed for portfolio tracking)
                     data = await asyncio.wait_for(
                         self._exchange_service.get_market_data(pair),
                         timeout=self._config.exchange_timeout
@@ -258,18 +272,20 @@ class TradingCycleOrchestrator:
                         )
                         market_data[str(pair)] = data
                     
-                    # Proactively fetch OHLCV historical candles for 4h and 1d timeframes with timeout
-                    # This ensures Donchian Channel calculations have sufficient data
-                    self._logger.info(
-                        f"[OHLCV] Fetching historical candles for {pair} (4h, 1d) for Donchian Channel analysis"
-                    )
-                    await asyncio.wait_for(
-                        self._fetch_ohlcv_data(pair, ['4h', '1d']),
-                        timeout=self._config.exchange_timeout * 2  # OHLCV can take longer
-                    )
-                    self._logger.info(
-                        f"[OHLCV] Successfully fetched historical candles for {pair}"
-                    )
+                    # Only fetch OHLCV for trading pairs (exclude accumulation-only pairs)
+                    if str(pair) in trading_pairs:
+                        # Proactively fetch OHLCV historical candles for 4h and 1d timeframes with timeout
+                        # This ensures Donchian Channel calculations have sufficient data
+                        self._logger.info(
+                            f"[OHLCV] Fetching historical candles for {pair} (4h, 1d) for Donchian Channel analysis"
+                        )
+                        await asyncio.wait_for(
+                            self._fetch_ohlcv_data(pair, ['4h', '1d']),
+                            timeout=self._config.exchange_timeout * 2  # OHLCV can take longer
+                        )
+                        self._logger.info(
+                            f"[OHLCV] Successfully fetched historical candles for {pair}"
+                        )
                     
                 except asyncio.TimeoutError:
                     self._logger.warning(f"Timeout fetching data for {pair} (>{self._config.exchange_timeout}s)")
@@ -460,14 +476,26 @@ class TradingCycleOrchestrator:
         """
         try:
             # Use all configured trading pairs (includes discovered candidates)
-            if not self._settings.trading.pairs:
-                self._logger.warning("No trading pairs configured for analysis")
+            # Filter out excluded pairs (e.g., BTC/USD is accumulation-only)
+            trading_pairs = [
+                pair for pair in self._settings.trading.pairs 
+                if pair not in self.EXCLUDED_TRADING_PAIRS
+            ]
+            
+            if not trading_pairs:
+                self._logger.warning("No trading pairs configured for analysis (excluding accumulation-only pairs)")
                 return
             
-            pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+            pairs = [TradingPair.from_symbol(pair) for pair in trading_pairs]
+            
+            excluded_info = ""
+            if self.EXCLUDED_TRADING_PAIRS:
+                excluded = [p for p in self._settings.trading.pairs if p in self.EXCLUDED_TRADING_PAIRS]
+                if excluded:
+                    excluded_info = f" (excluding accumulation-only: {', '.join(excluded)})"
             
             self._logger.info(
-                f"[Analysis] Analyzing {len(pairs)} trading pairs: {', '.join(self._settings.trading.pairs)} "
+                f"[Analysis] Analyzing {len(pairs)} trading pairs: {', '.join(trading_pairs)}{excluded_info} "
                 f"using Donchian Channels and Turtle Trading strategy"
             )
             analysis_results = {}
@@ -526,9 +554,13 @@ class TradingCycleOrchestrator:
             
             # Convert market analysis results to trading decisions
             # Market analysis already contains Turtle Trading signals
+            # Filter out excluded pairs (e.g., BTC/USD is accumulation-only)
             decisions = {}
             
             for pair_symbol, analysis in self._context.market_analysis.items():
+                # Skip excluded pairs (shouldn't be in analysis, but double-check for safety)
+                if pair_symbol in self.EXCLUDED_TRADING_PAIRS:
+                    continue
                 # Extract signal from Turtle Trading analysis
                 signal = analysis.signal
                 confidence = analysis.confidence
@@ -693,6 +725,10 @@ class TradingCycleOrchestrator:
                 executed_any = False
                 
                 for pair_symbol, pair_data in all_decisions.items():
+                    # Skip excluded pairs (e.g., BTC/USD is accumulation-only)
+                    if pair_symbol in self.EXCLUDED_TRADING_PAIRS:
+                        continue
+                    
                     decision = pair_data.get('decision', {})
                     action = decision.get('action', 'HOLD')
                     confidence = decision.get('confidence', 0.0)
@@ -1148,7 +1184,8 @@ class TradingCycleOrchestrator:
         try:
             if hasattr(self, '_turtle_discovery_service') and self._turtle_discovery_service:
                 # Get current trading pairs to exclude from discovery
-                current_pairs = set(self._settings.trading.pairs)
+                # Also exclude accumulation-only pairs (e.g., BTC/USD)
+                current_pairs = set(self._settings.trading.pairs) | self.EXCLUDED_TRADING_PAIRS
                 
                 # Run discovery in background (non-blocking)
                 discovery_task = asyncio.create_task(
