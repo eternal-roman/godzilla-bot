@@ -21,6 +21,9 @@ class DonchianChannelsService:
     - Middle Channel: (Upper + Lower) / 2
     """
     
+    # Pairs excluded from analysis (accumulation-only, not traded)
+    EXCLUDED_PAIRS = {"BTC/USD"}
+    
     def __init__(self, market_data_repo=None, exchange_service=None, logger: Optional[StructuredLogger] = None):
         """Initialize Donchian Channels service.
         
@@ -48,7 +51,18 @@ class DonchianChannelsService:
             
         Returns:
             Dictionary with upper, lower, middle channels and current price position
+            
+        Raises:
+            ValueError: If pair is excluded from analysis
         """
+        # Check if pair is excluded from analysis
+        pair_symbol = f"{pair.base}/{pair.quote}"
+        if pair_symbol in self.EXCLUDED_PAIRS:
+            raise ValueError(
+                f"{pair_symbol} is excluded from Donchian Channel analysis "
+                f"(accumulation-only pair, not traded)"
+            )
+        
         try:
             # Fetch historical OHLCV data
             ohlcv_data = None

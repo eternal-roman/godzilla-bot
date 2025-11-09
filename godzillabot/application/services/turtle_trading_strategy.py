@@ -56,6 +56,9 @@ class TurtleTradingStrategy:
     - Exit signals use exit channel levels (10-day for System 1, 20-day for System 2)
     """
     
+    # Pairs excluded from analysis (accumulation-only, not traded)
+    EXCLUDED_PAIRS = {"BTC/USD"}
+    
     def __init__(
         self,
         donchian_service: DonchianChannelsService,
@@ -86,6 +89,24 @@ class TurtleTradingStrategy:
         Returns:
             Turtle Trading signal with entry/exit rules
         """
+        # Check if pair is excluded from analysis
+        pair_symbol = f"{pair.base}/{pair.quote}"
+        if pair_symbol in self.EXCLUDED_PAIRS:
+            self._logger.debug(
+                f"Skipping Turtle Trading analysis for {pair_symbol} "
+                f"(excluded pair, accumulation-only)"
+            )
+            return TurtleTradingSignal(
+                signal=TurtleSignal.HOLD,
+                system="None",
+                entry_price=None,
+                stop_loss=None,
+                take_profit=None,
+                confidence=0.0,
+                reasoning=f"{pair_symbol} is excluded from trading analysis (accumulation-only)",
+                donchian_data={}
+            )
+        
         if timeframes is None:
             timeframes = ['4h', '1d']
         
