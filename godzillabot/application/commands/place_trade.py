@@ -121,10 +121,18 @@ class PlaceTradeCommandHandler(CommandHandler[PlaceTradeCommand, TradeExecutionR
             result = await self._execute_trade_use_case.execute(request)
             
             if result.status.value == "SUCCESS":
+                # Handle fees safely - fees might be None, Money object, or float
+                fees_value = None
+                if result.fees:
+                    if hasattr(result.fees, 'amount'):
+                        fees_value = float(result.fees.amount)
+                    elif isinstance(result.fees, (int, float)):
+                        fees_value = float(result.fees)
+                
                 self._logger.success(
                     f"Trade executed successfully: {result.exchange_order_id}",
                     executed_price=float(result.executed_price.value) if result.executed_price else None,
-                    fees=float(result.fees.amount) if result.fees else None
+                    fees=fees_value
                 )
             else:
                 self._logger.warning(

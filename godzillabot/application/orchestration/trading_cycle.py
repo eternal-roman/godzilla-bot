@@ -814,7 +814,7 @@ class TradingCycleOrchestrator:
                 quantity_float = float(quantity)
             
             # Create and execute trade command with Turtle Trading stop_loss and take_profit
-            from godzillabot.core.value_objects import Price
+            from godzillabot.core.value_objects import Price, Quantity
             
             stop_loss_price = None
             take_profit_price = None
@@ -827,7 +827,7 @@ class TradingCycleOrchestrator:
             command = PlaceTradeCommand(
                 pair=TradingPair.from_symbol(pair_str),
                 side=OrderSide.BUY if action == 'BUY' else OrderSide.SELL,
-                quantity=quantity_float,
+                quantity=Quantity(quantity_float),
                 order_type='market',
                 stop_loss=stop_loss_price,
                 take_profit=take_profit_price,
@@ -863,9 +863,109 @@ class TradingCycleOrchestrator:
         except Exception as e:
             self._output.error(f"Trade execution error: {str(e)}")
     
+    async def _cleanup_stale_positions(self) -> None:
+        """Clean up stale positions that aren't Donchian trading candidates.
+        
+        Removes positions that:
+        1. Don't have actual balance on exchange
+        2. Aren't in configured trading pairs (not Donchian candidates)
+        """
+        try:
+            from godzillabot.core.utils.asset_utils import get_base_asset
+            
+            # Get position repository from portfolio handler
+            if not self._portfolio_handler or not hasattr(self._portfolio_handler, '_position_repo'):
+                # Can't access position repo, skip cleanup
+                self._logger.debug("Cannot access position repository for cleanup")
+                return
+            
+            position_repo = self._portfolio_handler._position_repo
+            
+            # Get all open positions from database
+            open_positions = await position_repo.find_open_positions()
+            
+            if not open_positions:
+                return
+            
+            # Get actual exchange balances
+            try:
+                exchange_balances = await self._exchange_service.get_balance()
+            except Exception as e:
+                self._logger.warning(f"Failed to get exchange balances for cleanup: {e}")
+                return
+            
+            # Get configured trading pairs (Donchian candidates)
+            configured_pairs = set(self._settings.trading.pairs)
+            
+            # Track cleaned positions
+            cleaned_count = 0
+            
+            for position in open_positions:
+                asset = position.asset
+                base_asset = get_base_asset(asset)
+                
+                # Check if position has actual balance on exchange
+                # Check both base asset and any staked variants
+                has_balance = False
+                balance_amount = 0.0
+                
+                # Check base asset balance
+                if base_asset in exchange_balances:
+                    balance_amount = exchange_balances[base_asset]
+                    if balance_amount > 0.001:  # Small tolerance for rounding
+                        has_balance = True
+                
+                # Check staked variants
+                if not has_balance:
+                    for exchange_asset, balance in exchange_balances.items():
+                        if get_base_asset(exchange_asset) == base_asset and balance > 0.001:
+                            balance_amount = balance
+                            has_balance = True
+                            break
+                
+                # Check if asset is in configured trading pairs (Donchian candidate)
+                pair_symbol = f"{base_asset}/USD"
+                is_trading_candidate = pair_symbol in configured_pairs
+                
+                # Close position if: no balance AND not a trading candidate
+                if not has_balance and not is_trading_candidate:
+                    # Mark position as closed
+                    position.is_closed = True
+                    position.exit_price = position.entry_price  # Use entry price as exit (no actual trade)
+                    position.closed_at = datetime.now()
+                    
+                    # Save closed position
+                    await position_repo.update(position)
+                    
+                    cleaned_count += 1
+                    self._logger.info(
+                        f"{Colors.WARNING}[Cleanup]{Colors.RESET} "
+                        f"Closed stale position: {asset} "
+                        f"(No balance: {balance_amount:.6f}, Not in trading pairs)"
+                    )
+                elif not has_balance and is_trading_candidate:
+                    # Position has no balance but is a trading candidate - might be a future position
+                    # Log but don't close (could be a position we're about to open)
+                    self._logger.debug(
+                        f"Position {asset} has no balance but is a trading candidate - keeping"
+                    )
+            
+            if cleaned_count > 0:
+                self._logger.info(
+                    f"{Colors.SUCCESS}[Cleanup]{Colors.RESET} "
+                    f"Cleaned up {cleaned_count} stale position(s)"
+                )
+                
+        except Exception as e:
+            # Don't fail position monitoring if cleanup fails
+            self._logger.warning(f"Failed to cleanup stale positions: {e}")
+    
     async def _monitor_positions(self) -> None:
         """Position monitoring with visual display."""
         try:
+            # Clean up stale positions before monitoring
+            await self._cleanup_stale_positions()
+            
             # Get portfolio status with timeout
             portfolio_status = await asyncio.wait_for(
                 self._get_portfolio_status(),

@@ -514,10 +514,21 @@ class ExecuteTradeUseCase:
                 position.close(exit_price)
                 
                 # Calculate P&L (position.close() already calculates this, but we recalculate with fees)
+                # Handle fees safely - fees might be None, Money object, or float
+                fees_value = 0.0
+                if result.fees:
+                    if hasattr(result.fees, 'amount'):
+                        fees_value = float(result.fees.amount)
+                    elif isinstance(result.fees, (int, float)):
+                        fees_value = float(result.fees)
+                    else:
+                        # Unexpected type, log warning and skip fees
+                        self._logger.warning(f"Unexpected fees type: {type(result.fees)}, skipping fees in P&L calculation")
+                
                 pnl = (
                     (executed_price_value - entry_price_value) *
                     float(trade.quantity.value) -
-                    (float(result.fees.amount) if result.fees else 0.0)
+                    fees_value
                 )
                 # Override the P&L calculated by close() to include fees
                 position.realized_pnl = Money(pnl, trade.pair.quote)
