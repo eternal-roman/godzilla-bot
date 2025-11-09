@@ -247,7 +247,8 @@ class ConsoleApplication:
                 get_balance_fn=self._exchange_service.get_balance,
                 get_trade_history_fn=get_trade_history,
                 get_btc_usd_rate_fn=get_btc_usd_rate,
-                exchange_service=self._exchange_service
+                exchange_service=self._exchange_service,
+                settings=self._settings  # Pass settings for trading pairs
             )
             
             query_bus.register(
@@ -278,8 +279,7 @@ class ConsoleApplication:
                 exchange_service=self._exchange_service,
                 market_data_repo=market_repo,
                 portfolio_handler=portfolio_handler,
-                config=cycle_config,
-                asset_discovery_service=None  # Optional - can add later if needed
+                config=cycle_config
             )
             
             # Initialize command handler with simple buses for console commands

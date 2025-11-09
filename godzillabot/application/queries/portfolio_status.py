@@ -10,6 +10,7 @@ from godzillabot.core.repositories import PositionRepository, MarketDataReposito
 from godzillabot.core.entities import Position
 from godzillabot.core.services.cost_basis_calculator import CostBasisCalculator
 from godzillabot.core.services.portfolio_calculator import PortfolioValueCalculator, PortfolioValue
+from godzillabot.core.utils.asset_utils import parse_asset_name, get_base_asset
 from godzillabot.infrastructure.logging import StructuredLogger
 
 
@@ -110,7 +111,9 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         get_btc_usd_rate_fn: Optional[Callable[[], Awaitable[Decimal]]] = None,
         logger: Optional[StructuredLogger] = None,
         asset_discovery_service: Optional[Any] = None,
-        exchange_service: Optional[Any] = None
+        exchange_service: Optional[Any] = None,
+        settings: Optional[Any] = None,
+        config_file: str = "config.json"
     ):
         """Initialize handler.
         
@@ -134,6 +137,8 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         self._logger = logger or StructuredLogger(__name__)
         self._asset_discovery_service = asset_discovery_service
         self._exchange_service = exchange_service
+        self._settings = settings
+        self._config_file = config_file
         
         # Debug logging for asset discovery service injection
         if self._asset_discovery_service:
@@ -152,21 +157,33 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
     
     def _get_supported_trading_pairs(self) -> List[str]:
         """Get list of supported trading pairs from configuration."""
+        # Use injected settings if available
+        if self._settings:
+            return self._settings.trading.pairs
+        
+        # Fallback to loading from config file
         try:
             from godzillabot.shared.config import ConfigLoader
             config_loader = ConfigLoader()
-            settings = config_loader.load_from_file('config.json')
+            settings = config_loader.load_from_file(self._config_file)
             return settings.trading.pairs
         except Exception as e:
             # Fallback to default pairs if config unavailable
             return ["ADA/USD"]
     
     def _parse_asset_name(self, asset: str) -> tuple[str, str]:
-        """Parse asset name into base asset and suffix."""
-        parts = asset.split('.')
-        base = parts[0]
-        suffix = parts[1] if len(parts) > 1 else ''
-        return base, suffix
+        """Parse asset name into base asset and suffix.
+        
+        DEPRECATED: Use godzillabot.core.utils.asset_utils.parse_asset_name instead.
+        Kept for backward compatibility.
+        
+        Args:
+            asset: Asset name (may include suffix like .STAKED, .F, etc.)
+            
+        Returns:
+            Tuple of (base_asset, suffix)
+        """
+        return parse_asset_name(asset)
     
     async def _handle_unsupported_asset(
         self, 
@@ -174,29 +191,34 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         balance: float, 
         base_currency: str
     ) -> bool:
-        """Handle unsupported asset by checking if it's in allowed trading pairs.
+        """Handle unsupported asset by checking if it's in configured trading pairs.
         
-        DISABLED: Asset discovery is disabled. Only ADA/USD and ZEC/USD are allowed.
+        DISABLED: Asset discovery is disabled. Only configured trading pairs are allowed.
         This prevents wasting API calls on assets we won't trade.
         
         Returns:
             bool: False (asset discovery disabled)
         """
-        # SAFEGUARD: Only allow ADA/USD and ZEC/USD
-        ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
-        base_asset = asset.split('.')[0]  # Remove suffixes
+        # Get configured trading pairs
+        configured_pairs = self._get_supported_trading_pairs()
+        base_asset = get_base_asset(asset)
         
-        if base_asset not in ['ADA', 'ZEC']:
+        # Check if base asset matches any configured pair
+        asset_in_config = any(
+            pair.startswith(f"{base_asset}/") for pair in configured_pairs
+        )
+        
+        if not asset_in_config:
             self._logger.debug(
-                f"Skipping asset discovery for {asset} - not in allowed trading pairs "
-                f"(only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted)"
+                f"Skipping asset discovery for {asset} - not in configured trading pairs "
+                f"(configured: {', '.join(configured_pairs)})"
             )
             return False
         
-        # For allowed assets, still skip discovery to prevent adding to config
+        # For configured assets, still skip discovery to prevent adding to config
         # They will be handled by portfolio status if they exist in positions
         self._logger.debug(
-            f"Asset {asset} is in allowed list but discovery disabled. "
+            f"Asset {asset} is in configured pairs but discovery disabled. "
             f"Will use existing market data if available."
         )
         return False
@@ -332,14 +354,13 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
     ) -> Dict[str, Price]:
         """Get current market prices for all positions.
         
-        Only fetches market data for allowed trading pairs (ADA/USD, ZEC/USD).
+        Only fetches market data for configured trading pairs.
         Skips other assets to conserve API calls.
         """
         market_prices = {}
         
-        # SAFEGUARD: Only fetch market data for allowed trading pairs
-        ALLOWED_TRADING_PAIRS = ['ADA/USD', 'ZEC/USD']
-        allowed_assets = ['ADA', 'ZEC']  # Base assets from allowed pairs
+        # Get configured trading pairs
+        configured_pairs = self._get_supported_trading_pairs()
         
         from godzillabot.core.value_objects import TradingPair
         
@@ -347,28 +368,21 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
             if position.is_closed:
                 continue
             
-            # Skip assets not in allowed trading pairs to conserve API calls
-            base_asset = position.asset.split('.')[0]  # Remove suffixes like .STAKED
-            if base_asset not in allowed_assets:
+            # Skip assets not in configured trading pairs to conserve API calls
+            base_asset = get_base_asset(position.asset)
+            base_pair = f"{base_asset}/{base_currency}"
+            
+            # Check if this asset's pair is configured
+            if base_pair not in configured_pairs:
                 self._logger.debug(
-                    f"Skipping market data fetch for {position.asset} - not in allowed trading pairs "
-                    f"(only {', '.join(ALLOWED_TRADING_PAIRS)} are permitted)"
+                    f"Skipping market data fetch for {position.asset} - not in configured trading pairs "
+                    f"(configured: {', '.join(configured_pairs)})"
                 )
                 continue
             
             try:
                 pair = TradingPair(position.asset, base_currency)
                 pair_symbol = f"{position.asset}/{base_currency}"
-                
-                # Verify pair is in allowed list
-                if pair_symbol not in ALLOWED_TRADING_PAIRS:
-                    # Try to match base asset (e.g., ADA.XXX/USD should match ADA/USD)
-                    base_pair = f"{base_asset}/{base_currency}"
-                    if base_pair not in ALLOWED_TRADING_PAIRS:
-                        self._logger.debug(
-                            f"Skipping {pair_symbol} - not in allowed trading pairs"
-                        )
-                        continue
                 
                 # Try repository first
                 market_data = await self._market_data_repo.get_latest(pair)
@@ -453,7 +467,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
                 continue
                 
             # Check if already tracked as a position (handle staked assets)
-            base_asset = asset.replace('.STAKED', '')  # Remove .STAKED suffix for comparison
+            base_asset = get_base_asset(asset)  # Extract base asset (removes .STAKED, .F, etc.)
             if base_asset in existing_assets:
                 # For staked assets, update the existing position with the exchange balance
                 existing_position = next((pos for pos in existing_positions if pos.asset == base_asset), None)
@@ -532,7 +546,7 @@ class PortfolioHandler(QueryHandler[PortfolioQuery, PortfolioSummary]):
         unsupported_assets = []
         for asset, balance in all_balances.items():
             if balance > 0 and asset not in ['USD', 'USDT']:
-                base_asset, suffix = self._parse_asset_name(asset)
+                base_asset = get_base_asset(asset)
                 pair_symbol = f"{base_asset}/{base_currency}"
                 supported_pairs = self._get_supported_trading_pairs()
                 if pair_symbol not in supported_pairs:

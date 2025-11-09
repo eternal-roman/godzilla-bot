@@ -416,6 +416,7 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
                 market_data_repo=market_data_repo,
                 exchange_service=exchange_service,
                 config_loader=config_loader,
+                config_file=config_file,  # Use same config file as container
                 logger=logger
             )
             logger.debug("AssetDiscoveryService created successfully")
@@ -528,7 +529,9 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             get_trade_history_fn=get_trade_history,
             get_btc_usd_rate_fn=get_btc_usd_rate,
             asset_discovery_service=asset_discovery_service,
-            exchange_service=exchange_service
+            exchange_service=exchange_service,
+            settings=settings,  # Pass settings for trading pairs
+            config_file=config_file  # Pass config_file as fallback
         )
     
     # Register unified portfolio handler
@@ -600,7 +603,6 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
                 signal_evaluation_interval=trading_constants.signal_evaluation_interval_sec,  # Used for signal evaluation
                 position_monitoring_interval=trading_constants.position_monitoring_interval_sec
             ),
-            asset_discovery_service=None,  # Deprecated - using TurtleTradingDiscoveryService instead
             evaluate_candidates_use_case=container.get(EvaluateCandidatesUseCase),
             turtle_discovery_service=container.get('TurtleTradingDiscoveryService', None)
         )

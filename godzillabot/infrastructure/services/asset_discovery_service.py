@@ -5,6 +5,7 @@ from typing import List, Set, Dict, Any, Optional
 from datetime import datetime
 
 from godzillabot.core.value_objects import TradingPair
+from godzillabot.core.utils.asset_utils import get_base_asset
 from godzillabot.infrastructure.logging import StructuredLogger
 from godzillabot.shared.constants import Colors
 
@@ -17,6 +18,7 @@ class AssetDiscoveryService:
         market_data_repo,
         exchange_service,
         config_loader,
+        config_file: str = "config.json",
         logger: Optional[StructuredLogger] = None
     ):
         """Initialize asset discovery service.
@@ -25,11 +27,13 @@ class AssetDiscoveryService:
             market_data_repo: Market data repository for fetching prices
             exchange_service: Exchange service for market data
             config_loader: Configuration loader for updating settings
+            config_file: Path to configuration file (default: "config.json")
             logger: Optional logger
         """
         self._market_data_repo = market_data_repo
         self._exchange_service = exchange_service
         self._config_loader = config_loader
+        self._config_file = config_file
         self._logger = logger or StructuredLogger(__name__)
         
         # Track discovered assets to avoid duplicate processing
@@ -58,7 +62,7 @@ class AssetDiscoveryService:
             # Find new assets
             new_assets = []
             for asset in portfolio_assets:
-                base_asset = self._parse_base_asset(asset)
+                base_asset = get_base_asset(asset)
                 if base_asset not in current_assets and base_asset not in self._discovered_assets:
                     new_assets.append(base_asset)
             
@@ -112,7 +116,7 @@ class AssetDiscoveryService:
     async def _get_current_trading_pairs(self) -> List[str]:
         """Get current trading pairs from configuration."""
         try:
-            settings = self._config_loader.load_from_file('config.json')
+            settings = self._config_loader.load_from_file(self._config_file)
             return settings.trading.pairs
         except Exception as e:
             self._logger.error(f"Failed to load trading pairs from config: {e}")
@@ -129,11 +133,6 @@ class AssetDiscoveryService:
                 continue
         return assets
     
-    def _parse_base_asset(self, asset: str) -> str:
-        """Parse asset name to get base asset (remove suffixes like .STAKED)."""
-        parts = asset.split('.')
-        return parts[0]
-    
     async def _is_pair_tradeable(self, asset: str, base_currency: str) -> bool:
         """Check if a trading pair is tradeable on the exchange."""
         try:
@@ -148,14 +147,14 @@ class AssetDiscoveryService:
         """Add a new trading pair to the configuration."""
         try:
             # Load current configuration
-            settings = self._config_loader.load_from_file('config.json')
+            settings = self._config_loader.load_from_file(self._config_file)
             
             # Add new pair if not already present
             if pair_symbol not in settings.trading.pairs:
                 settings.trading.pairs.append(pair_symbol)
                 
                 # Save updated configuration
-                self._config_loader.save_to_file(settings, 'config.json')
+                self._config_loader.save_to_file(settings, self._config_file)
                 
                 self._logger.info(f"Added {pair_symbol} to trading configuration")
             
