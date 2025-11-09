@@ -620,10 +620,20 @@ class TradingCycleOrchestrator:
                 confidence = analysis.confidence
                 
                 # Convert TechnicalSignal to action
+                # CRITICAL: System only supports LONG positions (buying assets)
+                # SELL_SHORT signals from Turtle Trading are filtered out - we don't support short selling
+                # SELL signals are only used for closing existing long positions (handled by MonitorPositionsUseCase)
                 if signal == TechnicalSignal.BUY:
                     action = 'BUY'
                 elif signal == TechnicalSignal.SELL:
-                    action = 'SELL'
+                    # SELL_SHORT signals should be ignored - system doesn't support short positions
+                    # Only BUY_LONG signals are actionable for opening new positions
+                    # SELL signals are only for closing existing positions (handled separately)
+                    self._logger.info(
+                        f"[Signal Filter] {pair_symbol}: SELL_SHORT signal ignored - "
+                        f"system only supports long positions (buying assets)"
+                    )
+                    action = 'HOLD'
                 else:
                     action = 'HOLD'
                 
@@ -652,11 +662,11 @@ class TradingCycleOrchestrator:
             # Log summary
             self._log_turtle_signals(decisions)
             
-            # Check if we have any actionable signals (BUY/SELL with sufficient confidence)
+            # Check if we have any actionable signals (BUY only - system doesn't support short positions)
             actionable_signals = [
                 (pair, data['decision'])
                 for pair, data in decisions.items()
-                if data['decision'].get('action') in ['BUY', 'SELL']
+                if data['decision'].get('action') == 'BUY'  # Only BUY signals are actionable
                 and data['decision'].get('confidence', 0.0) >= self._settings.trading.confidence_threshold
             ]
             
@@ -795,8 +805,8 @@ class TradingCycleOrchestrator:
                         )
                         continue
                     
-                    # Execute trade if action is BUY or SELL
-                    if action in ['BUY', 'SELL']:
+                    # Execute trade if action is BUY (SELL_SHORT signals are filtered out - system only supports long positions)
+                    if action == 'BUY':
                         try:
                             await asyncio.wait_for(
                                 self._execute_trade(decision),
@@ -828,8 +838,8 @@ class TradingCycleOrchestrator:
                     self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Low confidence, monitoring")
                     return
                 
-                # Execute trade if action is BUY or SELL
-                if action in ['BUY', 'SELL']:
+                # Execute trade if action is BUY (SELL_SHORT signals are filtered out - system only supports long positions)
+                if action == 'BUY':
                     await asyncio.wait_for(
                         self._execute_trade(decision),
                         timeout=self._config.trade_execution_timeout

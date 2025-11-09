@@ -1,4 +1,4 @@
-"""Turtle Trading Strategy implementation using Donchian Channels."""
+"""Turtle Trading Strategy implementation using Donchian Channels, RSI, and MACD."""
 
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List
@@ -8,6 +8,8 @@ from datetime import datetime
 from godzillabot.core.value_objects import TradingPair, Price
 from godzillabot.infrastructure.logging import StructuredLogger
 from godzillabot.infrastructure.analysis.donchian_service import DonchianChannelsService
+from godzillabot.infrastructure.analysis.rsi_service import RSIService
+from godzillabot.infrastructure.analysis.macd_service import MACDService
 
 
 class TurtleSignal(Enum):
@@ -30,12 +32,14 @@ class TurtleTradingSignal:
     confidence: float
     reasoning: str
     donchian_data: Dict[str, Any]
+    rsi_data: Optional[Dict[str, Any]] = None
+    macd_data: Optional[Dict[str, Any]] = None
 
 
 class TurtleTradingStrategy:
-    """Turtle Trading Strategy implementation.
+    """Turtle Trading Strategy implementation with RSI and MACD confirmation.
     
-    Based on the original Turtle Trading rules:
+    Based on the original Turtle Trading rules enhanced with RSI and MACD:
     
     System 1 (Short-term breakout):
     - Entry Long: Price breaks above 20-day high
@@ -49,11 +53,18 @@ class TurtleTradingStrategy:
     - Exit Long: Price breaks below 20-day low
     - Exit Short: Price breaks above 20-day high
     
+    Enhanced with RSI and MACD:
+    - RSI confirms momentum (50-70 for bullish, 30-50 for bearish)
+    - MACD confirms trend direction (bullish crossover for buy, bearish for sell)
+    - Combined signals increase confidence and filter false breakouts
+    
     Position Sizing:
-    - Based on Donchian Channel width as volatility proxy
-    - Risk 1-2% of portfolio per trade
-    - Stop loss uses ATR (Average True Range) - 2×ATR distance from entry price
-    - Exit signals use exit channel levels (10-day for System 1, 20-day for System 2)
+    - Uses fixed percentage allocation (10% default) - NOT original Turtle Trading N-factor method
+    - Original Turtle Trading uses: Unit = Account Risk / (N × Dollar per Point) where N = ATR
+    - Risk 1-2% of portfolio per trade (aligned with Turtle Trading risk management)
+    - Stop loss uses ATR (Average True Range) - 2×ATR distance from entry price (CORRECT)
+    - Exit signals use exit channel levels (10-day for System 1, 20-day for System 2) (CORRECT)
+    - NOTE: Original Turtle Trading does NOT use fixed take profit - exits use exit signals only
     """
     
     # Pairs excluded from analysis (accumulation-only, not traded)
@@ -62,15 +73,21 @@ class TurtleTradingStrategy:
     def __init__(
         self,
         donchian_service: DonchianChannelsService,
+        rsi_service: Optional[RSIService] = None,
+        macd_service: Optional[MACDService] = None,
         logger: Optional[StructuredLogger] = None
     ):
         """Initialize Turtle Trading Strategy.
         
         Args:
             donchian_service: Donchian Channels service
+            rsi_service: Optional RSI service for momentum confirmation
+            macd_service: Optional MACD service for trend confirmation
             logger: Optional logger
         """
         self._donchian_service = donchian_service
+        self._rsi_service = rsi_service
+        self._macd_service = macd_service
         self._logger = logger or StructuredLogger(__name__)
     
     async def analyze(
@@ -330,14 +347,18 @@ class TurtleTradingStrategy:
                     )
                     stop_loss_price = current_price * 0.95
                 
-                # Take profit: Use entry channel width as volatility proxy
-                # Original Turtle Trading uses 2x ATR, but we use 2x entry channel width as approximation
+                # Take profit: Optional target for display purposes only
+                # NOTE: Original Turtle Trading does NOT use fixed take profit levels.
+                # Exits are handled by exit signals (10-day low for System 1, 20-day low for System 2).
+                # This take profit is informational only - actual exits use Donchian exit channels.
                 channel_width = upper_entry - lower_entry
                 if channel_width <= 0:
                     self._logger.error(f"Invalid channel width for {pair}: {channel_width}")
                     return None
                 
-                take_profit_multiplier = 2.0  # Standard Turtle Trading multiplier
+                # Calculate optional take profit target (2x channel width as volatility proxy)
+                # This is NOT part of original Turtle Trading but provided for reference
+                take_profit_multiplier = 2.0
                 take_profit_price = current_price + (channel_width * take_profit_multiplier)
                 
                 # Validate take profit is above entry price (required for long positions)
@@ -348,24 +369,41 @@ class TurtleTradingStrategy:
                     )
                     take_profit_price = current_price * 1.1
                 
+                # Validate with RSI and MACD
+                base_reasoning = (
+                    f"System 1 Long Entry: Price ${current_price:.2f} broke above "
+                    f"{entry_period}-period high ${upper_entry:.2f} on {timeframe} | "
+                    f"Entry: ${current_price:.2f} | Stop Loss: ${stop_loss_price:.2f} (ATR-based) | "
+                    f"Take Profit: ${take_profit_price:.2f} | "
+                    f"Donchian Channels (Entry): Upper=${upper_entry:.2f}, Lower=${lower_entry:.2f}"
+                )
+                
+                adjusted_confidence, enhanced_reasoning, rsi_data, macd_data = await self._validate_with_rsi_macd(
+                    pair, timeframe, TurtleSignal.BUY_LONG, 0.75, base_reasoning
+                )
+                
+                # Filter out low-confidence signals (RSI/MACD conflicts)
+                if adjusted_confidence < 0.5:
+                    self._logger.info(
+                        f"[Turtle System1] Filtered BUY signal for {pair} - "
+                        f"confidence too low ({adjusted_confidence:.2f}) after RSI/MACD validation"
+                    )
+                    return None
+                
                 return TurtleTradingSignal(
                     signal=TurtleSignal.BUY_LONG,
                     system="System1",
                     entry_price=Price(current_price),
                     stop_loss=Price(stop_loss_price),
                     take_profit=Price(take_profit_price),
-                    confidence=0.75,
-                    reasoning=(
-                        f"System 1 Long Entry: Price ${current_price:.2f} broke above "
-                        f"{entry_period}-period high ${upper_entry:.2f} on {timeframe} | "
-                        f"Entry: ${current_price:.2f} | Stop Loss: ${stop_loss_price:.2f} (ATR-based) | "
-                        f"Take Profit: ${take_profit_price:.2f} | "
-                        f"Donchian Channels (Entry): Upper=${upper_entry:.2f}, Lower=${lower_entry:.2f}"
-                    ),
+                    confidence=adjusted_confidence,
+                    reasoning=enhanced_reasoning,
                     donchian_data={
                         'entry_channels': entry_channels,
                         'exit_channels': exit_channels
-                    }
+                    },
+                    rsi_data=rsi_data,
+                    macd_data=macd_data
                 )
             
             # Check for short entry (breakdown below 20-day low)
@@ -421,13 +459,18 @@ class TurtleTradingStrategy:
                     )
                     stop_loss_price = current_price * 1.05
                 
-                # Take profit: Use entry channel width as volatility proxy
+                # Take profit: Optional target for display purposes only
+                # NOTE: Original Turtle Trading does NOT use fixed take profit levels.
+                # Exits are handled by exit signals (10-day high for System 1, 20-day high for System 2).
+                # This take profit is informational only - actual exits use Donchian exit channels.
                 channel_width = upper_entry - lower_entry
                 if channel_width <= 0:
                     self._logger.error(f"Invalid channel width for {pair}: {channel_width}")
                     return None
                 
-                take_profit_multiplier = 2.0  # Standard Turtle Trading multiplier
+                # Calculate optional take profit target (2x channel width as volatility proxy)
+                # This is NOT part of original Turtle Trading but provided for reference
+                take_profit_multiplier = 2.0
                 take_profit_price = max(current_price - (channel_width * take_profit_multiplier), 0.0001)  # Ensure positive
                 
                 # Validate take profit is below entry price (required for short positions)
@@ -438,21 +481,40 @@ class TurtleTradingStrategy:
                     )
                     take_profit_price = current_price * 0.9
                 
+                # Validate with RSI and MACD
+                base_reasoning = (
+                    f"System 1 Short Entry: Price ${current_price:.2f} broke below "
+                    f"{entry_period}-period low ${lower_entry:.2f} on {timeframe} | "
+                    f"Entry: ${current_price:.2f} | Stop Loss: ${stop_loss_price:.2f} (ATR-based) | "
+                    f"Take Profit: ${take_profit_price:.2f}"
+                )
+                
+                adjusted_confidence, enhanced_reasoning, rsi_data, macd_data = await self._validate_with_rsi_macd(
+                    pair, timeframe, TurtleSignal.SELL_SHORT, 0.75, base_reasoning
+                )
+                
+                # Filter out low-confidence signals (RSI/MACD conflicts)
+                if adjusted_confidence < 0.5:
+                    self._logger.info(
+                        f"[Turtle System1] Filtered SELL signal for {pair} - "
+                        f"confidence too low ({adjusted_confidence:.2f}) after RSI/MACD validation"
+                    )
+                    return None
+                
                 return TurtleTradingSignal(
                     signal=TurtleSignal.SELL_SHORT,
                     system="System1",
                     entry_price=Price(current_price),
                     stop_loss=Price(stop_loss_price),
                     take_profit=Price(take_profit_price),
-                    confidence=0.75,
-                    reasoning=(
-                        f"System 1 Short Entry: Price ${current_price:.2f} broke below "
-                        f"{entry_period}-period low ${lower_entry:.2f} on {timeframe}"
-                    ),
+                    confidence=adjusted_confidence,
+                    reasoning=enhanced_reasoning,
                     donchian_data={
                         'entry_channels': entry_channels,
                         'exit_channels': exit_channels
-                    }
+                    },
+                    rsi_data=rsi_data,
+                    macd_data=macd_data
                 )
             
             # Check for exit signals (for position monitoring)
@@ -498,6 +560,115 @@ class TurtleTradingStrategy:
         except Exception as e:
             self._logger.warning(f"System 1 check failed for {pair}: {e}")
             return None
+    
+    async def _validate_with_rsi_macd(
+        self,
+        pair: TradingPair,
+        timeframe: str,
+        signal_type: TurtleSignal,
+        base_confidence: float,
+        base_reasoning: str
+    ) -> tuple:
+        """Validate signal with RSI and MACD confirmation.
+        
+        Args:
+            pair: Trading pair
+            timeframe: Timeframe (4h or 1d)
+            signal_type: BUY_LONG or SELL_SHORT
+            base_confidence: Base confidence from Donchian breakout
+            base_reasoning: Base reasoning string
+            
+        Returns:
+            Tuple of (adjusted_confidence, enhanced_reasoning, rsi_data, macd_data)
+        """
+        rsi_data = None
+        macd_data = None
+        confidence_adjustment = 0.0
+        rsi_reasoning = ""
+        macd_reasoning = ""
+        
+        try:
+            # Calculate RSI if service available
+            if self._rsi_service:
+                try:
+                    rsi_data = await self._rsi_service.calculate_rsi(pair, timeframe, period=14)
+                    rsi_value = rsi_data.get('rsi', 50.0)
+                    rsi_signal = rsi_data.get('signal', 'NEUTRAL')
+                    
+                    if signal_type == TurtleSignal.BUY_LONG:
+                        # For BUY: RSI should be 50-70 (bullish momentum, not overbought)
+                        if 50 <= rsi_value <= 70:
+                            confidence_adjustment += 0.10
+                            rsi_reasoning = f"RSI={rsi_value:.1f} confirms bullish momentum"
+                        elif rsi_value > 70:
+                            confidence_adjustment -= 0.15
+                            rsi_reasoning = f"RSI={rsi_value:.1f} overbought - potential false breakout"
+                        elif rsi_value < 50:
+                            confidence_adjustment -= 0.10
+                            rsi_reasoning = f"RSI={rsi_value:.1f} weak momentum"
+                    elif signal_type == TurtleSignal.SELL_SHORT:
+                        # For SELL: RSI should be 30-50 (bearish momentum, not oversold)
+                        if 30 <= rsi_value <= 50:
+                            confidence_adjustment += 0.10
+                            rsi_reasoning = f"RSI={rsi_value:.1f} confirms bearish momentum"
+                        elif rsi_value < 30:
+                            confidence_adjustment -= 0.15
+                            rsi_reasoning = f"RSI={rsi_value:.1f} oversold - potential false breakdown"
+                        elif rsi_value > 50:
+                            confidence_adjustment -= 0.10
+                            rsi_reasoning = f"RSI={rsi_value:.1f} weak bearish momentum"
+                    
+                except Exception as e:
+                    self._logger.warning(f"RSI calculation failed for {pair}: {e}")
+            
+            # Calculate MACD if service available
+            if self._macd_service:
+                try:
+                    macd_data = await self._macd_service.calculate_macd(
+                        pair, timeframe, fast_period=12, slow_period=26, signal_period=9
+                    )
+                    macd_signal = macd_data.get('signal', 'NEUTRAL')
+                    macd_crossover = macd_data.get('crossover', '')
+                    
+                    if signal_type == TurtleSignal.BUY_LONG:
+                        # For BUY: MACD should be bullish
+                        if macd_signal in ['BULLISH_CROSSOVER', 'BULLISH']:
+                            confidence_adjustment += 0.10
+                            macd_reasoning = f"MACD {macd_signal.lower()} confirms bullish trend"
+                        elif macd_signal in ['BEARISH_CROSSOVER', 'BEARISH']:
+                            confidence_adjustment -= 0.20
+                            macd_reasoning = f"MACD {macd_signal.lower()} conflicts with buy signal"
+                        else:
+                            macd_reasoning = f"MACD {macd_signal.lower()} - neutral"
+                    elif signal_type == TurtleSignal.SELL_SHORT:
+                        # For SELL: MACD should be bearish
+                        if macd_signal in ['BEARISH_CROSSOVER', 'BEARISH']:
+                            confidence_adjustment += 0.10
+                            macd_reasoning = f"MACD {macd_signal.lower()} confirms bearish trend"
+                        elif macd_signal in ['BULLISH_CROSSOVER', 'BULLISH']:
+                            confidence_adjustment -= 0.20
+                            macd_reasoning = f"MACD {macd_signal.lower()} conflicts with sell signal"
+                        else:
+                            macd_reasoning = f"MACD {macd_signal.lower()} - neutral"
+                    
+                except Exception as e:
+                    self._logger.warning(f"MACD calculation failed for {pair}: {e}")
+            
+            # Calculate adjusted confidence
+            adjusted_confidence = max(0.0, min(1.0, base_confidence + confidence_adjustment))
+            
+            # Build enhanced reasoning
+            enhanced_reasoning = base_reasoning
+            if rsi_reasoning:
+                enhanced_reasoning += f" | {rsi_reasoning}"
+            if macd_reasoning:
+                enhanced_reasoning += f" | {macd_reasoning}"
+            
+            return adjusted_confidence, enhanced_reasoning, rsi_data, macd_data
+            
+        except Exception as e:
+            self._logger.warning(f"RSI/MACD validation failed for {pair}: {e}")
+            return base_confidence, base_reasoning, None, None
     
     async def _check_system2(
         self,
@@ -608,15 +779,18 @@ class TurtleTradingStrategy:
                     )
                     stop_loss_price = current_price * 0.95
                 
-                # Take profit: Use entry channel width as volatility proxy
-                # Original Turtle Trading uses 2x ATR, but we use 2x entry channel width as approximation
-                # This is mathematically equivalent to: entry_price + 2 * (entry_high - entry_low)
+                # Take profit: Optional target for display purposes only
+                # NOTE: Original Turtle Trading does NOT use fixed take profit levels.
+                # Exits are handled by exit signals (20-day low for System 2).
+                # This take profit is informational only - actual exits use Donchian exit channels.
                 channel_width = upper_entry - lower_entry
                 if channel_width <= 0:
                     self._logger.error(f"Invalid channel width for {pair}: {channel_width}")
                     return None
                 
-                take_profit_multiplier = 2.0  # Standard Turtle Trading multiplier
+                # Calculate optional take profit target (2x channel width as volatility proxy)
+                # This is NOT part of original Turtle Trading but provided for reference
+                take_profit_multiplier = 2.0
                 take_profit_price = current_price + (channel_width * take_profit_multiplier)
                 
                 # Validate take profit is above entry price (required for long positions)
@@ -627,12 +801,33 @@ class TurtleTradingStrategy:
                     )
                     take_profit_price = current_price * 1.1
                 
+                # Validate with RSI and MACD
+                base_reasoning = (
+                    f"System 2 Long Entry: Price ${current_price:.2f} broke above "
+                    f"{entry_period}-period high ${upper_entry:.2f} on {timeframe} | "
+                    f"Entry: ${current_price:.2f} | Stop Loss: ${stop_loss_price:.2f} (ATR-based) | "
+                    f"Take Profit: ${take_profit_price:.2f} | "
+                    f"Donchian Channels (Entry): Upper=${upper_entry:.2f}, Lower=${lower_entry:.2f}"
+                )
+                
+                adjusted_confidence, enhanced_reasoning, rsi_data, macd_data = await self._validate_with_rsi_macd(
+                    pair, timeframe, TurtleSignal.BUY_LONG, 0.85, base_reasoning
+                )
+                
+                # Filter out low-confidence signals (RSI/MACD conflicts)
+                if adjusted_confidence < 0.5:
+                    self._logger.info(
+                        f"[Turtle System2] Filtered BUY signal for {pair} - "
+                        f"confidence too low ({adjusted_confidence:.2f}) after RSI/MACD validation"
+                    )
+                    return None
+                
                 # Log calculation details for verification
                 self._logger.debug(
                     f"[Turtle System2] Long Entry Calculation for {pair} ({timeframe}): "
                     f"Entry=${current_price:.2f}, UpperEntry=${upper_entry:.2f}, LowerEntry=${lower_entry:.2f}, "
                     f"ChannelWidth=${channel_width:.2f}, StopLoss=${stop_loss_price:.2f}, "
-                    f"TakeProfit=${take_profit_price:.2f}"
+                    f"TakeProfit=${take_profit_price:.2f}, Confidence={adjusted_confidence:.2f}"
                 )
                 
                 return TurtleTradingSignal(
@@ -641,18 +836,14 @@ class TurtleTradingStrategy:
                     entry_price=Price(current_price),
                     stop_loss=Price(stop_loss_price),
                     take_profit=Price(take_profit_price),
-                    confidence=0.85,  # Higher confidence for longer-term breakouts
-                    reasoning=(
-                        f"System 2 Long Entry: Price ${current_price:.2f} broke above "
-                        f"{entry_period}-period high ${upper_entry:.2f} on {timeframe} | "
-                        f"Entry: ${current_price:.2f} | Stop Loss: ${stop_loss_price:.2f} (ATR-based) | "
-                        f"Take Profit: ${take_profit_price:.2f} | "
-                        f"Donchian Channels (Entry): Upper=${upper_entry:.2f}, Lower=${lower_entry:.2f}"
-                    ),
+                    confidence=adjusted_confidence,
+                    reasoning=enhanced_reasoning,
                     donchian_data={
                         'entry_channels': entry_channels,
                         'exit_channels': exit_channels
-                    }
+                    },
+                    rsi_data=rsi_data,
+                    macd_data=macd_data
                 )
             
             # Check for short entry (breakdown below 55-day low)
@@ -708,13 +899,18 @@ class TurtleTradingStrategy:
                     )
                     stop_loss_price = current_price * 1.05
                 
-                # Take profit: Use entry channel width as volatility proxy
+                # Take profit: Optional target for display purposes only
+                # NOTE: Original Turtle Trading does NOT use fixed take profit levels.
+                # Exits are handled by exit signals (10-day high for System 1, 20-day high for System 2).
+                # This take profit is informational only - actual exits use Donchian exit channels.
                 channel_width = upper_entry - lower_entry
                 if channel_width <= 0:
                     self._logger.error(f"Invalid channel width for {pair}: {channel_width}")
                     return None
                 
-                take_profit_multiplier = 2.0  # Standard Turtle Trading multiplier
+                # Calculate optional take profit target (2x channel width as volatility proxy)
+                # This is NOT part of original Turtle Trading but provided for reference
+                take_profit_multiplier = 2.0
                 take_profit_price = max(current_price - (channel_width * take_profit_multiplier), 0.0001)  # Ensure positive
                 
                 # Validate take profit is below entry price (required for short positions)
@@ -725,21 +921,40 @@ class TurtleTradingStrategy:
                     )
                     take_profit_price = current_price * 0.9
                 
+                # Validate with RSI and MACD
+                base_reasoning = (
+                    f"System 2 Short Entry: Price ${current_price:.2f} broke below "
+                    f"{entry_period}-period low ${lower_entry:.2f} on {timeframe} | "
+                    f"Entry: ${current_price:.2f} | Stop Loss: ${stop_loss_price:.2f} (ATR-based) | "
+                    f"Take Profit: ${take_profit_price:.2f}"
+                )
+                
+                adjusted_confidence, enhanced_reasoning, rsi_data, macd_data = await self._validate_with_rsi_macd(
+                    pair, timeframe, TurtleSignal.SELL_SHORT, 0.85, base_reasoning
+                )
+                
+                # Filter out low-confidence signals (RSI/MACD conflicts)
+                if adjusted_confidence < 0.5:
+                    self._logger.info(
+                        f"[Turtle System2] Filtered SELL signal for {pair} - "
+                        f"confidence too low ({adjusted_confidence:.2f}) after RSI/MACD validation"
+                    )
+                    return None
+                
                 return TurtleTradingSignal(
                     signal=TurtleSignal.SELL_SHORT,
                     system="System2",
                     entry_price=Price(current_price),
                     stop_loss=Price(stop_loss_price),
                     take_profit=Price(take_profit_price),
-                    confidence=0.85,
-                    reasoning=(
-                        f"System 2 Short Entry: Price ${current_price:.2f} broke below "
-                        f"{entry_period}-period low ${lower_entry:.2f} on {timeframe}"
-                    ),
+                    confidence=adjusted_confidence,
+                    reasoning=enhanced_reasoning,
                     donchian_data={
                         'entry_channels': entry_channels,
                         'exit_channels': exit_channels
-                    }
+                    },
+                    rsi_data=rsi_data,
+                    macd_data=macd_data
                 )
             
             # Check for exit signals (for position monitoring)
@@ -767,6 +982,10 @@ class TurtleTradingStrategy:
                 )
             
             elif current_price > upper_exit:
+                self._logger.info(
+                    f"[Turtle System2] Short Exit Signal: Price ${current_price:.2f} > "
+                    f"Exit Upper ${upper_exit:.2f} ({exit_period}-period on {timeframe})"
+                )
                 return TurtleTradingSignal(
                     signal=TurtleSignal.EXIT_SHORT,
                     system="System2",

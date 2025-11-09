@@ -105,6 +105,8 @@ class ConsoleApplication:
             
             # Initialize Turtle Trading Strategy
             from godzillabot.infrastructure.analysis.donchian_service import DonchianChannelsService
+            from godzillabot.infrastructure.analysis.rsi_service import RSIService
+            from godzillabot.infrastructure.analysis.macd_service import MACDService
             from godzillabot.application.services.turtle_trading_strategy import TurtleTradingStrategy
             
             donchian_service = DonchianChannelsService(
@@ -112,11 +114,23 @@ class ConsoleApplication:
                 exchange_service=self._exchange_service
             )
             
-            turtle_strategy = TurtleTradingStrategy(
-                donchian_service=donchian_service
+            rsi_service = RSIService(
+                market_data_repo=market_repo,
+                exchange_service=self._exchange_service
             )
             
-            self._logger.info(f"{Colors.SUCCESS}[Strategy]{Colors.RESET} Turtle Trading Strategy initialized")
+            macd_service = MACDService(
+                market_data_repo=market_repo,
+                exchange_service=self._exchange_service
+            )
+            
+            turtle_strategy = TurtleTradingStrategy(
+                donchian_service=donchian_service,
+                rsi_service=rsi_service,
+                macd_service=macd_service
+            )
+            
+            self._logger.info(f"{Colors.SUCCESS}[Strategy]{Colors.RESET} Turtle Trading Strategy initialized with RSI and MACD")
             
             # Initialize use cases
             from godzillabot.application.use_cases.analyze_market import AnalyzeMarketUseCase

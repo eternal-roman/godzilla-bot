@@ -136,6 +136,8 @@ class AnalyzeMarketUseCase:
             'turtle_system': turtle_signal.system,
             'turtle_signal': turtle_signal.signal.value,
             'donchian_data': turtle_signal.donchian_data,
+            'rsi_data': turtle_signal.rsi_data,
+            'macd_data': turtle_signal.macd_data,
             'reasoning': turtle_signal.reasoning
         }
         
@@ -199,6 +201,18 @@ class AnalyzeMarketUseCase:
             parts.append(f"Stop Loss: ${turtle_signal.stop_loss.value:.2f}")
         if turtle_signal.take_profit:
             parts.append(f"Take Profit: ${turtle_signal.take_profit.value:.2f}")
+        
+        # Add RSI info if available
+        if turtle_signal.rsi_data:
+            rsi_value = turtle_signal.rsi_data.get('rsi', 0)
+            rsi_signal = turtle_signal.rsi_data.get('signal', 'NEUTRAL')
+            parts.append(f"RSI: {rsi_value:.1f} ({rsi_signal})")
+        
+        # Add MACD info if available
+        if turtle_signal.macd_data:
+            macd_signal = turtle_signal.macd_data.get('signal', 'NEUTRAL')
+            macd_line = turtle_signal.macd_data.get('macd_line', 0)
+            parts.append(f"MACD: {macd_signal} (Line: {macd_line:.4f})")
         
         # Add Donchian channel info if available
         if turtle_signal.donchian_data:

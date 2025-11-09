@@ -63,6 +63,8 @@ from godzillabot.application.orchestration.trading_cycle import TradingCycleOrch
 # MarketDataService removed - not used (DonchianChannelsService handles OHLCV data directly)
 # Turtle Trading Strategy
 from godzillabot.infrastructure.analysis.donchian_service import DonchianChannelsService
+from godzillabot.infrastructure.analysis.rsi_service import RSIService
+from godzillabot.infrastructure.analysis.macd_service import MACDService
 from godzillabot.application.services.turtle_trading_strategy import TurtleTradingStrategy
 from godzillabot.application.services.candidate_discovery_service import CandidateDiscoveryService
 from godzillabot.application.use_cases.evaluate_candidates import EvaluateCandidatesUseCase
@@ -333,12 +335,38 @@ def create_integrated_container(config_file: str = "config.json", mode: str = "d
             exchange_service=exchange_service
         )
     
+    def create_rsi_service():
+        """Create RSI service."""
+        market_data_repo = container.get(MarketDataRepository)
+        exchange_service = container.get('ExchangeService')
+        return RSIService(
+            market_data_repo=market_data_repo,
+            exchange_service=exchange_service
+        )
+    
+    def create_macd_service():
+        """Create MACD service."""
+        market_data_repo = container.get(MarketDataRepository)
+        exchange_service = container.get('ExchangeService')
+        return MACDService(
+            market_data_repo=market_data_repo,
+            exchange_service=exchange_service
+        )
+    
     def create_turtle_strategy():
-        """Create Turtle Trading Strategy."""
+        """Create Turtle Trading Strategy with RSI and MACD."""
         donchian_service = container.get(DonchianChannelsService)
-        return TurtleTradingStrategy(donchian_service=donchian_service)
+        rsi_service = container.get(RSIService)
+        macd_service = container.get(MACDService)
+        return TurtleTradingStrategy(
+            donchian_service=donchian_service,
+            rsi_service=rsi_service,
+            macd_service=macd_service
+        )
     
     container.register_singleton(DonchianChannelsService, factory=create_donchian_service)
+    container.register_singleton(RSIService, factory=create_rsi_service)
+    container.register_singleton(MACDService, factory=create_macd_service)
     container.register_singleton(TurtleTradingStrategy, factory=create_turtle_strategy)
     
     # Update AnalyzeMarketUseCase to use Turtle Trading Strategy
