@@ -212,12 +212,27 @@ class TurtleTradingStrategy:
                 if system2_signal:
                     signals.append(system2_signal)
             
-            # Return strongest signal (prioritize System 2 for longer-term trends)
+            # Return strongest signal with conflict resolution
             if signals:
-                # Prioritize System 2 signals
-                system2_signals = [s for s in signals if s.system == "System2"]
-                if system2_signals:
-                    return system2_signals[0]
+                # CRITICAL: Exit signals take priority over entry signals
+                # If we have EXIT_LONG signals, prioritize them (for position management)
+                exit_signals = [s for s in signals if s.signal == TurtleSignal.EXIT_LONG]
+                if exit_signals:
+                    # Among exit signals, prioritize System 2 (longer-term trend)
+                    system2_exit = [s for s in exit_signals if s.system == "System2"]
+                    if system2_exit:
+                        return system2_exit[0]
+                    return exit_signals[0]
+                
+                # For entry signals, prioritize System 2 for longer-term trends
+                entry_signals = [s for s in signals if s.signal in [TurtleSignal.BUY_LONG, TurtleSignal.SELL_SHORT]]
+                if entry_signals:
+                    system2_entry = [s for s in entry_signals if s.system == "System2"]
+                    if system2_entry:
+                        return system2_entry[0]
+                    return entry_signals[0]
+                
+                # Fallback: return first signal
                 return signals[0]
             
             # No signal
@@ -381,6 +396,40 @@ class TurtleTradingStrategy:
                 adjusted_confidence, enhanced_reasoning, rsi_data, macd_data = await self._validate_with_rsi_macd(
                     pair, timeframe, TurtleSignal.BUY_LONG, 0.75, base_reasoning
                 )
+                
+                # CRITICAL: Check for strong conflicts BEFORE creating signal
+                # If BOTH RSI and MACD conflict, filter out the signal completely
+                rsi_conflicts = False
+                macd_conflicts = False
+                rsi_value = None
+                macd_signal_value = None
+                
+                if rsi_data and isinstance(rsi_data, dict):
+                    rsi_value = rsi_data.get('rsi', 50.0)
+                    # For BUY: RSI < 50 indicates weak/conflicting momentum
+                    if rsi_value < 50:
+                        rsi_conflicts = True
+                        self._logger.debug(
+                            f"[Conflict Check] {pair} System1 BUY: RSI conflict detected (RSI={rsi_value:.1f} < 50)"
+                        )
+                
+                if macd_data and isinstance(macd_data, dict):
+                    macd_signal_value = macd_data.get('signal', 'NEUTRAL')
+                    # For BUY: BEARISH or BEARISH_CROSSOVER indicates conflict
+                    if macd_signal_value in ['BEARISH_CROSSOVER', 'BEARISH']:
+                        macd_conflicts = True
+                        self._logger.debug(
+                            f"[Conflict Check] {pair} System1 BUY: MACD conflict detected (MACD={macd_signal_value})"
+                        )
+                
+                # If BOTH indicators conflict, filter out the signal (return None = no signal = HOLD)
+                if rsi_conflicts and macd_conflicts:
+                    self._logger.info(
+                        f"[Turtle System1] 🚫 FILTERED BUY signal for {pair} - "
+                        f"BOTH RSI ({rsi_value:.1f}) and MACD ({macd_signal_value}) conflict with buy signal. "
+                        f"Confidence would be {adjusted_confidence:.2f}. Converting to HOLD."
+                    )
+                    return None  # Don't create signal at all - this prevents it from appearing in output
                 
                 # Filter out low-confidence signals (RSI/MACD conflicts)
                 if adjusted_confidence < 0.5:
@@ -813,6 +862,40 @@ class TurtleTradingStrategy:
                 adjusted_confidence, enhanced_reasoning, rsi_data, macd_data = await self._validate_with_rsi_macd(
                     pair, timeframe, TurtleSignal.BUY_LONG, 0.85, base_reasoning
                 )
+                
+                # CRITICAL: Check for strong conflicts BEFORE creating signal
+                # If BOTH RSI and MACD conflict, filter out the signal completely
+                rsi_conflicts = False
+                macd_conflicts = False
+                rsi_value = None
+                macd_signal_value = None
+                
+                if rsi_data and isinstance(rsi_data, dict):
+                    rsi_value = rsi_data.get('rsi', 50.0)
+                    # For BUY: RSI < 50 indicates weak/conflicting momentum
+                    if rsi_value < 50:
+                        rsi_conflicts = True
+                        self._logger.debug(
+                            f"[Conflict Check] {pair} System2 BUY: RSI conflict detected (RSI={rsi_value:.1f} < 50)"
+                        )
+                
+                if macd_data and isinstance(macd_data, dict):
+                    macd_signal_value = macd_data.get('signal', 'NEUTRAL')
+                    # For BUY: BEARISH or BEARISH_CROSSOVER indicates conflict
+                    if macd_signal_value in ['BEARISH_CROSSOVER', 'BEARISH']:
+                        macd_conflicts = True
+                        self._logger.debug(
+                            f"[Conflict Check] {pair} System2 BUY: MACD conflict detected (MACD={macd_signal_value})"
+                        )
+                
+                # If BOTH indicators conflict, filter out the signal (return None = no signal = HOLD)
+                if rsi_conflicts and macd_conflicts:
+                    self._logger.info(
+                        f"[Turtle System2] 🚫 FILTERED BUY signal for {pair} - "
+                        f"BOTH RSI ({rsi_value:.1f}) and MACD ({macd_signal_value}) conflict with buy signal. "
+                        f"Confidence would be {adjusted_confidence:.2f}. Converting to HOLD."
+                    )
+                    return None  # Don't create signal at all - this prevents it from appearing in output
                 
                 # Filter out low-confidence signals (RSI/MACD conflicts)
                 if adjusted_confidence < 0.5:

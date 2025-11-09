@@ -619,12 +619,53 @@ class TradingCycleOrchestrator:
                 signal = analysis.signal
                 confidence = analysis.confidence
                 
+                # Get original turtle signal from technical indicators
+                turtle_signal_value = None
+                if analysis.technical_indicators:
+                    turtle_signal_value = analysis.technical_indicators.get('turtle_signal')
+                
+                # DEBUG: Log turtle signal value for troubleshooting
+                if turtle_signal_value == 'EXIT_LONG':
+                    self._logger.debug(
+                        f"[Signal Debug] {pair_symbol}: Detected EXIT_LONG signal "
+                        f"(turtle_signal_value={turtle_signal_value})"
+                    )
+                
                 # Convert TechnicalSignal to action
                 # CRITICAL: System only supports LONG positions (buying assets)
                 # SELL_SHORT signals from Turtle Trading are filtered out - we don't support short selling
                 # SELL signals are only used for closing existing long positions (handled by MonitorPositionsUseCase)
                 if signal == TechnicalSignal.BUY:
-                    action = 'BUY'
+                    # Check if we already have a position - if so, don't allow new BUY
+                    # (Exit signals should be handled first via MonitorPositionsUseCase)
+                    has_position = False
+                    if self._portfolio_handler and hasattr(self._portfolio_handler, '_position_repo'):
+                        try:
+                            from godzillabot.core.value_objects import TradingPair
+                            
+                            # Extract base asset from pair symbol (e.g., "ADA/USD" -> "ADA")
+                            pair = TradingPair.from_symbol(pair_symbol)
+                            base_asset = pair.base
+                            
+                            # Check for existing position
+                            position_repo = self._portfolio_handler._position_repo
+                            position = await position_repo.find_by_asset(base_asset)
+                            
+                            if position and not position.is_closed:
+                                has_position = True
+                                self._logger.info(
+                                    f"[Signal Conflict] {pair_symbol}: BUY signal detected but position already exists - "
+                                    f"converting to HOLD (exit signals handled separately by MonitorPositionsUseCase)"
+                                )
+                        except Exception as e:
+                            self._logger.warning(
+                                f"Failed to check position for {pair_symbol} BUY signal: {e}"
+                            )
+                    
+                    if has_position:
+                        action = 'HOLD'
+                    else:
+                        action = 'BUY'
                 elif signal == TechnicalSignal.SELL:
                     # SELL_SHORT signals should be ignored - system doesn't support short positions
                     # Only BUY_LONG signals are actionable for opening new positions
@@ -635,7 +676,49 @@ class TradingCycleOrchestrator:
                     )
                     action = 'HOLD'
                 else:
-                    action = 'HOLD'
+                    # CRITICAL FIX: Check if this is an EXIT_LONG signal
+                    # EXIT_LONG signals should ALWAYS convert to SELL (don't block on position verification)
+                    # MonitorPositionsUseCase will handle actual position closing and will fail gracefully if no position
+                    if turtle_signal_value == 'EXIT_LONG':
+                        # ALWAYS convert EXIT_LONG to SELL action
+                        # The execution layer and MonitorPositionsUseCase will verify position exists
+                        # This ensures exit signals are never ignored due to position lookup failures
+                        action = 'SELL'
+                        
+                        self._logger.info(
+                            f"[Exit Signal] {pair_symbol}: EXIT_LONG detected (confidence={confidence:.1%}) - "
+                            f"converting to SELL action. Position verification will occur during execution."
+                        )
+                        
+                        # Optional: Log position status for diagnostics (but don't block on it)
+                        if self._portfolio_handler and hasattr(self._portfolio_handler, '_position_repo'):
+                            try:
+                                from godzillabot.core.utils.asset_utils import get_base_asset
+                                from godzillabot.core.value_objects import TradingPair
+                                
+                                pair = TradingPair.from_symbol(pair_symbol)
+                                base_asset = pair.base
+                                
+                                position_repo = self._portfolio_handler._position_repo
+                                position = await position_repo.find_by_asset(base_asset)
+                                
+                                if position and not position.is_closed:
+                                    self._logger.info(
+                                        f"[Exit Signal] ✓ Confirmed: {pair_symbol} has open position "
+                                        f"(qty={position.quantity.value}, entry=${position.entry_price.value:.4f})"
+                                    )
+                                else:
+                                    self._logger.warning(
+                                        f"[Exit Signal] ⚠️ Warning: {pair_symbol} EXIT_LONG signal but no open position found. "
+                                        f"(position={'exists but closed' if position else 'not found'}). "
+                                        f"SELL action will be attempted but may fail during execution."
+                                    )
+                            except Exception as e:
+                                self._logger.debug(
+                                    f"[Exit Signal] Position check failed for {pair_symbol}: {e} (proceeding with SELL anyway)"
+                                )
+                    else:
+                        action = 'HOLD'
                 
                 # Build decision from analysis
                 decision = {
@@ -662,11 +745,11 @@ class TradingCycleOrchestrator:
             # Log summary
             self._log_turtle_signals(decisions)
             
-            # Check if we have any actionable signals (BUY only - system doesn't support short positions)
+            # Check if we have any actionable signals (BUY for new positions, SELL for exit signals)
             actionable_signals = [
                 (pair, data['decision'])
                 for pair, data in decisions.items()
-                if data['decision'].get('action') == 'BUY'  # Only BUY signals are actionable
+                if data['decision'].get('action') in ['BUY', 'SELL']  # BUY for new positions, SELL for exit signals
                 and data['decision'].get('confidence', 0.0) >= self._settings.trading.confidence_threshold
             ]
             
@@ -805,8 +888,11 @@ class TradingCycleOrchestrator:
                         )
                         continue
                     
-                    # Execute trade if action is BUY (SELL_SHORT signals are filtered out - system only supports long positions)
-                    if action == 'BUY':
+                    # Execute trade if action is BUY or SELL
+                    # BUY: Opens new long position (BUY_LONG signals)
+                    # SELL: Closes existing long position (EXIT_LONG signals)
+                    # Note: SELL_SHORT signals are filtered out - system only supports long positions
+                    if action in ['BUY', 'SELL']:
                         try:
                             await asyncio.wait_for(
                                 self._execute_trade(decision),
@@ -838,8 +924,11 @@ class TradingCycleOrchestrator:
                     self._state_machine.transition_to(TradingState.MONITORING_POSITIONS, "Low confidence, monitoring")
                     return
                 
-                # Execute trade if action is BUY (SELL_SHORT signals are filtered out - system only supports long positions)
-                if action == 'BUY':
+                # Execute trade if action is BUY or SELL
+                # BUY: Opens new long position (BUY_LONG signals)
+                # SELL: Closes existing long position (EXIT_LONG signals)
+                # Note: SELL_SHORT signals are filtered out - system only supports long positions
+                if action in ['BUY', 'SELL']:
                     await asyncio.wait_for(
                         self._execute_trade(decision),
                         timeout=self._config.trade_execution_timeout
