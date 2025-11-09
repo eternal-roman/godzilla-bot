@@ -453,9 +453,6 @@ class TradingCycleOrchestrator:
                             self._market_data_repo.save_ohlcv(pair, timeframe, ohlcv_data),
                             timeout=self._config.database_timeout
                         )
-                        self._logger.debug(
-                            f"[OHLCV] Saved {len(ohlcv_data)} {timeframe} candles for {pair}"
-                        )
                         
                 except asyncio.TimeoutError:
                     self._logger.warning(f"Timeout fetching {timeframe} OHLCV for {pair} (>{self._config.exchange_timeout}s)")
@@ -624,13 +621,6 @@ class TradingCycleOrchestrator:
                 if analysis.technical_indicators:
                     turtle_signal_value = analysis.technical_indicators.get('turtle_signal')
                 
-                # DEBUG: Log turtle signal value for troubleshooting
-                if turtle_signal_value == 'EXIT_LONG':
-                    self._logger.debug(
-                        f"[Signal Debug] {pair_symbol}: Detected EXIT_LONG signal "
-                        f"(turtle_signal_value={turtle_signal_value})"
-                    )
-                
                 # Convert TechnicalSignal to action
                 # CRITICAL: System only supports LONG positions (buying assets)
                 # SELL_SHORT signals from Turtle Trading are filtered out - we don't support short selling
@@ -653,10 +643,10 @@ class TradingCycleOrchestrator:
                             
                             if position and not position.is_closed:
                                 has_position = True
-                                self._logger.info(
-                                    f"[Signal Conflict] {pair_symbol}: BUY signal detected but position already exists - "
-                                    f"converting to HOLD (exit signals handled separately by MonitorPositionsUseCase)"
-                                )
+                                    self._logger.info(
+                                        f"{Colors.INFO}[Signal]{Colors.RESET} "
+                                        f"{pair_symbol} BUY → HOLD | Position already exists"
+                                    )
                         except Exception as e:
                             self._logger.warning(
                                 f"Failed to check position for {pair_symbol} BUY signal: {e}"
@@ -685,38 +675,40 @@ class TradingCycleOrchestrator:
                         # This ensures exit signals are never ignored due to position lookup failures
                         action = 'SELL'
                         
-                        self._logger.info(
-                            f"[Exit Signal] {pair_symbol}: EXIT_LONG detected (confidence={confidence:.1%}) - "
-                            f"converting to SELL action. Position verification will occur during execution."
-                        )
-                        
-                        # Optional: Log position status for diagnostics (but don't block on it)
-                        if self._portfolio_handler and hasattr(self._portfolio_handler, '_position_repo'):
+                        # Check actual exchange balance (not database position)
+                        if self._exchange_service:
                             try:
-                                from godzillabot.core.utils.asset_utils import get_base_asset
-                                from godzillabot.core.value_objects import TradingPair
+                                # Get actual balance from exchange
+                                balances = await asyncio.wait_for(
+                                    self._exchange_service.get_balance(),
+                                    timeout=5.0
+                                )
                                 
+                                from godzillabot.core.value_objects import TradingPair
                                 pair = TradingPair.from_symbol(pair_symbol)
                                 base_asset = pair.base
                                 
-                                position_repo = self._portfolio_handler._position_repo
-                                position = await position_repo.find_by_asset(base_asset)
+                                # Check if we have balance on exchange
+                                exchange_balance = balances.get(base_asset, 0.0)
                                 
-                                if position and not position.is_closed:
+                                if exchange_balance > 0.001:
                                     self._logger.info(
-                                        f"[Exit Signal] ✓ Confirmed: {pair_symbol} has open position "
-                                        f"(qty={position.quantity.value}, entry=${position.entry_price.value:.4f})"
+                                        f"{Colors.SUCCESS}[Exit Signal]{Colors.RESET} "
+                                        f"{pair_symbol}: EXIT_LONG detected (confidence={confidence:.1%}) - converting to SELL action. Verifying exchange balance."
+                                    )
+                                    self._output.info(
+                                        f"{Colors.SUCCESS}[Exit Signal]{Colors.RESET} "
+                                        f"✓ Confirmed: {base_asset} balance on exchange: {exchange_balance}"
                                     )
                                 else:
                                     self._logger.warning(
-                                        f"[Exit Signal] ⚠️ Warning: {pair_symbol} EXIT_LONG signal but no open position found. "
-                                        f"(position={'exists but closed' if position else 'not found'}). "
-                                        f"SELL action will be attempted but may fail during execution."
+                                        f"{Colors.WARNING}[Exit Signal]{Colors.RESET} "
+                                        f"{pair_symbol}: EXIT_LONG detected but no {base_asset} balance on exchange ({exchange_balance:.6f})"
                                     )
+                            except asyncio.TimeoutError:
+                                pass  # Proceed with SELL action even if balance check times out
                             except Exception as e:
-                                self._logger.debug(
-                                    f"[Exit Signal] Position check failed for {pair_symbol}: {e} (proceeding with SELL anyway)"
-                                )
+                                pass  # Proceed with SELL action even if balance check fails
                     else:
                         action = 'HOLD'
                 
@@ -889,9 +881,6 @@ class TradingCycleOrchestrator:
                         continue
                     
                     # Execute trade if action is BUY or SELL
-                    # BUY: Opens new long position (BUY_LONG signals)
-                    # SELL: Closes existing long position (EXIT_LONG signals)
-                    # Note: SELL_SHORT signals are filtered out - system only supports long positions
                     if action in ['BUY', 'SELL']:
                         try:
                             await asyncio.wait_for(
@@ -901,9 +890,11 @@ class TradingCycleOrchestrator:
                             executed_any = True
                         except asyncio.TimeoutError:
                             self._logger.error(f"Trade execution timeout for {pair_symbol} (>{self._config.trade_execution_timeout}s)")
+                            self._output.error(f"Trade execution timeout for {pair_symbol}")
                             continue
                         except Exception as trade_error:
                             self._logger.error(f"Failed to execute trade for {pair_symbol}: {trade_error}")
+                            self._output.error(f"Failed to execute {action} for {pair_symbol}: {str(trade_error)}")
                             continue
                 
                 status_msg = "Trade evaluations complete" if executed_any else "All pairs held, monitoring positions"

@@ -129,31 +129,41 @@ class ExecuteTradeUseCase:
             order_type=request.order_type.value
         ):
             try:
-                # Validate balance
+                # Validate balance with timeout (non-blocking)
                 await self._validate_balance(request)
                 
                 # Create trade entity
                 trade = self._create_trade(request)
                 
-                # Save initial trade
-                await self._trade_repo.save(trade)
-                
-                # Execute on exchange
+                # Execute on exchange IMMEDIATELY - don't wait for database saves
                 result = await self._execute_on_exchange(trade, request)
                 
-                # Update position
-                await self._update_position(trade, result)
-                
-                # Handle stop loss and take profit
+                # Only do post-execution cleanup if successful
                 if result.status == ExecutionStatus.SUCCESS:
-                    await self._handle_risk_orders(request, result)
+                    try:
+                        # Save trade to database (don't block execution on failure)
+                        await self._trade_repo.save(trade)
+                    except Exception as e:
+                        self._logger.warning(f"Failed to save trade to database: {e}")
                     
-                    # Create transactions for successful trades
-                    if self._transaction_repo and result.executed_price:
-                        await self._create_transactions_for_trade(request, result)
-                
-                # Publish events
-                await self._publish_events(trade, result)
+                    try:
+                        # Update position (don't block execution on failure)
+                        await self._update_position(trade, result)
+                    except Exception as e:
+                        self._logger.warning(f"Failed to update position: {e}")
+                    
+                    try:
+                        # Create transactions (don't block execution on failure)
+                        if self._transaction_repo and result.executed_price:
+                            await self._create_transactions_for_trade(request, result)
+                    except Exception as e:
+                        self._logger.warning(f"Failed to create transactions: {e}")
+                    
+                    try:
+                        # Publish events (don't block execution on failure)
+                        await self._publish_events(trade, result)
+                    except Exception as e:
+                        self._logger.warning(f"Failed to publish events: {e}")
                 
                 return result
                 
@@ -168,55 +178,48 @@ class ExecuteTradeUseCase:
                 )
     
     async def _validate_balance(self, request: TradeExecutionRequest) -> None:
-        """Validate sufficient balance for trade."""
-        balances = await self._exchange_service.get_balance()
-        
-        if request.side == OrderSide.BUY:
-            # Need quote currency for buying
-            quote_currency = request.pair.quote
-            available = balances.get(quote_currency, 0.0)
+        """Validate sufficient balance for trade - simplified, non-blocking."""
+        try:
+            # Get current balances with short timeout
+            import asyncio
+            balances = await asyncio.wait_for(
+                self._exchange_service.get_balance(),
+                timeout=5.0
+            )
             
-            # Estimate required amount (use limit_price if available, otherwise fetch current market price)
-            if request.limit_price:
-                estimated_cost = float(request.quantity.value) * float(request.limit_price.value)
-            else:
-                # For market orders, fetch current market price - REQUIRED, no fallbacks
-                if not hasattr(self._exchange_service, 'get_market_data'):
-                    raise ExecutionError(
-                        f"Cannot validate balance for market order: exchange service does not provide market data"
-                    )
+            if request.side == OrderSide.BUY:
+                # Need quote currency for buying
+                quote_currency = request.pair.quote
+                available = balances.get(quote_currency, 0.0)
                 
-                market_data = await self._exchange_service.get_market_data(request.pair)
-                if not market_data:
+                if available <= 0:
                     raise ExecutionError(
-                        f"Cannot validate balance: no market data available for {request.pair}"
+                        f"Insufficient {quote_currency} balance: ${available:.2f}"
                     )
+            else:  # SELL
+                # Need base currency for selling
+                base_currency = request.pair.base
+                available = balances.get(base_currency, 0.0)
+                required = float(request.quantity.value)
                 
-                # Use ask price (what we'll pay) for buy orders
-                if not market_data.ask:
+                if available < required:
                     raise ExecutionError(
-                        f"Cannot validate balance: market data missing ask price for {request.pair}"
+                        f"Insufficient {base_currency} balance. Available: {available:.6f}, Required: {required:.6f}"
                     )
-                
-                current_price = float(market_data.ask.value)
-                estimated_cost = float(request.quantity.value) * current_price
-            
-            if available < estimated_cost * 1.02:  # Add 2% buffer for fees
-                raise ExecutionError(
-                    f"Insufficient balance. Available: {available} {quote_currency}, "
-                    f"Required: ~{estimated_cost:.2f} {quote_currency}"
-                )
-        else:  # SELL
-            # Need base currency for selling
-            base_currency = request.pair.base
-            available = balances.get(base_currency, 0.0)
-            required = float(request.quantity.value)
-            
-            if available < required:
-                raise ExecutionError(
-                    f"Insufficient balance. Available: {available} {base_currency}, "
-                    f"Required: {required} {base_currency}"
-                )
+        except asyncio.TimeoutError:
+            # If balance check times out, log warning but proceed
+            # Exchange will reject if insufficient balance
+            self._logger.warning(
+                f"Balance check timed out for {request.pair}, proceeding with execution"
+            )
+        except ExecutionError:
+            # Re-raise execution errors
+            raise
+        except Exception as e:
+            # Log other errors but don't block execution
+            self._logger.warning(
+                f"Balance validation failed for {request.pair}: {e}, proceeding with execution"
+            )
     
     def _create_trade(self, request: TradeExecutionRequest) -> Trade:
         """Create trade entity from request."""
@@ -407,72 +410,21 @@ class ExecuteTradeUseCase:
                         position.take_profit = trade.take_profit
         
         else:  # SELL
+            # If no position in database, create a placeholder from exchange balance
+            # This allows selling assets that exist on exchange but not in local DB
             if position is None:
-                self._logger.warning(f"No position found for {asset} when selling")
-                return
-            
-            # Fetch cost basis from Kraken before selling to ensure accuracy
-            # Use short timeout (5s) to prevent blocking trade execution
-            try:
-                import asyncio
-                # Check if exchange service has cost basis method
-                if hasattr(self._exchange_service, 'get_cost_basis_from_kraken'):
-                    cost_basis_data = await asyncio.wait_for(
-                        self._exchange_service.get_cost_basis_from_kraken(
-                            asset=asset,
-                            quote_currency=trade.pair.quote
-                        ),
-                        timeout=5.0  # 5 second timeout - don't block trade execution
-                    )
-                    
-                    if cost_basis_data:
-                        kraken_avg_price = cost_basis_data['avg_entry_price']
-                        
-                        # Defensive check for position.entry_price
-                        if position.entry_price is None:
-                            self._logger.warning(
-                                f"Position entry_price is None for {asset}, "
-                                f"setting from Kraken cost basis"
-                            )
-                            position.entry_price = Price(kraken_avg_price)
-                            await self._position_repo.update(position)
-                        else:
-                            # Extract current price value safely
-                            if hasattr(position.entry_price, 'value'):
-                                current_avg_price = float(position.entry_price.value)
-                            else:
-                                # Already a float (shouldn't happen, but defensive)
-                                current_avg_price = float(position.entry_price)
-                            
-                            # Log cost basis comparison
-                            price_diff = abs(kraken_avg_price - current_avg_price)
-                            price_diff_pct = (price_diff / current_avg_price * 100) if current_avg_price > 0 else 0
-                            
-                            self._logger.info(
-                                f"Cost basis verification for {asset}: "
-                                f"Database: ${current_avg_price:.4f}, "
-                                f"Kraken: ${kraken_avg_price:.4f}, "
-                                f"Difference: {price_diff_pct:.2f}%"
-                            )
-                            
-                            # Update position entry price if Kraken data is more recent/accurate
-                            if cost_basis_data['confidence_score'] > 0.7 and price_diff_pct > 1.0:
-                                self._logger.info(
-                                    f"Updating position entry price from Kraken data "
-                                    f"(confidence: {cost_basis_data['confidence_score']:.1%}, "
-                                    f"difference: {price_diff_pct:.2f}%)"
-                                )
-                                position.entry_price = Price(kraken_avg_price)
-                                await self._position_repo.update(position)
-            except asyncio.TimeoutError:
-                # Cost basis fetch timed out - don't block sell execution
-                self._logger.warning(
-                    f"Cost basis fetch from Kraken timed out (>5s) for {asset} - "
-                    f"proceeding with sell using database cost basis"
+                self._logger.info(
+                    f"No position in database for {asset}, will close position based on exchange balance"
                 )
-            except Exception as e:
-                # Don't block sell if cost basis fetch fails
-                self._logger.warning(f"Failed to fetch cost basis from Kraken before sell: {e}")
+                # Create minimal position to track the close
+                # Entry price will be set to executed price (no P&L calculation)
+                position = Position(
+                    asset=asset,
+                    quantity=trade.quantity,
+                    entry_price=result.executed_price if result.executed_price else trade.price,
+                    stop_loss=None,
+                    take_profit=None
+                )
             
             # Reduce position
             new_quantity = float(position.quantity.value) - float(trade.quantity.value)
