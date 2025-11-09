@@ -45,6 +45,7 @@ class TradingCycleConfig:
     market_data_interval: int = 3600  # 1 hour - check market data hourly
     signal_evaluation_interval: int = 3600  # 1 hour - evaluate Turtle Trading signals hourly
     position_monitoring_interval: int = 300  # 5 minutes - check positions frequently
+    price_polling_interval: int = 120  # 2 minutes - price checks for profit spikes
     max_consecutive_errors: int = 5
     error_cooldown_seconds: int = 300  # 5 minutes
     # Timeout configurations (seconds)
@@ -127,6 +128,7 @@ class TradingCycleOrchestrator:
         
         self._running = False
         self._cycle_task: Optional[asyncio.Task] = None
+        self._price_polling_task: Optional[asyncio.Task] = None
     
     async def start(self) -> None:
         """Start the trading cycle with visual excellence."""
@@ -139,6 +141,14 @@ class TradingCycleOrchestrator:
         
         # Start the main cycle
         self._cycle_task = asyncio.create_task(self._run_cycle())
+        
+        # Start high-frequency price polling for immediate profit-taking
+        self._price_polling_task = asyncio.create_task(self._run_price_polling())
+        
+        self._logger.info(
+            f"{Colors.SYSTEM}[System]{Colors.RESET} "
+            f"Price polling started (every {self._config.price_polling_interval}s for profit spikes)"
+        )
         
         try:
             await self._cycle_task
@@ -157,6 +167,14 @@ class TradingCycleOrchestrator:
         
         # Shutdown message
         self._output.system("Shutting down trading cycle")
+        
+        # Cancel price polling task
+        if self._price_polling_task and not self._price_polling_task.done():
+            self._price_polling_task.cancel()
+            try:
+                await asyncio.wait_for(self._price_polling_task, timeout=2.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                pass
         
         if self._cycle_task and not self._cycle_task.done():
             self._cycle_task.cancel()
@@ -1243,3 +1261,171 @@ class TradingCycleOrchestrator:
             self._logger.warning(f"Asset discovery error during wait: {e}")
             # Still wait for the full cycle interval
             await asyncio.sleep(cycle_interval)
+    
+    async def _run_price_polling(self) -> None:
+        """High-frequency price polling for immediate profit-taking on price spikes.
+        
+        Runs continuously in the background, checking prices every few seconds.
+        If price spikes into profit range unexpectedly, immediately closes position.
+        This allows capturing profits from sudden price movements that occur
+        between regular trading cycle intervals.
+        """
+        from godzillabot.core.utils.asset_utils import get_base_asset
+        
+        while self._running:
+            try:
+                # Check prices immediately, then sleep before next check
+                # This ensures we catch price spikes right away, not after waiting
+                
+                # Skip if we don't have required services
+                if not self._portfolio_handler or not hasattr(self._portfolio_handler, '_position_repo'):
+                    # Wait before retrying if services not available
+                    await asyncio.sleep(self._config.price_polling_interval)
+                    continue
+                
+                position_repo = self._portfolio_handler._position_repo
+                
+                # Get all open positions
+                try:
+                    open_positions = await position_repo.find_open_positions()
+                except Exception as e:
+                    self._logger.debug(f"Price polling: Failed to get positions: {e}")
+                    await asyncio.sleep(self._config.price_polling_interval)
+                    continue
+                
+                if not open_positions:
+                    # No positions to monitor - wait before next check
+                    await asyncio.sleep(self._config.price_polling_interval)
+                    continue
+                
+                # Check each position for profit spikes
+                for position in open_positions:
+                    try:
+                        # Skip excluded pairs (e.g., BTC/USD accumulation-only)
+                        base_asset = get_base_asset(position.asset)
+                        pair_symbol = f"{base_asset}/USD"
+                        if pair_symbol in self.EXCLUDED_TRADING_PAIRS:
+                            continue
+                        
+                        # Get current market price directly from exchange (fresh data)
+                        quote_currency = 'USD'
+                        pair = TradingPair(base_asset, quote_currency)
+                        
+                        try:
+                            # Fetch fresh market data from exchange
+                            market_data = await asyncio.wait_for(
+                                self._exchange_service.get_market_data(pair),
+                                timeout=self._config.exchange_timeout
+                            )
+                            
+                            if not market_data or not market_data.last:
+                                continue
+                            
+                            current_price = float(market_data.last.value)
+                            
+                            # Check if price has spiked into profit range
+                            # Priority 1: Take profit target reached
+                            if position.take_profit and current_price >= position.take_profit.value:
+                                # Immediate profit-taking - price spiked to or above target
+                                profit_pct = ((current_price - position.entry_price.value) / position.entry_price.value) * 100
+                                
+                                self._logger.info(
+                                    f"{Colors.SUCCESS}[Price Spike]{Colors.RESET} "
+                                    f"{position.asset}: ${current_price:.4f} >= Take Profit ${position.take_profit.value:.4f} "
+                                    f"(+{profit_pct:.1f}%) - Closing immediately"
+                                )
+                                
+                                # Close position immediately
+                                await self._close_position_for_profit_spike(position, current_price, "TAKE_PROFIT_REACHED")
+                                continue
+                            
+                            # Priority 2: Unexpected profit spike (price significantly above entry but below take_profit)
+                            # This catches unexpected spikes that might reverse quickly
+                            entry_price = float(position.entry_price.value)
+                            profit_pct = ((current_price - entry_price) / entry_price) * 100
+                            
+                            # If price is 10%+ above entry and we don't have a take_profit set, consider closing
+                            # Or if price is 5%+ above take_profit threshold (unexpected spike)
+                            if profit_pct >= 10.0:
+                                if not position.take_profit:
+                                    # No take_profit set but we're up 10%+ - take profits
+                                    self._logger.info(
+                                        f"{Colors.SUCCESS}[Profit Spike]{Colors.RESET} "
+                                        f"{position.asset}: ${current_price:.4f} (+{profit_pct:.1f}%) "
+                                        f"- No take_profit set, closing to lock profits"
+                                    )
+                                    await self._close_position_for_profit_spike(position, current_price, "PROFIT_SPIKE_NO_TARGET")
+                                elif current_price >= position.take_profit.value * 1.05:
+                                    # Price is 5%+ above take_profit - unexpected spike, take profits
+                                    self._logger.info(
+                                        f"{Colors.SUCCESS}[Unexpected Spike]{Colors.RESET} "
+                                        f"{position.asset}: ${current_price:.4f} (+{profit_pct:.1f}%) "
+                                        f"- 5%+ above take_profit, closing to lock profits"
+                                    )
+                                    await self._close_position_for_profit_spike(position, current_price, "UNEXPECTED_PROFIT_SPIKE")
+                            
+                        except asyncio.TimeoutError:
+                            self._logger.debug(f"Price polling: Timeout fetching price for {position.asset}")
+                            continue
+                        except Exception as e:
+                            self._logger.debug(f"Price polling: Error checking {position.asset}: {e}")
+                            continue
+                            
+                    except Exception as e:
+                        self._logger.debug(f"Price polling: Error processing position {position.asset}: {e}")
+                        continue
+                
+                # Sleep AFTER checking all positions (not before)
+                # This ensures immediate checks on startup and after each cycle
+                await asyncio.sleep(self._config.price_polling_interval)
+                        
+            except asyncio.CancelledError:
+                # Task was cancelled - exit gracefully
+                break
+            except Exception as e:
+                # Don't let errors stop price polling - log and continue
+                self._logger.warning(f"Price polling error: {e}")
+                await asyncio.sleep(self._config.price_polling_interval)  # Wait before retrying
+    
+    async def _close_position_for_profit_spike(
+        self,
+        position,
+        current_price: float,
+        reason: str
+    ) -> None:
+        """Close position immediately due to profit spike.
+        
+        Args:
+            position: Position to close
+            current_price: Current market price
+            reason: Reason for closing (TAKE_PROFIT_REACHED, PROFIT_SPIKE_NO_TARGET, etc.)
+        """
+        try:
+            from godzillabot.core.utils.asset_utils import get_base_asset
+            
+            asset = position.asset
+            base_asset = get_base_asset(asset)
+            
+            command = ClosePositionCommand(
+                asset=asset,
+                reason=reason
+            )
+            
+            result = await asyncio.wait_for(
+                self._command_bus.execute(command),
+                timeout=self._config.trade_execution_timeout
+            )
+            
+            if result and hasattr(result, 'success') and result.success:
+                profit_pct = ((current_price - position.entry_price.value) / position.entry_price.value) * 100
+                self._output.info(
+                    f"{Colors.SUCCESS}[Profit Locked]{Colors.RESET} "
+                    f"{asset} closed at ${current_price:.4f} (+{profit_pct:.1f}%) - {reason}"
+                )
+            else:
+                self._logger.warning(f"Failed to close position {asset} for profit spike")
+                
+        except asyncio.TimeoutError:
+            self._logger.error(f"Timeout closing position {position.asset} for profit spike")
+        except Exception as e:
+            self._logger.error(f"Error closing position {position.asset} for profit spike: {e}")
