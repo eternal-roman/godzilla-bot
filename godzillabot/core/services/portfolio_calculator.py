@@ -1,5 +1,6 @@
 """Portfolio value calculation with fee-inclusive cost basis."""
 
+import asyncio
 from typing import Dict, List, Any, Optional, Callable, Awaitable
 from decimal import Decimal
 from dataclasses import dataclass
@@ -284,7 +285,11 @@ class PortfolioValueCalculator:
                 )
                 
                 # Fetch cost basis from Kraken (uses USD as default quote currency)
-                kraken_data = await self._get_kraken_cost_basis_fn(asset, 'USD')
+                # Add timeout wrapper (30 seconds) to prevent hanging on slow API calls
+                kraken_data = await asyncio.wait_for(
+                    self._get_kraken_cost_basis_fn(asset, 'USD'),
+                    timeout=30.0
+                )
                 
                 if kraken_data and kraken_data.get('avg_entry_price'):
                     # Convert Kraken cost basis data to CostBasisResult format
@@ -310,6 +315,11 @@ class PortfolioValueCalculator:
                         f"Kraken API returned no cost basis data for {asset}, "
                         f"trying database trade history..."
                     )
+            except asyncio.TimeoutError:
+                self._logger.warning(
+                    f"Timeout fetching cost basis from Kraken for {asset} (>30s). "
+                    f"Trying database trade history..."
+                )
             except Exception as e:
                 self._logger.warning(
                     f"Failed to fetch cost basis from Kraken for {asset}: {e}. "

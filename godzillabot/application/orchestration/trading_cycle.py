@@ -46,6 +46,7 @@ class TradingCycleConfig:
     signal_evaluation_interval: int = 3600  # 1 hour - evaluate Turtle Trading signals hourly
     position_monitoring_interval: int = 300  # 5 minutes - check positions frequently
     price_polling_interval: int = 120  # 2 minutes - price checks for profit spikes
+    price_monitoring_interval: int = 900  # 15 minutes - periodic price display
     max_consecutive_errors: int = 5
     error_cooldown_seconds: int = 300  # 5 minutes
     # Timeout configurations (seconds)
@@ -53,6 +54,7 @@ class TradingCycleConfig:
     database_timeout: float = 10.0  # Database operations
     analysis_timeout: float = 60.0  # Market analysis operations
     trade_execution_timeout: float = 30.0  # Trade execution
+    portfolio_timeout: float = 90.0  # Portfolio status (includes Kraken API calls)
 
 
 @dataclass
@@ -129,6 +131,7 @@ class TradingCycleOrchestrator:
         self._running = False
         self._cycle_task: Optional[asyncio.Task] = None
         self._price_polling_task: Optional[asyncio.Task] = None
+        self._price_monitoring_task: Optional[asyncio.Task] = None
     
     async def start(self) -> None:
         """Start the trading cycle with visual excellence."""
@@ -145,9 +148,16 @@ class TradingCycleOrchestrator:
         # Start high-frequency price polling for immediate profit-taking
         self._price_polling_task = asyncio.create_task(self._run_price_polling())
         
+        # Start periodic price monitoring (every 15 minutes)
+        self._price_monitoring_task = asyncio.create_task(self._run_price_monitoring())
+        
         self._logger.info(
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
             f"Price polling started (every {self._config.price_polling_interval}s for profit spikes)"
+        )
+        self._logger.info(
+            f"{Colors.SYSTEM}[System]{Colors.RESET} "
+            f"Price monitoring started (every {self._config.price_monitoring_interval}s for display)"
         )
         
         try:
@@ -173,6 +183,14 @@ class TradingCycleOrchestrator:
             self._price_polling_task.cancel()
             try:
                 await asyncio.wait_for(self._price_polling_task, timeout=2.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                pass
+        
+        # Cancel price monitoring task
+        if self._price_monitoring_task and not self._price_monitoring_task.done():
+            self._price_monitoring_task.cancel()
+            try:
+                await asyncio.wait_for(self._price_monitoring_task, timeout=2.0)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 pass
         
@@ -868,10 +886,10 @@ class TradingCycleOrchestrator:
             
             if not quantity:
                 # Calculate position size based on portfolio
-                # Use exchange_timeout since portfolio status involves exchange API calls
+                # Use portfolio_timeout since portfolio status involves multiple Kraken API calls for cost basis
                 portfolio_status = await asyncio.wait_for(
                     self._get_portfolio_status(),
-                    timeout=self._config.exchange_timeout
+                    timeout=self._config.portfolio_timeout
                 )
                 available_cash = float(portfolio_status.cash_balance.amount)
                 
@@ -1141,10 +1159,10 @@ class TradingCycleOrchestrator:
             await self._cleanup_stale_positions()
             
             # Get portfolio status with timeout
-            # Use exchange_timeout since portfolio status involves exchange API calls
+            # Use portfolio_timeout since portfolio status involves multiple Kraken API calls for cost basis
             portfolio_status = await asyncio.wait_for(
                 self._get_portfolio_status(),
-                timeout=self._config.exchange_timeout
+                timeout=self._config.portfolio_timeout
             )
             
             if portfolio_status:
@@ -1189,7 +1207,7 @@ class TradingCycleOrchestrator:
             self._state_machine.transition_to(TradingState.IDLE, "Monitoring complete")
             
         except asyncio.TimeoutError:
-            self._output.error(f"Position monitoring timeout (>{self._config.database_timeout}s)")
+            self._output.error(f"Position monitoring timeout (>{self._config.portfolio_timeout}s)")
             self._state_machine.transition_to(TradingState.IDLE, "Monitoring timeout")
         except Exception as e:
             self._output.error(f"Position monitoring error: {str(e)}")
@@ -1497,6 +1515,70 @@ class TradingCycleOrchestrator:
                 # Don't let errors stop price polling - log and continue
                 self._logger.warning(f"Price polling error: {e}")
                 await asyncio.sleep(self._config.price_polling_interval)  # Wait before retrying
+    
+    async def _run_price_monitoring(self) -> None:
+        """Periodic price monitoring with clean display every 15 minutes.
+        
+        Displays current prices for all configured trading pairs in a clean format.
+        This provides visibility into market movements between trading cycles.
+        """
+        while self._running:
+            try:
+                # Wait for the monitoring interval before first check
+                await asyncio.sleep(self._config.price_monitoring_interval)
+                
+                if not self._running:
+                    break
+                
+                # Get all configured trading pairs
+                if not self._settings.trading.pairs:
+                    continue
+                
+                all_pairs = [TradingPair.from_symbol(pair) for pair in self._settings.trading.pairs]
+                
+                # Fetch current market data for all pairs
+                market_data_dict = {}
+                for pair in all_pairs:
+                    try:
+                        # Fetch with timeout
+                        data = await asyncio.wait_for(
+                            self._exchange_service.get_market_data(pair),
+                            timeout=self._config.exchange_timeout
+                        )
+                        if data:
+                            # Save to repository
+                            await asyncio.wait_for(
+                                self._market_data_repo.save(data),
+                                timeout=self._config.database_timeout
+                            )
+                            market_data_dict[str(pair)] = data
+                    except asyncio.TimeoutError:
+                        self._logger.debug(f"Timeout fetching price for {pair} during monitoring")
+                        continue
+                    except Exception as e:
+                        self._logger.debug(f"Failed to fetch price for {pair} during monitoring: {e}")
+                        continue
+                
+                # Display prices in clean format
+                if market_data_dict:
+                    self._output.info("")
+                    self._output.info(f"{Colors.INFO}[Price Monitoring]{Colors.RESET} Updated {len(market_data_dict)} pairs")
+                    for pair_str, data in sorted(market_data_dict.items()):
+                        self._output.market_price(
+                            pair_str,
+                            float(data.last.value),
+                            float(data.calculate_spread_percentage().value)
+                        )
+                    self._output.info("")
+                
+            except asyncio.CancelledError:
+                # Task was cancelled - exit gracefully
+                break
+            except Exception as e:
+                # Don't let errors stop price monitoring - log and continue
+                self._logger.warning(f"Price monitoring error: {e}")
+                # Wait before retrying
+                await asyncio.sleep(self._config.price_monitoring_interval)
     
     async def _close_position_for_profit_spike(
         self,
