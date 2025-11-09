@@ -6,7 +6,7 @@ from typing import Optional, Dict, Any, List, Callable
 from dataclasses import dataclass
 
 from godzillabot.core.value_objects import TradingPair
-from godzillabot.core.enums import OrderSide
+from godzillabot.core.enums import OrderSide, OrderType
 from godzillabot.shared.config import Settings
 from godzillabot.application.use_cases.analyze_market import (
     AnalyzeMarketUseCase,
@@ -826,13 +826,52 @@ class TradingCycleOrchestrator:
                     f"Configured pairs: {', '.join(self._settings.trading.pairs)}"
                 )
             
+            # Early balance check for BUY orders - fail fast before doing calculations
+            is_buy = action == 'BUY'
+            if is_buy:
+                try:
+                    balances = await asyncio.wait_for(
+                        self._exchange_service.get_balance(),
+                        timeout=self._config.exchange_timeout
+                    )
+                    pair = TradingPair.from_symbol(pair_str)
+                    quote_currency = pair.quote  # USD for most pairs
+                    
+                    # Check USD/USDT balance (cash equivalents)
+                    available_cash = balances.get('USD', 0.0) + balances.get('USDT', 0.0) + balances.get('USDC', 0.0)
+                    
+                    if available_cash <= 0:
+                        error_msg = (
+                            f"Insufficient {quote_currency} balance for BUY order. "
+                            f"Available: ${available_cash:.2f}"
+                        )
+                        self._logger.error(f"[Balance Check] {error_msg}")
+                        self._output.error(error_msg)
+                        raise ValueError(error_msg)
+                    
+                    self._logger.info(
+                        f"[Balance Check] Available {quote_currency} balance: ${available_cash:.2f}"
+                    )
+                except asyncio.TimeoutError:
+                    self._logger.warning(
+                        f"[Balance Check] Timeout checking balance, proceeding with trade execution"
+                    )
+                    # Don't fail on timeout - let ExecuteTradeUseCase handle balance validation
+                except Exception as e:
+                    self._logger.warning(
+                        f"[Balance Check] Could not check balance: {e}, proceeding with trade execution"
+                    )
+                    # Don't fail on balance check error - let ExecuteTradeUseCase handle validation
+            
             quantity = decision.get('quantity')
+            market_data = None  # Initialize for use in limit price calculation
             
             if not quantity:
                 # Calculate position size based on portfolio
+                # Use exchange_timeout since portfolio status involves exchange API calls
                 portfolio_status = await asyncio.wait_for(
                     self._get_portfolio_status(),
-                    timeout=self._config.database_timeout
+                    timeout=self._config.exchange_timeout
                 )
                 available_cash = float(portfolio_status.cash_balance.amount)
                 
@@ -856,6 +895,18 @@ class TradingCycleOrchestrator:
                         quantity = position_value / entry_price
                     else:
                         raise ValueError(f"Cannot calculate quantity: no market data or entry price for {pair_str}")
+            else:
+                # Quantity provided, but we still need market_data for limit price if entry not available
+                pair = TradingPair.from_symbol(pair_str)
+                if not decision.get('entry'):
+                    # Fetch market data for limit price fallback
+                    try:
+                        market_data = await asyncio.wait_for(
+                            self._market_data_repo.get_latest(pair),
+                            timeout=self._config.database_timeout
+                        )
+                    except Exception:
+                        market_data = None  # Will use entry price or raise error
             
             # Convert quantity to float properly
             if hasattr(quantity, 'value'):
@@ -872,6 +923,58 @@ class TradingCycleOrchestrator:
             
             stop_loss_price = None
             take_profit_price = None
+            limit_price = None
+            
+            # Extract entry price for limit order
+            # For immediate execution: BUY orders need limit_price >= ask, SELL orders need limit_price <= bid
+            entry_price = decision.get('entry')
+            
+            if entry_price:
+                limit_price = Price(entry_price)
+                
+                # Ensure limit price will execute immediately by checking against current market
+                if market_data:
+                    if is_buy:
+                        # For BUY: ensure limit_price >= ask for immediate execution
+                        ask_price = float(market_data.ask.value)
+                        if limit_price.value < ask_price:
+                            self._logger.info(
+                                f"Entry price {limit_price.value} below ask {ask_price} for {pair_str}. "
+                                f"Using ask price for immediate execution."
+                            )
+                            limit_price = Price(ask_price)
+                    else:
+                        # For SELL: ensure limit_price <= bid for immediate execution
+                        bid_price = float(market_data.bid.value)
+                        if limit_price.value > bid_price:
+                            self._logger.info(
+                                f"Entry price {limit_price.value} above bid {bid_price} for {pair_str}. "
+                                f"Using bid price for immediate execution."
+                            )
+                            limit_price = Price(bid_price)
+            else:
+                # Fallback: use appropriate market price for immediate execution
+                if not market_data:
+                    # Fetch fresh market data
+                    try:
+                        market_data = await asyncio.wait_for(
+                            self._market_data_repo.get_latest(pair),
+                            timeout=self._config.database_timeout
+                        )
+                    except Exception as e:
+                        raise ValueError(f"Cannot create limit order: no entry price or market data for {pair_str}: {e}")
+                
+                if market_data:
+                    if is_buy:
+                        # BUY orders: use ask price for immediate execution
+                        limit_price = Price(float(market_data.ask.value))
+                        self._logger.info(f"Using ask price {limit_price.value} for BUY limit order on {pair_str}")
+                    else:
+                        # SELL orders: use bid price for immediate execution
+                        limit_price = Price(float(market_data.bid.value))
+                        self._logger.info(f"Using bid price {limit_price.value} for SELL limit order on {pair_str}")
+                else:
+                    raise ValueError(f"Cannot create limit order: no market data available for {pair_str}")
             
             if decision.get('stop_loss'):
                 stop_loss_price = Price(decision['stop_loss'])
@@ -882,7 +985,8 @@ class TradingCycleOrchestrator:
                 pair=TradingPair.from_symbol(pair_str),
                 side=OrderSide.BUY if action == 'BUY' else OrderSide.SELL,
                 quantity=Quantity(quantity_float),
-                order_type='market',
+                order_type=OrderType.LIMIT,
+                limit_price=limit_price,
                 stop_loss=stop_loss_price,
                 take_profit=take_profit_price,
                 confidence=decision.get('confidence', 0.0),
@@ -914,16 +1018,23 @@ class TradingCycleOrchestrator:
                     self._logger.warning(f"Trade executed but no execution price available for {pair_str}")
                     executed_price = decision.get('entry') or 0.0
                 
-                self._output.trade(action, pair_str, quantity_float, executed_price, 'MARKET', 'executed'
+                self._output.trade(action, pair_str, quantity_float, executed_price, 'LIMIT', 'executed'
                 )
             else:
                 # Failed trade - use attempted entry price if available, otherwise None
                 attempted_price = decision.get('entry')
-                self._output.trade(action, pair_str, quantity_float, attempted_price if attempted_price else 0.0, 'MARKET', 'failed'
+                self._output.trade(action, pair_str, quantity_float, attempted_price if attempted_price else 0.0, 'LIMIT', 'failed'
                 )
                 
         except Exception as e:
-            self._output.error(f"Trade execution error: {str(e)}")
+            error_msg = f"Trade execution error: {type(e).__name__}: {str(e)}"
+            self._output.error(error_msg)
+            self._logger.error(
+                f"Trade execution failed for {pair_str if 'pair_str' in locals() else 'unknown pair'}",
+                error_type=type(e).__name__,
+                error_message=str(e),
+                exc_info=True
+            )
     
     async def _cleanup_stale_positions(self) -> None:
         """Clean up stale positions that aren't Donchian trading candidates.
@@ -1030,9 +1141,10 @@ class TradingCycleOrchestrator:
             await self._cleanup_stale_positions()
             
             # Get portfolio status with timeout
+            # Use exchange_timeout since portfolio status involves exchange API calls
             portfolio_status = await asyncio.wait_for(
                 self._get_portfolio_status(),
-                timeout=self._config.database_timeout
+                timeout=self._config.exchange_timeout
             )
             
             if portfolio_status:
@@ -1097,17 +1209,18 @@ class TradingCycleOrchestrator:
         self._output.info("")
     
     async def _get_portfolio_status(self):
-        """Get portfolio status with accurate cost basis."""
+        """Get portfolio status with accurate cost basis.
+        
+        Note: Timeout is handled at the call site to avoid nested timeout conflicts.
+        """
         if self._portfolio_handler:
             from godzillabot.application.queries.portfolio_status import PortfolioQuery
             query = PortfolioQuery(
                 include_closed_positions=False,
                 base_currency="USD"
             )
-            return await asyncio.wait_for(
-                self._portfolio_handler.handle(query),
-                timeout=self._config.database_timeout
-            )
+            # No timeout wrapper here - handled at call site to avoid nested timeout conflicts
+            return await self._portfolio_handler.handle(query)
         else:
             # Fallback to regular portfolio status
             from godzillabot.application.queries.portfolio_status import PortfolioQuery
@@ -1115,10 +1228,8 @@ class TradingCycleOrchestrator:
                 include_closed_positions=False,
                 base_currency="USD"
             )
-            return await asyncio.wait_for(
-                self._query_bus.execute(query),
-                timeout=self._config.database_timeout
-            )
+            # No timeout wrapper here - handled at call site to avoid nested timeout conflicts
+            return await self._query_bus.execute(query)
     
     async def _handle_cycle_error(self, error: Exception) -> None:
         """Error handling with visual feedback."""
