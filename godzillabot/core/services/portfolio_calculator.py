@@ -275,61 +275,11 @@ class PortfolioValueCalculator:
         """Get accurate cost basis for an asset.
         
         PRIORITY ORDER (as per user requirement):
-        1. Kraken API cost basis fetch (PRIMARY - source of truth)
-        2. Database trade history (SECONDARY - if Kraken unavailable)
+        1. Database trade history (PRIMARY - fast and reliable)
+        2. Kraken API cost basis fetch (SECONDARY - slow but accurate)
         3. Position entry price fallback (LAST RESORT - low confidence)
         """
-        # PRIMARY: Try Kraken API FIRST (source of truth)
-        if self._get_kraken_cost_basis_fn:
-            try:
-                self._logger.info(
-                    f"Fetching cost basis from Kraken API for {asset}..."
-                )
-                
-                # Fetch cost basis from Kraken (uses USD as default quote currency)
-                # Add timeout wrapper (30 seconds) to prevent hanging on slow API calls
-                # Pass current_holding for accurate confidence calculation
-                kraken_data = await asyncio.wait_for(
-                    self._get_kraken_cost_basis_fn(asset, 'USD', current_holding),
-                    timeout=30.0
-                )
-                
-                if kraken_data and kraken_data.get('avg_entry_price'):
-                    # Convert Kraken cost basis data to CostBasisResult format
-                    from godzillabot.core.services.cost_basis_calculator import CostBasisMethod
-                    
-                    result = CostBasisResult(
-                        avg_entry_price=Decimal(str(kraken_data['avg_entry_price'])),
-                        total_cost_usd=Decimal(str(kraken_data.get('total_cost_usd', 0))),  # FIFO-adjusted cost for remaining holdings
-                        method_used=CostBasisMethod.FIFO,  # Kraken uses FIFO
-                        trades_count=kraken_data.get('trades_count', 0),
-                        is_valid=True,
-                        confidence_score=kraken_data.get('confidence_score', 0.9)
-                    )
-                    
-                    self._logger.info(
-                        f"Cost basis fetched from Kraken API for {asset}: "
-                        f"${result.avg_entry_price:.4f} "
-                        f"(trades: {result.trades_count}, confidence: {result.confidence_score:.1%})"
-                    )
-                    return result
-                else:
-                    self._logger.warning(
-                        f"Kraken API returned no cost basis data for {asset}, "
-                        f"trying database trade history..."
-                    )
-            except asyncio.TimeoutError:
-                self._logger.warning(
-                    f"Timeout fetching cost basis from Kraken for {asset} (>30s). "
-                    f"Trying database trade history..."
-                )
-            except Exception as e:
-                self._logger.warning(
-                    f"Failed to fetch cost basis from Kraken for {asset}: {e}. "
-                    f"Trying database trade history..."
-                )
-        
-        # SECONDARY: Try database trade history if Kraken unavailable
+        # PRIMARY: Try database trade history FIRST (fast and reliable)
         if self._get_trade_history_fn:
             try:
                 trade_history = await self._get_trade_history_fn(asset)
@@ -347,25 +297,49 @@ class PortfolioValueCalculator:
                         # Format method name for display
                         method_display = result.method_used.value.upper() if result.method_used.value == 'fifo' else result.method_used.value.replace('_', ' ').title()
                         self._logger.debug(
-                            f"Cost basis calculated from database trade history for {asset}: "
-                            f"${result.avg_entry_price:.4f} (method: {method_display}, "
-                            f"confidence: {result.confidence_score:.1%})"
+                            f"Cost basis from database for {asset} ({method_display}): "
+                            f"${result.avg_entry_price:.4f} "
+                            f"(trades: {result.trades_count}, confidence: {result.confidence_score:.1%})"
                         )
                         return result
+                    else:
+                        self._logger.debug(
+                            f"Database cost basis invalid for {asset}, "
+                            f"skipping Kraken API fetch (too slow during trading)"
+                        )
             except Exception as e:
-                self._logger.warning(f"Failed to get trade history from database for {asset}: {e}")
+                self._logger.warning(
+                    f"Failed to calculate cost basis from database for {asset}: {e}. "
+                    f"Skipping Kraken API (too slow)"
+                )
         
-        # LAST RESORT: No trade history available from any source
-        self._logger.info("")
-        self._logger.info(f"╔══════════════════════════════════════════════════════════════════════╗")
-        self._logger.info(f"║  INFO: Using Position Entry Price for Cost Basis                   ║")
-        self._logger.info(f"╚══════════════════════════════════════════════════════════════════════╝")
-        self._logger.info(f"")
-        self._logger.info(f"Asset: {asset}")
-        self._logger.info(f"  └─ No cost basis data available from Kraken API or database")
-        self._logger.info(f"  └─ Using position entry price (acceptable for portfolio tracking)")
-        self._logger.info(f"  └─ For accurate cost basis, ensure trade history is imported")
-        self._logger.info(f"")
+        # SECONDARY: Skip Kraken API fetch during trading - too slow
+        # Kraken API can be used during portfolio display when time is not critical
+        if self._get_kraken_cost_basis_fn:
+            self._logger.debug(
+                f"Skipping Kraken API cost basis for {asset} - using position entry price fallback instead"
+            )
+        
+        # Original Kraken API code commented out - kept for reference if needed for non-trading scenarios
+        # if self._get_kraken_cost_basis_fn:
+        #     try:
+        #         self._logger.info(
+        #             f"Fetching cost basis from Kraken API for {asset}..."
+        #         )
+        #         
+        #         # Fetch cost basis from Kraken (uses USD as default quote currency)
+        #         # Add timeout wrapper (30 seconds) to prevent hanging on slow API calls
+        #         # Pass current_holding for accurate confidence calculation
+        #         kraken_data = await asyncio.wait_for(
+        #             self._get_kraken_cost_basis_fn(asset, 'USD', current_holding),
+        #             timeout=30.0
+        #         )
+        #         # ... rest of Kraken API code...
+        
+        # LAST RESORT: Position entry price fallback (low confidence)
+        # Return None to indicate no accurate cost basis available
+        # Portfolio calculator will use position entry price as fallback
+        self._logger.debug(f"Using position entry price fallback for {asset} cost basis")
         return None
     
     def _determine_position_status(

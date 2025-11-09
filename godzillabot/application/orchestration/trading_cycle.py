@@ -53,8 +53,8 @@ class TradingCycleConfig:
     exchange_timeout: float = 30.0  # Exchange API calls
     database_timeout: float = 10.0  # Database operations
     analysis_timeout: float = 60.0  # Market analysis operations
-    trade_execution_timeout: float = 30.0  # Trade execution
-    portfolio_timeout: float = 90.0  # Portfolio status (includes Kraken API calls)
+    trade_execution_timeout: float = 120.0  # Trade execution (safety buffer for portfolio calculations)
+    portfolio_timeout: float = 90.0  # Portfolio status (uses fast database trade history)
 
 
 @dataclass
@@ -643,10 +643,10 @@ class TradingCycleOrchestrator:
                             
                             if position and not position.is_closed:
                                 has_position = True
-                                    self._logger.info(
-                                        f"{Colors.INFO}[Signal]{Colors.RESET} "
-                                        f"{pair_symbol} BUY → HOLD | Position already exists"
-                                    )
+                                self._logger.info(
+                                    f"{Colors.INFO}[Signal]{Colors.RESET} "
+                                    f"{pair_symbol} BUY → HOLD | Position already exists"
+                                )
                         except Exception as e:
                             self._logger.warning(
                                 f"Failed to check position for {pair_symbol} BUY signal: {e}"
@@ -994,7 +994,7 @@ class TradingCycleOrchestrator:
             
             if not quantity:
                 # Calculate position size based on portfolio
-                # Use portfolio_timeout since portfolio status involves multiple Kraken API calls for cost basis
+                # Portfolio status uses fast database trade history for cost basis (Kraken API disabled during trading)
                 portfolio_status = await asyncio.wait_for(
                     self._get_portfolio_status(),
                     timeout=self._config.portfolio_timeout
