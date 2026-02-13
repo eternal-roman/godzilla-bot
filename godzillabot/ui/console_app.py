@@ -87,7 +87,8 @@ class ConsoleApplication:
                 api_secret=api_secret,
                 timeout=self._settings.exchange.timeout,
             )
-            await self._exchange.initialize()
+            require_auth = self._settings.trading.mode != 'dry_run'
+            await self._exchange.initialize(require_auth=require_auth)
 
             # Initialize AI engine
             ai_engine = AIDecisionEngine(self._settings.ai)

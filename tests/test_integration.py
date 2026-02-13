@@ -275,6 +275,7 @@ async def test_dry_run_cycle(db, trade_repo, position_repo, market_repo):
     settings.trading.pairs = ['ADA/USD']
     settings.trading.excluded_pairs = []
     settings.trading.cycle_interval = 1
+    settings.trading.scanner_enabled = False
 
     # Mock exchange
     mock_exchange = AsyncMock()

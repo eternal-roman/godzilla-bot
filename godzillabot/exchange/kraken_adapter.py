@@ -85,7 +85,7 @@ class KrakenExchangeAdapter:
             self._last_nonce = current_nonce
             return current_nonce
 
-    async def initialize(self) -> None:
+    async def initialize(self, require_auth: bool = True) -> None:
         if self._initialized:
             return
         try:
@@ -101,10 +101,22 @@ class KrakenExchangeAdapter:
                     'timeDifference': 0,
                 },
             })
+            # Load markets (public endpoint -- always required)
             await asyncio.wait_for(self._exchange.load_markets(), timeout=self._timeout)
-            await asyncio.wait_for(self._exchange.fetch_balance(), timeout=self._timeout)
+
+            # Verify auth with balance fetch
+            try:
+                await asyncio.wait_for(self._exchange.fetch_balance(), timeout=self._timeout)
+                logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Kraken initialized (authenticated)")
+            except Exception as auth_err:
+                if require_auth:
+                    raise
+                logger.warning(
+                    f"{Colors.WARNING}[Exchange]{Colors.RESET} "
+                    f"Auth failed ({auth_err}). Public endpoints only."
+                )
+
             self._initialized = True
-            logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Kraken initialized")
         except Exception as e:
             logger.error(f"{Colors.ERROR}[Exchange]{Colors.RESET} Failed to initialize: {e}")
             await self._cleanup()

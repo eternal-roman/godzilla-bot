@@ -1,7 +1,8 @@
 """Risk management: position sizing, risk gates, stop loss management.
 
 All trading decisions pass through here before execution.
-Uses ATR-based volatility-normalized position sizing.
+Uses ATR-based volatility-normalized position sizing with adaptive
+risk based on win rate and portfolio drawdown tracking.
 """
 
 import logging
@@ -32,11 +33,26 @@ class RiskAssessment:
 
 
 class RiskManager:
-    """Validates and sizes trades based on risk parameters."""
+    """Validates and sizes trades based on risk parameters with learning."""
 
     def __init__(self, config: RiskConfig):
         self._config = config
-        self._daily_pnl: float = 0.0  # track daily P&L
+        self._daily_pnl: float = 0.0
+        self._portfolio_peak: float = 0.0
+
+        # Win rate tracking for adaptive sizing
+        self._recent_win_rate: Optional[float] = None
+        self._total_trades_tracked: int = 0
+
+    def update_win_rate(self, win_rate: float, total_trades: int) -> None:
+        """Update win rate from journal metrics for adaptive sizing.
+
+        Args:
+            win_rate: Recent win rate (0.0-1.0).
+            total_trades: Total trades the win rate is based on.
+        """
+        self._recent_win_rate = win_rate
+        self._total_trades_tracked = total_trades
 
     def assess_trade(
         self,
@@ -68,6 +84,10 @@ class RiskManager:
                 rejection_reason="HOLD decision - no trade needed",
             )
 
+        # Track portfolio peak for drawdown calculation
+        if portfolio_value > self._portfolio_peak:
+            self._portfolio_peak = portfolio_value
+
         # -- Gate 1: Confidence threshold --
         if decision.confidence < 0.6:
             return self._reject(f"Confidence too low: {decision.confidence:.0%} < 60%")
@@ -81,14 +101,30 @@ class RiskManager:
 
         # -- Gate 3: Max open positions --
         if decision.action == 'BUY' and len(current_positions) >= self._config.max_open_positions:
-            return self._reject(f"Max positions reached: {len(current_positions)}/{self._config.max_open_positions}")
+            return self._reject(
+                f"Max positions reached: {len(current_positions)}"
+                f"/{self._config.max_open_positions}"
+            )
 
         # -- Gate 4: Cash reserve --
         min_cash = portfolio_value * self._config.min_cash_reserve_pct
         investable_cash = max(0, cash_available - min_cash)
 
         if decision.action == 'BUY' and investable_cash <= 0:
-            return self._reject(f"Insufficient cash after reserve: ${cash_available:,.2f} (reserve: ${min_cash:,.2f})")
+            return self._reject(
+                f"Insufficient cash after reserve: ${cash_available:,.2f} "
+                f"(reserve: ${min_cash:,.2f})"
+            )
+
+        # -- Gate 5: Portfolio drawdown circuit breaker --
+        if self._portfolio_peak > 0:
+            drawdown = (self._portfolio_peak - portfolio_value) / self._portfolio_peak
+            emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
+            if decision.action == 'BUY' and drawdown >= emergency_pct * 0.8:
+                return self._reject(
+                    f"Near drawdown limit: {drawdown:.1%} "
+                    f"(threshold: {emergency_pct:.0%}). No new positions."
+                )
 
         # -- Position sizing --
         if decision.action == 'BUY':
@@ -96,21 +132,20 @@ class RiskManager:
                 decision, current_price, atr, portfolio_value, investable_cash,
             )
         else:
-            # For SELL, size is determined by current holding (handled by caller)
-            position_size_usd = 0  # placeholder
+            position_size_usd = 0
 
         # -- Stop loss and take profit --
         stop_loss_pct = decision.stop_loss_pct or self._default_stop_loss_pct(atr, current_price)
-        take_profit_pct = decision.take_profit_pct or (stop_loss_pct * 2.5)  # min 2.5:1 R:R
+        take_profit_pct = decision.take_profit_pct or (stop_loss_pct * 2.5)
 
         if decision.action == 'BUY':
             stop_loss_price = current_price * (1 - stop_loss_pct)
             take_profit_price = current_price * (1 + take_profit_pct)
-        else:  # SELL
+        else:
             stop_loss_price = current_price * (1 + stop_loss_pct)
             take_profit_price = current_price * (1 - take_profit_pct)
 
-        # -- Gate 5: Reward/Risk ratio --
+        # -- Gate 6: Reward/Risk ratio --
         risk_usd = position_size_usd * stop_loss_pct
         reward_usd = position_size_usd * take_profit_pct
         rr_ratio = (reward_usd / risk_usd) if risk_usd > 0 else 0
@@ -118,13 +153,29 @@ class RiskManager:
         if decision.action == 'BUY' and rr_ratio < 1.5:
             return self._reject(f"R:R ratio too low: {rr_ratio:.1f} < 1.5")
 
-        # -- Gate 6: Fee viability --
+        # -- Gate 7: Fee viability --
         fees = calculate_fees(Decimal(str(position_size_usd)))
         if float(fees.break_even_pct) > take_profit_pct * 100 * 0.3:
             return self._reject(
                 f"Fees eat too much of profit: break-even {float(fees.break_even_pct):.2f}% "
                 f"vs target {take_profit_pct * 100:.2f}%"
             )
+
+        # -- Gate 8: Win-rate adjusted sizing (reduce if losing) --
+        if (self._recent_win_rate is not None
+                and self._total_trades_tracked >= 10
+                and self._recent_win_rate < 0.40
+                and decision.action == 'BUY'):
+            original_size = position_size_usd
+            position_size_usd = position_size_usd * 0.5
+            logger.info(
+                f"{Colors.WARNING}[Risk]{Colors.RESET} "
+                f"Win rate low ({self._recent_win_rate:.0%}): "
+                f"size reduced ${original_size:,.2f} -> ${position_size_usd:,.2f}"
+            )
+            # Recalculate risk/reward
+            risk_usd = position_size_usd * stop_loss_pct
+            reward_usd = position_size_usd * take_profit_pct
 
         position_size_qty = position_size_usd / current_price if current_price > 0 else 0
 
@@ -157,16 +208,30 @@ class RiskManager:
 
         Core formula: position_size = (risk_budget) / (atr * multiplier)
         Capped by max position size and available cash.
+        Adaptive: risk per trade scales with win rate.
         """
-        # Risk budget: % of portfolio we're willing to risk per trade
-        risk_budget = portfolio_value * self._config.risk_per_trade_pct
+        # Adaptive risk per trade based on track record
+        base_risk_pct = self._config.risk_per_trade_pct
+        if (self._recent_win_rate is not None
+                and self._total_trades_tracked >= 10):
+            if self._recent_win_rate >= 0.55:
+                # Performing well -- use full risk budget
+                risk_pct = base_risk_pct
+            elif self._recent_win_rate >= 0.45:
+                # Marginal -- use 75% risk budget
+                risk_pct = base_risk_pct * 0.75
+            else:
+                # Underperforming -- use 50% risk budget
+                risk_pct = base_risk_pct * 0.50
+        else:
+            # Not enough history -- start conservative at 1%
+            risk_pct = min(base_risk_pct, 0.01)
+
+        risk_budget = portfolio_value * risk_pct
 
         # ATR-based sizing (if ATR available)
         if atr and atr > 0 and current_price > 0:
-            # How many ATRs is our stop loss?
             stop_distance = atr * self._config.stop_loss_atr_multiplier
-            # Position size = risk budget / stop distance (in price terms)
-            # This normalizes position size by volatility
             qty = risk_budget / stop_distance
             size_usd = qty * current_price
         else:
@@ -182,7 +247,7 @@ class RiskManager:
 
         # Floor by minimum trade size
         if size_usd < 10.0:
-            size_usd = 0  # below minimum
+            size_usd = 0
 
         return round(size_usd, 2)
 

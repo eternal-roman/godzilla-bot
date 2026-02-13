@@ -16,14 +16,16 @@ class TradingConfig:
     """Trading configuration."""
     mode: str = "dry_run"
     pairs: List[str] = field(default_factory=lambda: ["ADA/USD"])
-    excluded_pairs: List[str] = field(default_factory=lambda: ["BTC/USD"])
-    intervals: List[str] = field(default_factory=lambda: ["4h", "1d"])
-    confidence_threshold: float = 0.7
-    cycle_interval: int = 3600  # seconds between trading cycles
-    position_check_interval: int = 300  # seconds between position checks
+    excluded_pairs: List[str] = field(default_factory=list)
+    intervals: List[str] = field(default_factory=lambda: ["1h", "4h"])
+    confidence_threshold: float = 0.65
+    cycle_interval: int = 900  # seconds between trading cycles (15 min)
+    position_check_interval: int = 60  # seconds between position checks
     min_trade_size_usd: float = 10.0
-    max_trade_size_usd: float = 10000.0
+    max_trade_size_usd: float = 5000.0
     db_path: str = "data/godzillabot.db"
+    scanner_enabled: bool = True
+    scanner_top_n: int = 5
 
 
 @dataclass
@@ -36,6 +38,9 @@ class RiskConfig:
     max_daily_loss_pct: float = 0.05  # 5% max daily loss
     max_open_positions: int = 5
     risk_per_trade_pct: float = 0.02  # risk 2% per trade
+    trailing_stop_enabled: bool = True
+    trailing_stop_atr_multiplier: float = 1.5
+    emergency_drawdown_pct: float = 0.10  # 10% circuit breaker
 
 
 @dataclass
@@ -53,7 +58,7 @@ class AIConfig:
     """AI decision engine configuration."""
     enabled: bool = True
     provider: str = "xai"
-    model: str = "grok-4-1-fast-reasoning"
+    model: str = "grok-3-mini"
     api_key_env: str = "XAI_API_KEY"
     base_url: str = "https://api.x.ai/v1"
     max_tokens: int = 1024
@@ -104,9 +109,12 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.trading.intervals = trading.get('intervals', settings.trading.intervals)
             settings.trading.confidence_threshold = trading.get('confidence_threshold', settings.trading.confidence_threshold)
             settings.trading.cycle_interval = trading.get('query_interval', settings.trading.cycle_interval)
+            settings.trading.position_check_interval = trading.get('position_check_interval', settings.trading.position_check_interval)
             settings.trading.min_trade_size_usd = trading.get('min_trade_size_usd', settings.trading.min_trade_size_usd)
             settings.trading.max_trade_size_usd = trading.get('max_trade_size_usd', settings.trading.max_trade_size_usd)
             settings.trading.db_path = trading.get('db_path', settings.trading.db_path)
+            settings.trading.scanner_enabled = trading.get('scanner_enabled', settings.trading.scanner_enabled)
+            settings.trading.scanner_top_n = trading.get('scanner_top_n', settings.trading.scanner_top_n)
 
             # Risk
             risk = data.get('risk', {})
@@ -114,6 +122,9 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.risk.stop_loss_atr_multiplier = risk.get('stop_loss_atr_multiplier', settings.risk.stop_loss_atr_multiplier)
             settings.risk.max_daily_loss_pct = risk.get('max_daily_loss', settings.risk.max_daily_loss_pct)
             settings.risk.max_open_positions = risk.get('max_open_positions', settings.risk.max_open_positions)
+            settings.risk.trailing_stop_enabled = risk.get('trailing_stop_enabled', settings.risk.trailing_stop_enabled)
+            settings.risk.trailing_stop_atr_multiplier = risk.get('trailing_stop_atr_multiplier', settings.risk.trailing_stop_atr_multiplier)
+            settings.risk.emergency_drawdown_pct = risk.get('emergency_drawdown_pct', settings.risk.emergency_drawdown_pct)
 
             # Exchange
             exchange = data.get('exchange', {})
