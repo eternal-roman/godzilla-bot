@@ -267,6 +267,10 @@ class GridStrategy:
         if not batch_success:
             placed_count = 0
             for level in grid.levels:
+                # Skip levels already placed by a partial batch attempt
+                if level.status == 'OPEN':
+                    placed_count += 1
+                    continue
                 try:
                     order = await self._exchange.create_limit_order(
                         symbol=pair,

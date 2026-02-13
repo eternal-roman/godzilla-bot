@@ -219,6 +219,13 @@ class Backtester:
                         risk_budget = capital * risk_per_trade_pct
                         qty = risk_budget / sl_distance if sl_distance > 0 else 0
 
+                        # Cap position size to max 20% of capital.
+                        # The 0.999 factor avoids float-precision edge cases
+                        # where qty * price overshoots the cap by a tiny epsilon.
+                        max_pos_value = capital * 0.20
+                        if qty > 0 and qty * current_price > max_pos_value:
+                            qty = (max_pos_value / current_price) * 0.999
+
                         if qty > 0 and qty * current_price <= capital * 0.20:
                             position = {
                                 'entry_price': current_price,
@@ -245,6 +252,12 @@ class Backtester:
                         risk_budget = capital * risk_per_trade_pct * 0.5  # half size
                         sl_dist = current_price - sl_price
                         qty = risk_budget / sl_dist if sl_dist > 0 else 0
+
+                        # Cap position size to max 10% of capital.
+                        # The 0.999 factor avoids float-precision edge cases.
+                        max_mr_value = capital * 0.10
+                        if qty > 0 and qty * current_price > max_mr_value:
+                            qty = (max_mr_value / current_price) * 0.999
 
                         if qty > 0 and qty * current_price <= capital * 0.10:
                             position = {
