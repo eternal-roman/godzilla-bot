@@ -54,13 +54,14 @@ def get_fee_rates(volume_30d_usd: Decimal = Decimal('0')) -> FeeRates:
 
 def calculate_fees(
     trade_amount_usd: Decimal,
-    entry_type: str = 'taker',
+    entry_type: str = 'maker',
     exit_type: str = 'taker',
     volume_30d_usd: Decimal = Decimal('0'),
 ) -> FeeResult:
     """Calculate accurate round-trip trading fees.
 
     Uses ACTUAL Kraken rates -- no artificial inflation.
+    Defaults to maker entry (limit orders) and taker exit (market SL/TP).
 
     Args:
         trade_amount_usd: Trade size in USD.

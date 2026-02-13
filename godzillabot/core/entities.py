@@ -49,6 +49,28 @@ class Trade:
             status=TradeStatus.PENDING, stop_loss=stop_loss, take_profit=take_profit,
         )
 
+    @classmethod
+    def create_limit_buy(
+        cls, pair: TradingPair, quantity: Quantity, price: Price,
+        stop_loss: Optional[Price] = None, take_profit: Optional[Price] = None
+    ) -> 'Trade':
+        return cls(
+            id=TradeId.generate(), pair=pair, side=TradeSide.BUY,
+            quantity=quantity, price=price, order_type=OrderType.LIMIT,
+            status=TradeStatus.PENDING, stop_loss=stop_loss, take_profit=take_profit,
+        )
+
+    @classmethod
+    def create_limit_sell(
+        cls, pair: TradingPair, quantity: Quantity, price: Price,
+        stop_loss: Optional[Price] = None, take_profit: Optional[Price] = None
+    ) -> 'Trade':
+        return cls(
+            id=TradeId.generate(), pair=pair, side=TradeSide.SELL,
+            quantity=quantity, price=price, order_type=OrderType.LIMIT,
+            status=TradeStatus.PENDING, stop_loss=stop_loss, take_profit=take_profit,
+        )
+
     def execute(self, executed_price: Price) -> None:
         if self.status != TradeStatus.PENDING:
             raise ValueError(f"Cannot execute trade in status {self.status}")

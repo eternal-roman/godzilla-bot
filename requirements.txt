@@ -9,5 +9,8 @@ python-dotenv>=1.0.0
 # AI Decision Engine (xAI Grok via OpenAI-compatible API)
 openai>=1.0.0
 
+# Real-time market data (Kraken WebSocket v2)
+python-kraken-sdk>=3.2.0
+
 # Utilities
 tenacity>=8.2.0

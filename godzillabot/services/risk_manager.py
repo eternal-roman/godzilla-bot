@@ -31,15 +31,24 @@ class RiskAssessment:
     reward_usd: float  # potential gain at target
     reward_risk_ratio: float
     rejection_reason: Optional[str] = None
+    order_type: str = 'limit'  # 'limit' for entries, 'market' for emergency exits
 
 
 class RiskManager:
-    """Validates and sizes trades based on risk parameters with learning."""
+    """Validates and sizes trades based on risk parameters with learning.
+
+    Includes compounding position sizer that scales risk based on:
+      - Portfolio growth (geometric: risk % of CURRENT portfolio, not initial)
+      - Win rate (boost when winning, reduce when losing)
+      - Profit lock-in (raise floor after meaningful growth)
+    """
 
     def __init__(self, config: RiskConfig):
         self._config = config
         self._daily_pnl: float = 0.0
         self._portfolio_peak: float = 0.0
+        self._portfolio_floor: float = 0.0  # profit lock-in floor
+        self._initial_capital: float = 0.0   # set on first trade
 
         # Win rate tracking for adaptive sizing
         self._recent_win_rate: Optional[float] = None
@@ -172,8 +181,11 @@ class RiskManager:
         if decision.action == 'BUY' and rr_ratio < 1.5:
             return self._reject(f"R:R ratio too low: {rr_ratio:.1f} < 1.5")
 
-        # -- Gate 7: Fee viability --
-        fees = calculate_fees(Decimal(str(position_size_usd)))
+        # -- Gate 7: Fee viability (maker entry, taker exit for SL/TP) --
+        fees = calculate_fees(
+            Decimal(str(position_size_usd)),
+            entry_type='maker', exit_type='taker',
+        )
         if float(fees.break_even_pct) > take_profit_pct * 100 * 0.3:
             return self._reject(
                 f"Fees eat too much of profit: break-even {float(fees.break_even_pct):.2f}% "
@@ -244,24 +256,11 @@ class RiskManager:
 
         Core formula: position_size = (risk_budget) / (atr * multiplier)
         Capped by max position size and available cash.
-        Adaptive: risk per trade scales with win rate.
+        Adaptive: risk per trade scales with win rate and portfolio growth
+        (compounding position sizer).
         """
-        # Adaptive risk per trade based on track record
-        base_risk_pct = self._config.risk_per_trade_pct
-        if (self._recent_win_rate is not None
-                and self._total_trades_tracked >= 10):
-            if self._recent_win_rate >= 0.55:
-                # Performing well -- use full risk budget
-                risk_pct = base_risk_pct
-            elif self._recent_win_rate >= 0.45:
-                # Marginal -- use 75% risk budget
-                risk_pct = base_risk_pct * 0.75
-            else:
-                # Underperforming -- use 50% risk budget
-                risk_pct = base_risk_pct * 0.50
-        else:
-            # Not enough history -- start conservative at 1%
-            risk_pct = min(base_risk_pct, 0.01)
+        # Compounding-aware adaptive risk per trade
+        risk_pct = self._adaptive_risk_pct(portfolio_value)
 
         risk_budget = portfolio_value * risk_pct
 
@@ -281,11 +280,75 @@ class RiskManager:
         # Cap by available cash
         size_usd = min(size_usd, investable_cash)
 
+        # Profit lock-in: reduce size if approaching the floor
+        if self._portfolio_floor > 0 and portfolio_value < self._portfolio_floor * 1.05:
+            original_size = size_usd
+            size_usd = size_usd * 0.50  # halve size near floor
+            logger.info(
+                f"{Colors.WARNING}[Risk]{Colors.RESET} "
+                f"Near profit floor (${self._portfolio_floor:,.2f}): "
+                f"size reduced ${original_size:,.2f} -> ${size_usd:,.2f}"
+            )
+
         # Floor by minimum trade size
         if size_usd < 10.0:
             size_usd = 0
 
         return round(size_usd, 2)
+
+    def _adaptive_risk_pct(self, portfolio_value: float) -> float:
+        """Scale risk per trade based on portfolio growth and win rate.
+
+        Implements geometric compounding: always risk a % of CURRENT
+        portfolio value (not initial capital). Combined with win-rate
+        scaling and profit lock-in for capital preservation.
+
+        Args:
+            portfolio_value: Current total portfolio value.
+
+        Returns:
+            Risk percentage as a decimal (e.g., 0.02 = 2%).
+        """
+        base_risk = self._config.risk_per_trade_pct  # 0.02 (2%)
+
+        # Track initial capital for growth calculation
+        if self._initial_capital <= 0:
+            self._initial_capital = portfolio_value
+
+        # Win-rate boost/reduction
+        if (self._recent_win_rate is not None
+                and self._total_trades_tracked >= 10):
+            if self._recent_win_rate >= 0.60:
+                # Strong performance -- boost to 3% max
+                base_risk = min(0.03, base_risk * 1.25)
+            elif self._recent_win_rate >= 0.55:
+                # Good performance -- use full risk budget
+                base_risk = base_risk
+            elif self._recent_win_rate >= 0.45:
+                # Marginal -- use 75% risk budget
+                base_risk = base_risk * 0.75
+            else:
+                # Underperforming -- halve risk
+                base_risk = base_risk * 0.50
+        else:
+            # Not enough history -- start conservative at 1%
+            base_risk = min(base_risk, 0.01)
+
+        # Profit lock-in: tighten drawdown limit after meaningful growth
+        if (self._portfolio_peak > 0
+                and portfolio_value > self._portfolio_peak * 1.10):
+            # Portfolio grew 10%+ from peak -- raise floor to lock in 5% of gains
+            new_floor = self._portfolio_peak * 1.05
+            if new_floor > self._portfolio_floor:
+                self._portfolio_floor = new_floor
+                logger.info(
+                    f"{Colors.SUCCESS}[Risk]{Colors.RESET} "
+                    f"Profit lock-in: floor raised to "
+                    f"${self._portfolio_floor:,.2f} "
+                    f"(peak: ${self._portfolio_peak:,.2f})"
+                )
+
+        return base_risk
 
     def _session_size_multiplier(self, session: SessionContext) -> float:
         """Compute position size multiplier based on FOREX session.
