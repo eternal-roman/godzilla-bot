@@ -58,12 +58,12 @@ class AIConfig:
     """AI decision engine configuration."""
     enabled: bool = True
     provider: str = "xai"
-    model: str = "grok-3-mini"
+    model: str = "grok-4-1-fast-reasoning"
     api_key_env: str = "XAI_API_KEY"
     base_url: str = "https://api.x.ai/v1"
-    max_tokens: int = 1024
+    max_tokens: int = 2048
     temperature: float = 0.2  # low temperature for consistent decisions
-    request_timeout: float = 30.0
+    request_timeout: float = 60.0  # full thinking model needs more time
 
 
 @dataclass
