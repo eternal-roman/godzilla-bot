@@ -173,7 +173,12 @@ class Backtester:
                 elif position['strategy'] == 'mean_reversion':
                     analysis = analyze_pair(window, timeframe='1h')
                     bb = analysis.get('indicators', {}).get('bollinger')
-                    if bb and current_price >= bb.details.get('middle', float('inf')):
+                    # Use current BB middle if available; fall back to the
+                    # original take-profit (BB middle captured at entry).
+                    bb_middle = position['tp']
+                    if bb and hasattr(bb, 'details') and bb.details:
+                        bb_middle = bb.details.get('middle', bb_middle)
+                    if current_price >= bb_middle:
                         exit_price = current_price
                         exit_reason = 'MR_TARGET'
 
@@ -243,12 +248,12 @@ class Backtester:
                         current_price=current_price,
                         rsi=params.get('rsi', 50),
                         bb_pct_b=params.get('bb_pct_b', 0.5),
-                        bb_middle=params.get('bb_middle', current_price),
+                        bb_middle=params.get('bb_middle') or current_price,
                         volume_ratio=params.get('volume_ratio', 1.0),
                     )
                     if signal.action == 'BUY' and atr_val > 0:
                         sl_price = current_price * (1 - 0.02)  # 2% stop
-                        tp_price = params.get('bb_middle', current_price * 1.02)
+                        tp_price = params.get('bb_middle') or (current_price * 1.02)
                         risk_budget = capital * risk_per_trade_pct * 0.5  # half size
                         sl_dist = current_price - sl_price
                         qty = risk_budget / sl_dist if sl_dist > 0 else 0

@@ -125,7 +125,7 @@ class StrategyEngine:
             return {
                 'rsi': rsi.value if rsi else 50,
                 'bb_pct_b': bb.details.get('pct_b', 0.5) if bb else 0.5,
-                'bb_middle': bb.details.get('middle', 0) if bb else 0,
+                'bb_middle': bb.details.get('middle', None) if bb else None,
                 'volume_ratio': volume.details.get('ratio', 1.0) if volume else 1.0,
                 'regime': analysis.get('regime', 'unknown'),
             }

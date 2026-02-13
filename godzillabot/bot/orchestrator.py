@@ -516,7 +516,7 @@ class TradingOrchestrator:
                 current_price=current_price,
                 rsi=params.get('rsi', 50),
                 bb_pct_b=params.get('bb_pct_b', 0.5),
-                bb_middle=params.get('bb_middle', current_price),
+                bb_middle=params.get('bb_middle') or current_price,
                 volume_ratio=params.get('volume_ratio', 1.0),
                 has_position=has_mr_position,
             )
