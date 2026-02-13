@@ -1,2 +1,0 @@
-"""Core utility functions."""
-
