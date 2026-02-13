@@ -225,6 +225,11 @@ class PositionMonitor:
         pnl_usd = (current_price - entry) * qty
         pnl_pct = (current_price - entry) / entry * 100 if entry > 0 else 0
 
+        # Compute hold duration from position open time
+        hold_hours = 0.0
+        if position.created_at:
+            hold_hours = (datetime.now() - position.created_at).total_seconds() / 3600
+
         result = {
             'asset': asset,
             'action': 'SELL',
@@ -234,6 +239,7 @@ class PositionMonitor:
             'pnl_usd': pnl_usd,
             'pnl_pct': pnl_pct,
             'entry_price': entry,
+            'hold_duration_hours': hold_hours,
         }
 
         if dry_run:
