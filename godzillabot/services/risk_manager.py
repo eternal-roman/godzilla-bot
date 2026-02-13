@@ -112,9 +112,10 @@ class RiskManager:
                     f"80% threshold (reduced volume, wider spreads)"
                 )
 
-        # Track portfolio peak for drawdown calculation
-        if portfolio_value > self._portfolio_peak:
-            self._portfolio_peak = portfolio_value
+        # NOTE: Peak update is deferred to AFTER _calculate_position_size
+        # so that _adaptive_risk_pct can compare portfolio_value against
+        # the PREVIOUS peak for profit lock-in detection. If we updated
+        # the peak here, portfolio_value could never exceed peak * 1.10.
 
         # -- Gate 1: Confidence threshold --
         if decision.confidence < 0.6:
@@ -145,8 +146,11 @@ class RiskManager:
             )
 
         # -- Gate 5: Portfolio drawdown circuit breaker --
-        if self._portfolio_peak > 0:
-            drawdown = (self._portfolio_peak - portfolio_value) / self._portfolio_peak
+        # Use effective peak (includes current value) for accurate drawdown,
+        # even though we haven't persisted the peak update yet.
+        effective_peak = max(self._portfolio_peak, portfolio_value)
+        if effective_peak > 0:
+            drawdown = (effective_peak - portfolio_value) / effective_peak
             emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
             if decision.action == 'BUY' and drawdown >= emergency_pct * 0.8:
                 return self._reject(
@@ -224,6 +228,11 @@ class RiskManager:
                 # Recalculate risk/reward after session adjustment
                 risk_usd = position_size_usd * stop_loss_pct
                 reward_usd = position_size_usd * take_profit_pct
+
+        # Now that _adaptive_risk_pct has had a chance to compare
+        # portfolio_value against the OLD peak, persist the peak update.
+        if portfolio_value > self._portfolio_peak:
+            self._portfolio_peak = portfolio_value
 
         position_size_qty = position_size_usd / current_price if current_price > 0 else 0
 

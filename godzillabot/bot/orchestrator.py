@@ -798,7 +798,13 @@ class TradingOrchestrator:
                     symbol=symbol, type='market', side='sell',
                     amount=sell_qty,
                 )
-                filled_qty = order.get('filled', sell_qty) or sell_qty
+                filled_qty = order.get('filled', 0) or 0
+                if filled_qty <= 0:
+                    logger.warning(
+                        f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                        f"SELL order for {symbol} got zero fill, skipping"
+                    )
+                    return
             else:
                 return
 
@@ -850,16 +856,36 @@ class TradingOrchestrator:
                     await self._position_repo.save(new_pos)
 
             elif decision.action == 'SELL' and existing_position:
-                existing_position.close(Price(exec_price))
+                sell_qty = float(existing_position.quantity.value)
+                is_full_exit = filled_qty >= sell_qty * 0.99  # within 1% = full
+
+                if is_full_exit:
+                    existing_position.close(Price(exec_price))
+                else:
+                    # Partial fill -- reduce position, don't close
+                    remaining = sell_qty - filled_qty
+                    existing_position.quantity = Quantity(remaining)
+                    logger.warning(
+                        f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                        f"Partial SELL fill for {symbol}: "
+                        f"{filled_qty:.6f}/{sell_qty:.6f} filled, "
+                        f"{remaining:.6f} remaining"
+                    )
                 await self._position_repo.save(existing_position)
 
                 # Record P&L
                 realized_pnl = 0.0
                 pnl_pct = 0.0
                 hold_hours = 0.0
-                if existing_position.realized_pnl:
+                if is_full_exit and existing_position.realized_pnl:
                     realized_pnl = float(existing_position.realized_pnl.amount)
                     self._risk.record_pnl(realized_pnl)
+                elif not is_full_exit:
+                    # Compute partial P&L manually
+                    entry = float(existing_position.entry_price.value)
+                    if entry > 0:
+                        realized_pnl = filled_qty * (exec_price - entry)
+                        self._risk.record_pnl(realized_pnl)
                 entry = float(existing_position.entry_price.value)
                 if entry > 0:
                     pnl_pct = (exec_price - entry) / entry * 100
