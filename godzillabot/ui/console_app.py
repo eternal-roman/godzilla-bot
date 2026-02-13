@@ -36,9 +36,10 @@ BANNER = f"""
 class ConsoleApplication:
     """Main application that wires everything together."""
 
-    def __init__(self, config_path: str = "config.json"):
+    def __init__(self, config_path: str = "config.json", mode_override: Optional[str] = None):
         self._settings: Optional[Settings] = None
         self._config_path = config_path
+        self._mode_override = mode_override
         self._orchestrator: Optional[TradingOrchestrator] = None
         self._exchange: Optional[KrakenExchangeAdapter] = None
         self._database: Optional[Database] = None
@@ -51,6 +52,10 @@ class ConsoleApplication:
             # Load environment and config
             load_dotenv()
             self._settings = load_settings(self._config_path)
+
+            # Apply CLI mode override if provided
+            if self._mode_override:
+                self._settings.trading.mode = self._mode_override
 
             # Setup logging
             setup_logging(

@@ -1,7 +1,8 @@
 """GodzillaBot v0.1.0 - AI-Powered Cryptocurrency Trading Bot.
 
 Entry point:
-  Live trading:  python main.py
+  Dry run:       python main.py --dry-run
+  Live trading:  python main.py --live
   Backtest:      python main.py --backtest --pair BTC/USD --bars 720
   Walk-forward:  python main.py --backtest --optimize --pair ETH/USD --bars 2000
 """
@@ -38,6 +39,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--optimize', action='store_true',
         help='Run walk-forward optimization instead of single backtest',
+    )
+    parser.add_argument(
+        '--dry-run', action='store_true', dest='dry_run',
+        help='Force dry_run mode (no real orders placed)',
+    )
+    parser.add_argument(
+        '--live', action='store_true',
+        help='Force live trading mode (real orders)',
     )
     return parser.parse_args()
 
@@ -143,7 +152,14 @@ def main():
     # Live trading mode
     from godzillabot.ui.console_app import ConsoleApplication
 
-    app = ConsoleApplication()
+    # Determine mode override from CLI flags
+    mode_override = None
+    if args.dry_run:
+        mode_override = 'dry_run'
+    elif args.live:
+        mode_override = 'live'
+
+    app = ConsoleApplication(mode_override=mode_override)
 
     # Handle Ctrl+C gracefully
     if sys.platform == 'win32':
