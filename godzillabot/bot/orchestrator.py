@@ -506,11 +506,24 @@ class TradingOrchestrator:
                         action='BUY',
                         confidence=signal.confidence,
                         reasoning=signal.reasoning,
+                        pair=pair_symbol,
                         stop_loss_pct=(current_price - signal.stop_loss_price) / current_price if signal.stop_loss_price > 0 else 0.02,
                         take_profit_pct=(signal.take_profit_price - current_price) / current_price if signal.take_profit_price > 0 else 0.03,
                         suggested_size_pct=signal.position_size_multiplier * 0.10,
                     )
+                elif signal.action == 'SELL' and has_mr_position:
+                    from godzillabot.services.ai_decision_engine import AIDecision
+                    decision = AIDecision(
+                        action='SELL',
+                        confidence=signal.confidence,
+                        reasoning=signal.reasoning,
+                        pair=pair_symbol,
+                        stop_loss_pct=0.0,
+                        take_profit_pct=0.0,
+                        suggested_size_pct=1.0,  # exit full position
+                    )
                 else:
+                    # BUY but already in position -- skip
                     return
             # If MR says HOLD, fall through to trend following AI
 
@@ -823,12 +836,12 @@ class TradingOrchestrator:
             if decision.action == 'BUY':
                 if existing_position and not existing_position.is_closed:
                     existing_position.add_to_position(
-                        Quantity(assessment.position_size_qty), Price(exec_price))
+                        Quantity(filled_qty), Price(exec_price))
                     await self._position_repo.save(existing_position)
                 else:
                     new_pos = Position(
                         asset=pair.base,
-                        quantity=Quantity(assessment.position_size_qty),
+                        quantity=Quantity(filled_qty),
                         entry_price=Price(exec_price),
                         stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
                         take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
