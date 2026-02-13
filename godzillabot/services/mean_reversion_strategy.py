@@ -168,10 +168,11 @@ class MeanReversionStrategy:
         Exit when price returns to Bollinger middle band (take profit).
         """
         if current_price >= bb_middle:
-            pnl_est = (current_price - bb_middle) / bb_middle * 100
+            overshoot_pct = (current_price - bb_middle) / bb_middle * 100
             reasoning = (
                 f"MEAN REVERSION EXIT: Price ${current_price:,.4f} reached "
-                f"Bollinger middle ${bb_middle:,.4f}. RSI: {rsi:.1f}"
+                f"Bollinger middle ${bb_middle:,.4f} "
+                f"(+{overshoot_pct:.2f}% above target). RSI: {rsi:.1f}"
             )
 
             logger.info(

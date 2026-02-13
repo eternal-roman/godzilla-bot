@@ -230,6 +230,102 @@ async def test_fifo_cost_basis(trade_repo, position_repo):
     assert summary.positions[0].pnl_usd == pytest.approx(250, rel=0.02)
 
 
+# ── FIFO Cost Basis Edge Cases ────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_fifo_full_sell(trade_repo, position_repo):
+    """Full sell of all holdings: remaining cost basis should be zero."""
+    # Buy 1000 @ $1.00
+    t1 = Trade(
+        id=TradeId.generate(), pair=TradingPair('SOL', 'USD'),
+        side=TradeSide.BUY, quantity=Quantity(1000), price=Price(1.00),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 1, 1),
+        executed_at=datetime(2025, 1, 1), executed_price=Price(1.00),
+    )
+    # Sell all 1000
+    t2 = Trade(
+        id=TradeId.generate(), pair=TradingPair('SOL', 'USD'),
+        side=TradeSide.SELL, quantity=Quantity(1000), price=Price(1.50),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 2, 1),
+        executed_at=datetime(2025, 2, 1), executed_price=Price(1.50),
+    )
+    await trade_repo.save(t1)
+    await trade_repo.save(t2)
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    result = await tracker._calculate_fifo_cost_basis('SOL', 0)
+    assert result['total_cost'] == pytest.approx(0.0, abs=0.01)
+    assert result['avg_price'] == pytest.approx(0.0, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_fifo_no_trade_history(trade_repo, position_repo):
+    """No trade history for asset: returns zero cost basis."""
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    result = await tracker._calculate_fifo_cost_basis('UNKNOWN', 100)
+    assert result['total_cost'] == 0.0
+    assert result['avg_price'] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_fifo_multiple_partial_sells(trade_repo, position_repo):
+    """Multiple partial sells consume buys in FIFO order."""
+    # Buy 500 @ $2.00, Buy 500 @ $3.00, Buy 500 @ $4.00
+    for i, price in enumerate([2.00, 3.00, 4.00]):
+        t = Trade(
+            id=TradeId.generate(), pair=TradingPair('DOT', 'USD'),
+            side=TradeSide.BUY, quantity=Quantity(500), price=Price(price),
+            order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+            created_at=datetime(2025, 1, 1 + i),
+            executed_at=datetime(2025, 1, 1 + i), executed_price=Price(price),
+        )
+        await trade_repo.save(t)
+
+    # Sell 700 (consumes all of lot 1 @ $2.00 and 200 of lot 2 @ $3.00)
+    s1 = Trade(
+        id=TradeId.generate(), pair=TradingPair('DOT', 'USD'),
+        side=TradeSide.SELL, quantity=Quantity(700), price=Price(5.00),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 2, 1),
+        executed_at=datetime(2025, 2, 1), executed_price=Price(5.00),
+    )
+    await trade_repo.save(s1)
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    result = await tracker._calculate_fifo_cost_basis('DOT', 800)
+    # Remaining: 300 @ $3.00 + 500 @ $4.00 = $900 + $2000 = $2900
+    assert result['total_cost'] == pytest.approx(2900.0, rel=0.02)
+    assert result['avg_price'] == pytest.approx(2900.0 / 800, rel=0.02)
+
+
+@pytest.mark.asyncio
+async def test_fifo_sells_exceed_buys(trade_repo, position_repo):
+    """If sells exceed buys (data gap), should handle gracefully with zero cost."""
+    t1 = Trade(
+        id=TradeId.generate(), pair=TradingPair('AVAX', 'USD'),
+        side=TradeSide.BUY, quantity=Quantity(100), price=Price(10.00),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 1, 1),
+        executed_at=datetime(2025, 1, 1), executed_price=Price(10.00),
+    )
+    t2 = Trade(
+        id=TradeId.generate(), pair=TradingPair('AVAX', 'USD'),
+        side=TradeSide.SELL, quantity=Quantity(200), price=Price(15.00),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 2, 1),
+        executed_at=datetime(2025, 2, 1), executed_price=Price(15.00),
+    )
+    await trade_repo.save(t1)
+    await trade_repo.save(t2)
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    # All buys consumed by sells, should return 0 cost
+    result = await tracker._calculate_fifo_cost_basis('AVAX', 50)
+    assert result['total_cost'] == pytest.approx(0.0, abs=0.01)
+
+
 # ── AI Decision Engine Tests ──────────────────────────────────────────
 
 class TestAIDecisionEngine:
@@ -285,9 +381,11 @@ async def test_dry_run_cycle(db, trade_repo, position_repo, market_repo):
         bid=Price(0.649), ask=Price(0.651), last=Price(0.650),
         volume=Quantity(1000000), timestamp=datetime.now(),
     ))
+    # OHLCV: clear uptrend with enough variance to avoid Bollinger squeeze
+    # (step 0.003/candle -> bandwidth ~10%, well above 4% squeeze threshold)
     mock_exchange.fetch_ohlcv = AsyncMock(return_value=[
-        [1000000 + i * 14400000, 0.64 + i * 0.001, 0.66 + i * 0.001,
-         0.63 + i * 0.001, 0.65 + i * 0.001, 100000]
+        [1000000 + i * 14400000, 0.46 + i * 0.003, 0.48 + i * 0.003,
+         0.45 + i * 0.003, 0.47 + i * 0.003, 100000]
         for i in range(60)
     ])
 
@@ -314,3 +412,308 @@ async def test_dry_run_cycle(db, trade_repo, position_repo, market_repo):
     mock_exchange.get_balance.assert_called()
     # Verify AI was consulted
     mock_ai.analyze.assert_called()
+
+
+# ── Trade Journal Formula Tests ──────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_journal_formulas_with_known_data(db):
+    """Verify expectancy, profit factor, Sharpe, and max drawdown formulas."""
+    from godzillabot.services.trade_journal import TradeJournal
+    import math
+
+    journal = TradeJournal(db)
+
+    # Insert known trade outcomes (BUY decisions with outcomes)
+    trades = [
+        # (pair, pnl_usd, pnl_pct, hold_hours)
+        ('ADA/USD', 100.0, 5.0, 24.0),    # WIN: +$100, +5%
+        ('ADA/USD', -60.0, -3.0, 12.0),   # LOSS: -$60, -3%
+        ('BTC/USD', 200.0, 10.0, 48.0),   # WIN: +$200, +10%
+        ('BTC/USD', -80.0, -4.0, 6.0),    # LOSS: -$80, -4%
+        ('ADA/USD', 50.0, 2.5, 18.0),     # WIN: +$50, +2.5%
+    ]
+
+    for pair, pnl_usd, pnl_pct, hold_hrs in trades:
+        jid = await journal.record_decision(
+            pair=pair, action='BUY', confidence=0.8,
+            reasoning='test trade', indicators={},
+            price=1.00, portfolio_value=10000.0,
+        )
+        await journal.record_outcome(
+            journal_id=jid, pnl_usd=pnl_usd,
+            pnl_pct=pnl_pct, hold_duration_hours=hold_hrs,
+        )
+
+    snap = await journal.compute_and_store_metrics()
+
+    # Verify basic counts
+    assert snap.total_trades == 5
+    assert snap.win_count == 3
+    assert snap.loss_count == 2
+
+    # Win rate: 3/5 = 60%
+    assert snap.win_rate == pytest.approx(0.60, abs=0.01)
+
+    # Avg win %: (5 + 10 + 2.5) / 3 = 5.833%
+    assert snap.avg_win_pct == pytest.approx(5.833, rel=0.01)
+
+    # Avg loss %: (-3 + -4) / 2 = -3.5%
+    assert snap.avg_loss_pct == pytest.approx(-3.5, abs=0.01)
+
+    # Expectancy: (0.6 * avg_win_usd) + (0.4 * avg_loss_usd)
+    # avg_win_usd = (100+200+50)/3 = 116.67
+    # avg_loss_usd = (-60+-80)/2 = -70
+    # E = 0.6*116.67 + 0.4*(-70) = 70 - 28 = 42
+    assert snap.expectancy == pytest.approx(42.0, rel=0.02)
+
+    # Profit factor: gross_profit / |gross_loss| = 350 / 140 = 2.5
+    assert snap.profit_factor == pytest.approx(2.5, rel=0.02)
+
+    # Sharpe estimate: mean(returns) / std(returns)
+    returns = [5.0, -3.0, 10.0, -4.0, 2.5]
+    mean_r = sum(returns) / len(returns)  # 2.1
+    var = sum((x - mean_r) ** 2 for x in returns) / (len(returns) - 1)
+    std_r = math.sqrt(var)
+    expected_sharpe = mean_r / std_r
+    assert snap.sharpe_estimate == pytest.approx(expected_sharpe, rel=0.05)
+
+    # Max drawdown: trace cumulative returns and find peak-to-trough
+    # Chronological: +5, -3, +10, -4, +2.5 -> cumulative: 5, 2, 12, 8, 10.5
+    # Peak: 5, 5, 12, 12, 12
+    # Drawdown: 0, 3, 0, 4, 1.5
+    # Max drawdown = 4.0%
+    assert snap.max_drawdown_pct == pytest.approx(4.0, rel=0.05)
+
+    # Verify stored metrics can be retrieved
+    latest = await journal.get_latest_metrics()
+    assert latest is not None
+    assert latest.total_trades == 5
+    assert latest.win_rate == pytest.approx(0.60, abs=0.01)
+
+
+# ── P&L Consistency Tests ────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_pnl_consistency_position_entity_vs_portfolio(trade_repo, position_repo):
+    """Position entity P&L must match portfolio tracker P&L for same data."""
+    # Setup: buy 1000 ADA @ $0.50, current price $0.65
+    trade = Trade(
+        id=TradeId.generate(), pair=TradingPair('ADA', 'USD'),
+        side=TradeSide.BUY, quantity=Quantity(1000), price=Price(0.50),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 1, 1),
+        executed_at=datetime(2025, 1, 1), executed_price=Price(0.50),
+    )
+    await trade_repo.save(trade)
+
+    pos = Position(
+        asset='ADA', quantity=Quantity(1000), entry_price=Price(0.50),
+        created_at=datetime(2025, 1, 1),
+    )
+    await position_repo.save(pos)
+
+    current_price = 0.65
+
+    # Method 1: Position entity unrealized P&L
+    entity_pnl = float(pos.calculate_unrealized_pnl(Price(current_price)).amount)
+
+    # Method 2: Portfolio tracker P&L (uses FIFO cost basis)
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    summary = await tracker.get_portfolio_summary(
+        market_prices={'ADA/USD': current_price},
+        balances={'USD': 5000, 'ADA': 1000},
+    )
+
+    portfolio_pnl = summary.positions[0].pnl_usd
+
+    # Both methods must agree
+    assert entity_pnl == pytest.approx(portfolio_pnl, rel=0.01)
+
+    # Method 3: Manual calculation
+    expected_pnl = 1000 * (0.65 - 0.50)  # $150
+    assert entity_pnl == pytest.approx(expected_pnl, rel=0.01)
+    assert portfolio_pnl == pytest.approx(expected_pnl, rel=0.01)
+
+
+@pytest.mark.asyncio
+async def test_pnl_consistency_after_partial_sell(trade_repo, position_repo):
+    """P&L consistency after partial sell via FIFO."""
+    # Buy 1000 @ $1.00, Buy 1000 @ $2.00, Sell 500 (FIFO: from $1.00 lot)
+    for price, date in [(1.00, datetime(2025, 1, 1)), (2.00, datetime(2025, 2, 1))]:
+        t = Trade(
+            id=TradeId.generate(), pair=TradingPair('ETH', 'USD'),
+            side=TradeSide.BUY, quantity=Quantity(1000), price=Price(price),
+            order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+            created_at=date, executed_at=date, executed_price=Price(price),
+        )
+        await trade_repo.save(t)
+
+    sell = Trade(
+        id=TradeId.generate(), pair=TradingPair('ETH', 'USD'),
+        side=TradeSide.SELL, quantity=Quantity(500), price=Price(1.50),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 3, 1), executed_at=datetime(2025, 3, 1),
+        executed_price=Price(1.50),
+    )
+    await trade_repo.save(sell)
+
+    pos = Position(
+        asset='ETH', quantity=Quantity(1500), entry_price=Price(1.50),
+        created_at=datetime(2025, 1, 1),
+    )
+    await position_repo.save(pos)
+
+    current_price = 2.50
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    summary = await tracker.get_portfolio_summary(
+        market_prices={'ETH/USD': current_price},
+        balances={'USD': 5000, 'ETH': 1500},
+    )
+
+    # FIFO: 500 @ $1.00 + 1000 @ $2.00 = $500 + $2000 = $2500 cost
+    # Value: 1500 * $2.50 = $3750
+    # P&L: $1250
+    assert summary.positions[0].total_invested_usd == pytest.approx(2500.0, rel=0.02)
+    assert summary.positions[0].pnl_usd == pytest.approx(1250.0, rel=0.02)
+    assert summary.positions[0].is_profitable
+
+
+# ── Trade Lifecycle Test (BUY -> Monitor -> Exit) ────────────────────
+
+@pytest.mark.asyncio
+async def test_position_monitor_stop_loss(db, trade_repo, position_repo):
+    """Position monitor correctly triggers stop loss exit."""
+    from godzillabot.services.position_monitor import PositionMonitor
+    from godzillabot.config import RiskConfig, TradingConfig
+
+    # Create position with stop loss at $0.55 (entry @ $0.65)
+    pos = Position(
+        asset='ADA', quantity=Quantity(1000), entry_price=Price(0.65),
+        stop_loss=Price(0.55), take_profit=Price(0.85),
+        created_at=datetime(2025, 1, 1),
+    )
+    await position_repo.save(pos)
+
+    # Mock exchange returning price below stop loss
+    mock_exchange = AsyncMock()
+    mock_exchange.get_balance = AsyncMock(return_value={'USD': 5000, 'ADA': 1000})
+    mock_exchange.get_market_data = AsyncMock(return_value=MarketData(
+        pair=TradingPair('ADA', 'USD'),
+        bid=Price(0.54), ask=Price(0.55), last=Price(0.54),
+        volume=Quantity(500000), timestamp=datetime.now(),
+    ))
+    # Mock sell order
+    mock_exchange.create_order = AsyncMock(return_value={
+        'id': 'test-order-1', 'filled': 1000, 'average': 0.54,
+        'price': 0.54, 'status': 'closed',
+    })
+
+    risk_config = RiskConfig()
+    trading_config = TradingConfig()
+    monitor = PositionMonitor(
+        exchange=mock_exchange, position_repo=position_repo,
+        trade_repo=trade_repo, db=db,
+        risk_config=risk_config, trading_config=trading_config,
+    )
+
+    # Run check in LIVE mode (not dry_run)
+    actions = await monitor.check_positions(dry_run=False)
+
+    # Should trigger stop loss
+    assert len(actions) == 1
+    assert actions[0]['reason'] == 'STOP_LOSS'
+    assert actions[0]['asset'] == 'ADA'
+    assert actions[0]['pnl_usd'] < 0  # loss
+
+    # Verify position was closed in DB
+    closed_pos = await position_repo.find_by_asset('ADA')
+    assert closed_pos is None  # no open positions for ADA
+
+
+@pytest.mark.asyncio
+async def test_position_monitor_take_profit(db, trade_repo, position_repo):
+    """Position monitor correctly triggers take profit exit."""
+    from godzillabot.services.position_monitor import PositionMonitor
+    from godzillabot.config import RiskConfig, TradingConfig
+
+    # Create position with take profit at $0.85 (entry @ $0.65)
+    pos = Position(
+        asset='BTC', quantity=Quantity(0.5), entry_price=Price(50000),
+        stop_loss=Price(45000), take_profit=Price(60000),
+        created_at=datetime(2025, 1, 1),
+    )
+    await position_repo.save(pos)
+
+    # Mock exchange returning price above take profit
+    mock_exchange = AsyncMock()
+    mock_exchange.get_balance = AsyncMock(return_value={'USD': 5000, 'BTC': 0.5})
+    mock_exchange.get_market_data = AsyncMock(return_value=MarketData(
+        pair=TradingPair('BTC', 'USD'),
+        bid=Price(61000), ask=Price(61100), last=Price(61000),
+        volume=Quantity(500), timestamp=datetime.now(),
+    ))
+    mock_exchange.create_order = AsyncMock(return_value={
+        'id': 'test-order-2', 'filled': 0.5, 'average': 61000,
+        'price': 61000, 'status': 'closed',
+    })
+
+    risk_config = RiskConfig()
+    trading_config = TradingConfig()
+    monitor = PositionMonitor(
+        exchange=mock_exchange, position_repo=position_repo,
+        trade_repo=trade_repo, db=db,
+        risk_config=risk_config, trading_config=trading_config,
+    )
+
+    actions = await monitor.check_positions(dry_run=False)
+
+    assert len(actions) == 1
+    assert actions[0]['reason'] == 'TAKE_PROFIT'
+    assert actions[0]['pnl_usd'] > 0  # profit
+
+    # Verify position was closed
+    closed_pos = await position_repo.find_by_asset('BTC')
+    assert closed_pos is None
+
+
+@pytest.mark.asyncio
+async def test_position_monitor_dry_run_no_execution(db, trade_repo, position_repo):
+    """In dry-run mode, monitor detects triggers but does NOT execute."""
+    from godzillabot.services.position_monitor import PositionMonitor
+    from godzillabot.config import RiskConfig, TradingConfig
+
+    pos = Position(
+        asset='SOL', quantity=Quantity(100), entry_price=Price(20.0),
+        stop_loss=Price(18.0), take_profit=Price(30.0),
+        created_at=datetime(2025, 1, 1),
+    )
+    await position_repo.save(pos)
+
+    # Price below stop loss
+    mock_exchange = AsyncMock()
+    mock_exchange.get_balance = AsyncMock(return_value={'USD': 5000, 'SOL': 100})
+    mock_exchange.get_market_data = AsyncMock(return_value=MarketData(
+        pair=TradingPair('SOL', 'USD'),
+        bid=Price(17.5), ask=Price(17.6), last=Price(17.5),
+        volume=Quantity(100000), timestamp=datetime.now(),
+    ))
+
+    monitor = PositionMonitor(
+        exchange=mock_exchange, position_repo=position_repo,
+        trade_repo=trade_repo, db=db,
+        risk_config=RiskConfig(), trading_config=TradingConfig(),
+    )
+
+    # Dry run: should detect but not execute
+    actions = await monitor.check_positions(dry_run=True)
+
+    assert len(actions) == 1
+    assert actions[0]['reason'] == 'STOP_LOSS'
+    # Exchange create_order should NOT have been called
+    mock_exchange.create_order.assert_not_called()
+    # Position should still be open
+    still_open = await position_repo.find_by_asset('SOL')
+    assert still_open is not None
+    assert not still_open.is_closed

@@ -119,11 +119,29 @@ class TradingOrchestrator:
             f"Scanner: {'ON' if self._scanner else 'OFF'}"
         )
 
-        # Initialize portfolio peak for circuit breaker
+        # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
             balances = await self._market_data.get_balances()
             cash = balances.get('USD', 0.0)
-            self._monitor.set_portfolio_peak(cash)
+
+            # Estimate total portfolio value including position market values
+            total_value = cash
+            for asset, qty in balances.items():
+                if asset == 'USD' or qty <= 0 or '.STAKED' in asset:
+                    continue
+                symbol = f"{asset}/USD"
+                try:
+                    md = await self._market_data.get_realtime_price(symbol)
+                    if md:
+                        total_value += qty * float(md.last.value)
+                except Exception:
+                    pass
+
+            self._monitor.set_portfolio_peak(total_value)
+            logger.info(
+                f"{Colors.INFO}[System]{Colors.RESET} "
+                f"Portfolio peak initialized: ${total_value:,.2f}"
+            )
         except Exception:
             pass
 
@@ -264,42 +282,41 @@ class TradingOrchestrator:
             try:
                 now = datetime.now(timezone.utc)
 
-                # Check if we should run (once per day, after midnight)
+                # Run once per day when the UTC date rolls over
                 if self._last_daily_reset is None or now.date() > self._last_daily_reset.date():
-                    if now.hour >= 0:
+                    logger.info(
+                        f"\n{Colors.HEADER}"
+                        f"{'=' * 70}\n"
+                        f"  DAILY RESET | {now.strftime('%Y-%m-%d')}\n"
+                        f"{'=' * 70}"
+                        f"{Colors.RESET}"
+                    )
+
+                    # Compute and store performance metrics
+                    snap = await self._journal.compute_and_store_metrics()
+                    if snap.total_trades > 0:
                         logger.info(
-                            f"\n{Colors.HEADER}"
-                            f"{'=' * 70}\n"
-                            f"  DAILY RESET | {now.strftime('%Y-%m-%d')}\n"
-                            f"{'=' * 70}"
-                            f"{Colors.RESET}"
+                            f"{Colors.INFO}[Daily]{Colors.RESET} "
+                            f"Performance: {snap.total_trades} trades | "
+                            f"Win rate: {snap.win_rate:.0%} | "
+                            f"Expectancy: ${snap.expectancy:+,.2f} | "
+                            f"Profit Factor: {snap.profit_factor:.2f}"
                         )
 
-                        # Compute and store performance metrics
-                        snap = await self._journal.compute_and_store_metrics()
-                        if snap.total_trades > 0:
-                            logger.info(
-                                f"{Colors.INFO}[Daily]{Colors.RESET} "
-                                f"Performance: {snap.total_trades} trades | "
-                                f"Win rate: {snap.win_rate:.0%} | "
-                                f"Expectancy: ${snap.expectancy:+,.2f} | "
-                                f"Profit Factor: {snap.profit_factor:.2f}"
-                            )
-
-                        # Feed win rate into risk manager for adaptive sizing
-                        if snap.total_trades >= 5:
-                            self._risk.update_win_rate(
-                                snap.win_rate, snap.total_trades,
-                            )
-
-                        # Reset daily P&L
-                        self._risk.reset_daily()
-                        self._last_daily_reset = now
-
-                        logger.info(
-                            f"{Colors.SUCCESS}[Daily]{Colors.RESET} "
-                            f"Daily counters reset. New trading day started."
+                    # Feed win rate into risk manager for adaptive sizing
+                    if snap.total_trades >= 5:
+                        self._risk.update_win_rate(
+                            snap.win_rate, snap.total_trades,
                         )
+
+                    # Reset daily P&L
+                    self._risk.reset_daily()
+                    self._last_daily_reset = now
+
+                    logger.info(
+                        f"{Colors.SUCCESS}[Daily]{Colors.RESET} "
+                        f"Daily counters reset. New trading day started."
+                    )
 
                 # Sleep until next check (check every 30 minutes)
                 await asyncio.sleep(1800)
@@ -735,8 +752,8 @@ class TradingOrchestrator:
         # Calculate investable cash for grid
         min_cash = portfolio.total_value_usd * self._settings.risk.min_cash_reserve_pct
         investable = max(0, portfolio.cash_usd - min_cash)
-        # Allocate a portion to grid (max 30% of investable cash per grid)
-        grid_allocation = min(investable * 0.30, investable)
+        # Allocate a portion to grid (30% of investable cash per grid)
+        grid_allocation = investable * 0.30
 
         if grid_allocation < 50:  # minimum $50 for a grid
             logger.info(

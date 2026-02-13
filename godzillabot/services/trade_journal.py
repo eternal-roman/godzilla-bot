@@ -343,7 +343,7 @@ class TradeJournal:
             """SELECT pair, outcome, outcome_pnl_usd, outcome_pnl_pct
                FROM decision_journal
                WHERE outcome IN ('WIN', 'LOSS')
-               ORDER BY closed_at DESC LIMIT ?""",
+               ORDER BY closed_at DESC, id DESC LIMIT ?""",
             (lookback,),
         )
         if not rows:
