@@ -63,7 +63,8 @@ class TradeJournal:
         # Serialize indicators -- convert non-serializable objects
         indicators_safe = self._serialize_indicators(indicators)
 
-        risk_json = json.dumps(risk_assessment) if risk_assessment else None
+        risk_safe = self._make_json_safe(risk_assessment) if risk_assessment else None
+        risk_json = json.dumps(risk_safe) if risk_safe else None
         cursor = await self._db.execute(
             """INSERT INTO decision_journal
                (timestamp, pair, action, confidence, reasoning,
@@ -442,22 +443,48 @@ class TradeJournal:
         )
 
     @staticmethod
+    def _make_json_safe(obj: Any) -> Any:
+        """Recursively convert an object to JSON-serializable primitives.
+
+        Handles numpy scalars, dataclass-like objects, nested dicts/lists.
+        """
+        import numpy as np
+
+        if obj is None:
+            return None
+        if isinstance(obj, (np.bool_,)):
+            return bool(obj)
+        if isinstance(obj, (np.integer,)):
+            return int(obj)
+        if isinstance(obj, (np.floating,)):
+            return float(obj)
+        if isinstance(obj, (np.ndarray,)):
+            return obj.tolist()
+        if isinstance(obj, (int, float, str, bool)):
+            return obj
+        if isinstance(obj, dict):
+            return {k: TradeJournal._make_json_safe(v) for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [TradeJournal._make_json_safe(v) for v in obj]
+        if hasattr(obj, '__dict__'):
+            return {k: TradeJournal._make_json_safe(v)
+                    for k, v in obj.__dict__.items()
+                    if not k.startswith('_')}
+        return str(obj)
+
+    @staticmethod
     def _serialize_indicators(indicators: Dict[str, Any]) -> Dict[str, Any]:
         """Make indicators JSON-serializable."""
         safe = {}
         for key, val in indicators.items():
-            if hasattr(val, '__dict__'):
+            if hasattr(val, '__dict__') and not isinstance(val, dict):
                 # IndicatorResult dataclass
                 safe[key] = {
                     'name': getattr(val, 'name', key),
-                    'value': getattr(val, 'value', None),
+                    'value': TradeJournal._make_json_safe(getattr(val, 'value', None)),
                     'signal': getattr(val, 'signal', None),
-                    'details': getattr(val, 'details', {}),
+                    'details': TradeJournal._make_json_safe(getattr(val, 'details', {})),
                 }
-            elif isinstance(val, dict):
-                safe[key] = val
-            elif isinstance(val, (int, float, str, bool)):
-                safe[key] = val
             else:
-                safe[key] = str(val)
+                safe[key] = TradeJournal._make_json_safe(val)
         return safe
