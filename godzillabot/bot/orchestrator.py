@@ -22,7 +22,9 @@ from godzillabot.persistence.repositories import (
 )
 from godzillabot.persistence.database import Database
 from godzillabot.services.market_data_service import MarketDataService
-from godzillabot.services.technical_analysis import analyze_pair, multi_timeframe_analysis
+from godzillabot.services.technical_analysis import (
+    analyze_pair, multi_timeframe_analysis, compute_session_context,
+)
 from godzillabot.services.ai_decision_engine import AIDecisionEngine, MarketContext
 from godzillabot.services.risk_manager import RiskManager
 from godzillabot.services.portfolio_tracker import PortfolioTracker
@@ -111,6 +113,12 @@ class TradingOrchestrator:
             )
         except asyncio.CancelledError:
             logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Orchestrator cancelled")
+        except Exception as e:
+            logger.error(
+                f"{Colors.ERROR}[FATAL]{Colors.RESET} "
+                f"Orchestrator crashed: {type(e).__name__}: {e}",
+                exc_info=True,
+            )
 
     async def stop(self) -> None:
         """Stop the trading loop."""
@@ -271,6 +279,18 @@ class TradingOrchestrator:
             )
             return
 
+        # Log current FOREX session
+        session = compute_session_context()
+        session_label = session.primary_session.upper().replace('_', ' ')
+        overlap_label = f" | Overlap: {session.overlap.upper().replace('_', '-')}" if session.overlap else ""
+        weekend_label = " | WEEKEND" if session.is_weekend else ""
+        logger.info(
+            f"{Colors.INFO}[Session]{Colors.RESET} "
+            f"{session_label} ({session.session_phase.capitalize()}) "
+            f"| Volatility Bias: {session.volatility_bias.upper()}"
+            f"{overlap_label}{weekend_label}"
+        )
+
         # Step 2: Fetch market data for all relevant pairs
         all_pairs = list(set(
             tradeable_pairs +
@@ -378,7 +398,10 @@ class TradingOrchestrator:
         recent_decisions = await self._journal.get_recent_decisions(pair_symbol, limit=5)
         lessons = await self._journal.get_lessons_learned(pair_symbol)
 
-        # Build AI context with full learning data
+        # Compute FOREX session context for time-aware decisions
+        session_ctx = compute_session_context()
+
+        # Build AI context with full learning data + session awareness
         context = MarketContext(
             pair=pair_symbol,
             current_price=current_price,
@@ -394,6 +417,7 @@ class TradingOrchestrator:
             lessons_learned=lessons,
             market_regime=analysis.get('regime', 'unknown'),
             volatility_pct=analysis.get('volatility_pct', 0.0),
+            session_context=session_ctx,
         )
 
         # Get AI decision
@@ -427,6 +451,7 @@ class TradingOrchestrator:
             portfolio_value=portfolio.total_value_usd,
             cash_available=portfolio.cash_usd,
             current_positions=current_positions,
+            session=session_ctx,
         )
 
         # Record decision with risk assessment

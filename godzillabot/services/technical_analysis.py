@@ -1,11 +1,13 @@
 """Consolidated technical analysis: RSI, MACD, ATR, Donchian, EMA, Bollinger, OBV.
 
 All indicators computed from OHLCV data using numpy (no TA-Lib dependency).
-Includes weighted signal aggregation and multi-timeframe support.
+Includes weighted signal aggregation, multi-timeframe support, and FOREX
+session awareness for time-based decision context.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 
 import numpy as np
@@ -24,6 +26,274 @@ class IndicatorResult:
     value: float
     signal: str  # 'bullish', 'bearish', 'neutral'
     details: Dict[str, Any]
+
+
+@dataclass
+class SessionContext:
+    """FOREX session context for time-aware trading decisions.
+
+    Crypto markets run 24/7 but follow institutional money flows that
+    mirror traditional FOREX sessions. Understanding which session is
+    active provides probabilistic edge in timing entries and exits.
+
+    Session hours (UTC):
+        Asian  (Tokyo):   00:00 - 09:00
+        London (UK):      07:00 - 16:00
+        New York (US):    12:00 - 21:00
+
+    Overlaps:
+        Asian-London:     07:00 - 09:00  (transition, moderate volume)
+        London-New York:  12:00 - 16:00  (peak liquidity, biggest moves)
+    """
+    timestamp_utc: datetime
+    primary_session: str  # 'asian', 'london', 'new_york', 'off_hours'
+    active_sessions: List[str] = field(default_factory=list)
+    overlap: Optional[str] = None  # 'asian_london', 'london_new_york', or None
+    is_weekend: bool = False
+    session_phase: str = 'mid'  # 'open', 'mid', 'close' within primary session
+    volatility_bias: str = 'normal'  # 'low', 'normal', 'high', 'peak'
+    expected_behavior: str = ''  # human-readable description for AI
+    session_hours_remaining: float = 0.0  # hours until primary session ends
+    probabilistic_notes: List[str] = field(default_factory=list)
+
+
+def compute_session_context(utc_now: Optional[datetime] = None) -> SessionContext:
+    """Determine the current FOREX session and its probabilistic characteristics.
+
+    Based on well-documented institutional trading patterns:
+    - Asian session: Range-setting, consolidation, lower volatility
+    - London session: Range-breaking, trend initiation, highest volume
+    - New York session: Trend continuation/reversal, institutional flows
+    - London-NY overlap: Peak liquidity, largest moves, best for breakouts
+
+    These patterns apply to crypto because institutional capital (funds,
+    market makers, prop desks) operates on traditional market hours.
+
+    Args:
+        utc_now: Current UTC time. If None, uses datetime.now(timezone.utc).
+
+    Returns:
+        SessionContext with full session analysis.
+    """
+    if utc_now is None:
+        utc_now = datetime.now(timezone.utc)
+
+    hour = utc_now.hour
+    minute = utc_now.minute
+    hour_frac = hour + minute / 60.0
+    weekday = utc_now.weekday()  # 0=Monday, 6=Sunday
+
+    is_weekend = weekday >= 5  # Saturday or Sunday
+
+    # --- Determine which sessions are active ---
+    # Asian (Tokyo): 00:00 - 09:00 UTC
+    # London (UK):   07:00 - 16:00 UTC
+    # New York (US): 12:00 - 21:00 UTC
+    active_sessions = []
+    if 0 <= hour < 9:
+        active_sessions.append('asian')
+    if 7 <= hour < 16:
+        active_sessions.append('london')
+    if 12 <= hour < 21:
+        active_sessions.append('new_york')
+
+    # --- Determine overlap ---
+    overlap = None
+    if 7 <= hour < 9:
+        overlap = 'asian_london'
+    elif 12 <= hour < 16:
+        overlap = 'london_new_york'
+
+    # --- Primary session (the one driving volume) ---
+    if overlap == 'london_new_york':
+        primary_session = 'london_new_york_overlap'
+    elif overlap == 'asian_london':
+        primary_session = 'london'  # London open typically dominates
+    elif 'london' in active_sessions:
+        primary_session = 'london'
+    elif 'new_york' in active_sessions:
+        primary_session = 'new_york'
+    elif 'asian' in active_sessions:
+        primary_session = 'asian'
+    else:
+        primary_session = 'off_hours'  # 21:00 - 00:00 UTC gap
+
+    # --- Session phase (open / mid / close) ---
+    session_phase = 'mid'
+    hours_remaining = 0.0
+
+    if primary_session == 'asian':
+        if hour_frac < 1.0:
+            session_phase = 'open'
+        elif hour_frac >= 7.5:
+            session_phase = 'close'
+        hours_remaining = max(0, 9.0 - hour_frac)
+
+    elif primary_session == 'london':
+        if 7.0 <= hour_frac < 8.0:
+            session_phase = 'open'
+        elif hour_frac >= 14.5:
+            session_phase = 'close'
+        hours_remaining = max(0, 16.0 - hour_frac)
+
+    elif primary_session == 'london_new_york_overlap':
+        if 12.0 <= hour_frac < 13.0:
+            session_phase = 'open'
+        elif hour_frac >= 15.0:
+            session_phase = 'close'
+        hours_remaining = max(0, 16.0 - hour_frac)
+
+    elif primary_session == 'new_york':
+        if 12.0 <= hour_frac < 13.0:
+            session_phase = 'open'
+        elif hour_frac >= 19.5:
+            session_phase = 'close'
+        hours_remaining = max(0, 21.0 - hour_frac)
+
+    elif primary_session == 'off_hours':
+        # Hours until Asian open (00:00 UTC)
+        hours_remaining = max(0, 24.0 - hour_frac) if hour >= 21 else 0
+
+    # --- Volatility bias ---
+    if is_weekend:
+        volatility_bias = 'low'
+    elif overlap == 'london_new_york':
+        volatility_bias = 'peak'
+    elif overlap == 'asian_london':
+        volatility_bias = 'high'
+    elif primary_session == 'london' and session_phase == 'open':
+        volatility_bias = 'high'
+    elif primary_session == 'new_york' and session_phase == 'open':
+        volatility_bias = 'high'
+    elif primary_session == 'asian':
+        volatility_bias = 'low'
+    elif primary_session == 'off_hours':
+        volatility_bias = 'low'
+    else:
+        volatility_bias = 'normal'
+
+    # --- Expected behavior description ---
+    behavior_map = {
+        'asian': (
+            "Asian session: Markets typically consolidate and set ranges. "
+            "Lower volatility favors range-bound strategies. Breakouts are "
+            "less reliable. Best for identifying support/resistance levels "
+            "that London will test."
+        ),
+        'london': (
+            "London session: Highest-volume session. Breakouts from Asian "
+            "ranges are common. Trend initiation happens here. London open "
+            "(07:00-08:00 UTC) often sets the day's direction. Institutional "
+            "money flows begin."
+        ),
+        'london_new_york_overlap': (
+            "London-New York overlap: Peak liquidity and volatility. The "
+            "largest directional moves of the day occur here. Breakout "
+            "signals are most reliable. Both European and US institutional "
+            "capital active simultaneously."
+        ),
+        'new_york': (
+            "New York session: US institutional money drives this session. "
+            "Trends initiated in London often continue or reverse here. "
+            "Afternoon (16:00-21:00 UTC) volume tapers, increasing false "
+            "signal risk."
+        ),
+        'off_hours': (
+            "Off-hours (21:00-00:00 UTC): Lowest institutional activity. "
+            "Liquidity thins, spreads widen, and false signals increase. "
+            "Not ideal for initiating new positions. Favor HOLD unless "
+            "strong technical setup exists."
+        ),
+    }
+    expected_behavior = behavior_map.get(primary_session, '')
+
+    # --- Probabilistic notes ---
+    notes = []
+
+    if is_weekend:
+        notes.append(
+            "Weekend: Traditional FOREX closed. Crypto volume drops 30-50%. "
+            "Wider spreads, thinner order books, higher false breakout rate. "
+            "Reduce position sizes or avoid new entries."
+        )
+
+    if primary_session == 'asian':
+        notes.append(
+            "Asian ranges (high-low) historically define the day's initial "
+            "boundaries. London often breaks these ranges within its first "
+            "2 hours (07:00-09:00 UTC)."
+        )
+        notes.append(
+            "BTC/ETH tend to trade in tighter ranges during Asian hours. "
+            "Altcoins see even lower volume -- signal quality degrades."
+        )
+
+    if primary_session == 'london' and session_phase == 'open':
+        notes.append(
+            "London open (07:00-08:00 UTC) is statistically one of the "
+            "highest-probability breakout windows. First 30-minute candle "
+            "direction often persists for the session."
+        )
+
+    if overlap == 'asian_london':
+        notes.append(
+            "Asian-London transition: Asian positions are being closed while "
+            "London positions open. Can create short-term reversals before "
+            "the London trend establishes."
+        )
+
+    if overlap == 'london_new_york':
+        notes.append(
+            "London-NY overlap (12:00-16:00 UTC): Historically produces the "
+            "day's largest moves. Confluence of European close activity and "
+            "US open activity. Breakout signals carry highest conviction."
+        )
+        notes.append(
+            "Volume typically 2-3x the Asian session average. Stop losses "
+            "should be wider to accommodate increased volatility, or use "
+            "ATR-normalized stops."
+        )
+
+    if primary_session == 'new_york' and session_phase == 'close':
+        notes.append(
+            "NY session winding down. Volume and volatility declining. "
+            "Avoid initiating positions into the off-hours gap. Existing "
+            "positions should have stop losses in place."
+        )
+
+    if primary_session == 'off_hours':
+        notes.append(
+            "Between NY close and Asian open. Thinnest liquidity of the "
+            "24h cycle. Price can gap on low volume. Strong HOLD bias "
+            "unless managing existing positions."
+        )
+
+    # Day-of-week patterns
+    if weekday == 0:  # Monday
+        notes.append(
+            "Monday: Weekend positions unwind and new weekly flows begin. "
+            "Asian session on Monday can be volatile as markets react to "
+            "weekend news. Wait for London confirmation before committing."
+        )
+    elif weekday == 4:  # Friday
+        notes.append(
+            "Friday: Risk-off behavior as traditional markets close for "
+            "the weekend. Position reduction common in late NY session. "
+            "Crypto can see reduced volume into the weekend."
+        )
+
+    return SessionContext(
+        timestamp_utc=utc_now,
+        primary_session=primary_session,
+        active_sessions=active_sessions,
+        overlap=overlap,
+        is_weekend=is_weekend,
+        session_phase=session_phase,
+        volatility_bias=volatility_bias,
+        expected_behavior=expected_behavior,
+        session_hours_remaining=round(hours_remaining, 1),
+        probabilistic_notes=notes,
+    )
 
 
 # ------------------------------------------------------------------

@@ -7,6 +7,9 @@ technical indicators, and returns the top N ranked by opportunity score.
 
 Pairs are discovered fresh each scan cycle -- if Kraken adds a new token
 tomorrow, the scanner will find it automatically.
+
+Performance: uses a single bulk fetch_tickers() call for pre-filtering,
+then fetches OHLCV only for the top candidates by volume/spread.
 """
 
 import asyncio
@@ -39,6 +42,9 @@ EXCLUDED_BASES = {
 
 # Quote currencies we trade against (extend if needed)
 VALID_QUOTES = {'USD'}
+
+# Maximum number of pairs to evaluate with full OHLCV analysis
+MAX_OHLCV_CANDIDATES = 30
 
 
 @dataclass
@@ -165,8 +171,7 @@ class PairScanner:
             f"Evaluating {len(candidates)} candidate pairs..."
         )
 
-        # Step 2: Quick pre-filter with ticker data (fast, no OHLCV needed)
-        # Fetch tickers in batches to find pairs with sufficient volume
+        # Step 2: Bulk fetch all tickers in ONE API call (fast)
         pre_filtered = await self._pre_filter_by_volume(candidates)
 
         if not pre_filtered:
@@ -176,17 +181,19 @@ class PairScanner:
             )
             return []
 
+        # Cap OHLCV evaluations to prevent rate limit exhaustion
+        ohlcv_candidates = pre_filtered[:MAX_OHLCV_CANDIDATES]
         logger.info(
             f"{Colors.INFO}[Scanner]{Colors.RESET} "
             f"{len(pre_filtered)} pairs passed volume pre-filter, "
-            f"running technical analysis..."
+            f"running TA on top {len(ohlcv_candidates)}..."
         )
 
-        # Step 3: Full evaluation with OHLCV + indicators on survivors
+        # Step 3: Full evaluation with OHLCV + indicators on top candidates
         opportunities = []
-        batch_size = 4
-        for i in range(0, len(pre_filtered), batch_size):
-            batch = pre_filtered[i:i + batch_size]
+        batch_size = 3  # conservative batch size for OHLCV fetches
+        for i in range(0, len(ohlcv_candidates), batch_size):
+            batch = ohlcv_candidates[i:i + batch_size]
             tasks = [self._evaluate_pair(pair) for pair in batch]
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -196,8 +203,9 @@ class PairScanner:
                 elif result is not None:
                     opportunities.append(result)
 
-            if i + batch_size < len(pre_filtered):
-                await asyncio.sleep(1.5)
+            # Rate limit courtesy -- Kraken allows ~1 call/3s
+            if i + batch_size < len(ohlcv_candidates):
+                await asyncio.sleep(3.0)
 
         # Step 4: Apply quality filters
         filtered = [
@@ -240,47 +248,68 @@ class PairScanner:
     async def _pre_filter_by_volume(
         self, candidates: List[str],
     ) -> List[str]:
-        """Quick pre-filter: only keep pairs with minimum 24h volume.
+        """Quick pre-filter using bulk ticker fetch (single API call).
 
-        Uses ticker data which is much cheaper than OHLCV fetches.
+        Fetches all tickers at once, then filters for minimum volume,
+        reasonable spread, and valid price data. Returns candidates sorted
+        by 24h USD volume descending.
         """
-        viable = []
-        batch_size = 10
-        for i in range(0, len(candidates), batch_size):
-            batch = candidates[i:i + batch_size]
-            for pair in batch:
+        try:
+            # Single bulk API call -- returns all tickers at once
+            all_tickers = await self._exchange.fetch_tickers()
+
+            if not all_tickers:
+                logger.warning(
+                    f"{Colors.WARNING}[Scanner]{Colors.RESET} "
+                    f"Bulk ticker fetch returned empty"
+                )
+                return []
+
+            candidate_set = set(candidates)
+            scored = []
+
+            for symbol, ticker in all_tickers.items():
+                if symbol not in candidate_set:
+                    continue
+
                 try:
-                    trading_pair = TradingPair.from_symbol(pair)
-                    market_data = await self._exchange.get_market_data(trading_pair)
+                    bid = ticker.get('bid')
+                    ask = ticker.get('ask')
+                    last = ticker.get('last')
+                    base_volume = ticker.get('baseVolume') or ticker.get('volume') or 0
 
-                    price = float(market_data.last.value)
-                    bid = float(market_data.bid.value)
-                    ask = float(market_data.ask.value)
-
-                    if price <= 0 or bid <= 0 or ask <= 0:
+                    # Skip pairs with missing/zero prices
+                    if not last or last <= 0:
+                        continue
+                    if not bid or bid <= 0 or not ask or ask <= 0:
                         continue
 
                     # Estimate 24h USD volume
-                    base_volume = float(market_data.volume.value)
-                    vol_usd = base_volume * price
+                    vol_usd = float(base_volume) * float(last)
 
                     # Check minimum volume
                     if vol_usd < self._min_volume_usd:
                         continue
 
                     # Check spread isn't absurd
-                    spread = (ask - bid) / price * 100
+                    spread = (float(ask) - float(bid)) / float(last) * 100
                     if spread > 1.0:
                         continue
 
-                    viable.append(pair)
-                except Exception:
+                    scored.append((symbol, vol_usd))
+                except (TypeError, ValueError, ZeroDivisionError):
                     continue
 
-            if i + batch_size < len(candidates):
-                await asyncio.sleep(1.0)
+            # Sort by volume descending (highest liquidity first)
+            scored.sort(key=lambda x: x[1], reverse=True)
+            return [s[0] for s in scored]
 
-        return viable
+        except Exception as e:
+            logger.error(
+                f"{Colors.ERROR}[Scanner]{Colors.RESET} "
+                f"Pre-filter failed: {e}"
+            )
+            return []
 
     async def _evaluate_pair(self, pair: str) -> Optional[PairOpportunity]:
         """Evaluate a single pair with technical indicators.

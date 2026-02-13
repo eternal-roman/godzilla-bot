@@ -219,6 +219,30 @@ class KrakenExchangeAdapter:
         )
         return order
 
+    async def fetch_tickers(self, symbols: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Fetch tickers for multiple symbols in a single API call.
+
+        Args:
+            symbols: Optional list of symbols. If None, fetches all available.
+
+        Returns:
+            Dict mapping symbol -> ticker dict (with 'bid', 'ask', 'last',
+            'baseVolume', 'quoteVolume', etc.).
+        """
+        self._ensure_initialized()
+        try:
+            tickers = await asyncio.wait_for(
+                self._exchange.fetch_tickers(symbols),
+                timeout=self._timeout * 2,  # allow extra time for bulk fetch
+            )
+            return tickers or {}
+        except Exception as e:
+            logger.error(
+                f"{Colors.ERROR}[Exchange]{Colors.RESET} "
+                f"fetch_tickers failed: {e}"
+            )
+            return {}
+
     async def fetch_ohlcv(
         self, symbol: str, timeframe: str = '4h',
         since: Optional[int] = None, limit: Optional[int] = None,

@@ -13,6 +13,7 @@ from decimal import Decimal
 from godzillabot.config import RiskConfig
 from godzillabot.services.ai_decision_engine import AIDecision
 from godzillabot.services.fee_calculator import calculate_fees
+from godzillabot.services.technical_analysis import SessionContext
 from godzillabot.constants import Colors
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ class RiskManager:
         portfolio_value: float,
         cash_available: float,
         current_positions: Dict[str, float],  # asset -> value in USD
+        session: Optional[SessionContext] = None,
     ) -> RiskAssessment:
         """Evaluate a trade decision against risk rules.
 
@@ -72,6 +74,7 @@ class RiskManager:
             portfolio_value: Total portfolio value in USD.
             cash_available: Available cash in USD.
             current_positions: Map of asset -> USD value of open positions.
+            session: Current FOREX session context for time-aware adjustments.
 
         Returns:
             RiskAssessment with approved size and levels, or rejection.
@@ -83,6 +86,22 @@ class RiskManager:
                 risk_usd=0, reward_usd=0, reward_risk_ratio=0,
                 rejection_reason="HOLD decision - no trade needed",
             )
+
+        # -- Gate 0: Session-based entry restrictions --
+        if session and decision.action == 'BUY':
+            # Block new entries during off-hours unless high confidence
+            if session.primary_session == 'off_hours' and decision.confidence < 0.80:
+                return self._reject(
+                    f"Off-hours session (21:00-00:00 UTC): "
+                    f"confidence {decision.confidence:.0%} below 80% threshold "
+                    f"for low-liquidity periods"
+                )
+            # Block new entries on weekends unless high confidence
+            if session.is_weekend and decision.confidence < 0.80:
+                return self._reject(
+                    f"Weekend trading: confidence {decision.confidence:.0%} below "
+                    f"80% threshold (reduced volume, wider spreads)"
+                )
 
         # Track portfolio peak for drawdown calculation
         if portfolio_value > self._portfolio_peak:
@@ -177,6 +196,23 @@ class RiskManager:
             risk_usd = position_size_usd * stop_loss_pct
             reward_usd = position_size_usd * take_profit_pct
 
+        # -- Gate 9: Session-based position size scaling --
+        if session and decision.action == 'BUY':
+            session_scale = self._session_size_multiplier(session)
+            if session_scale < 1.0:
+                original_size = position_size_usd
+                position_size_usd = position_size_usd * session_scale
+                logger.info(
+                    f"{Colors.WARNING}[Risk]{Colors.RESET} "
+                    f"Session adjustment ({session.primary_session}, "
+                    f"vol_bias={session.volatility_bias}): "
+                    f"size scaled {session_scale:.0%} "
+                    f"${original_size:,.2f} -> ${position_size_usd:,.2f}"
+                )
+                # Recalculate risk/reward after session adjustment
+                risk_usd = position_size_usd * stop_loss_pct
+                reward_usd = position_size_usd * take_profit_pct
+
         position_size_qty = position_size_usd / current_price if current_price > 0 else 0
 
         logger.info(
@@ -250,6 +286,41 @@ class RiskManager:
             size_usd = 0
 
         return round(size_usd, 2)
+
+    def _session_size_multiplier(self, session: SessionContext) -> float:
+        """Compute position size multiplier based on FOREX session.
+
+        Scales position sizes down during low-liquidity periods to account
+        for wider spreads, thinner order books, and higher false signal rates.
+
+        Returns:
+            Multiplier between 0.0 and 1.0 (1.0 = full size, 0.5 = half size).
+        """
+        if session.is_weekend:
+            return 0.50  # 50% size on weekends
+
+        if session.primary_session == 'off_hours':
+            return 0.60  # 60% size during off-hours
+
+        if session.primary_session == 'asian':
+            if session.session_phase == 'close':
+                return 0.75  # Tapering into London transition
+            return 0.80  # Asian session: lower volume/conviction
+
+        if session.primary_session == 'london_new_york_overlap':
+            return 1.0  # Peak session: full size
+
+        if session.primary_session == 'london':
+            if session.session_phase == 'open':
+                return 0.90  # Slightly cautious at open (transition noise)
+            return 1.0  # London mid/close: full size
+
+        if session.primary_session == 'new_york':
+            if session.session_phase == 'close':
+                return 0.75  # Tapering volume in late NY
+            return 1.0  # NY open/mid: full size
+
+        return 1.0  # Default: no adjustment
 
     def _default_stop_loss_pct(self, atr: Optional[float], current_price: float) -> float:
         """Calculate default stop loss percentage from ATR."""

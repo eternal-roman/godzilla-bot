@@ -20,6 +20,7 @@ from openai import AsyncOpenAI
 
 from godzillabot.config import AIConfig
 from godzillabot.constants import Colors
+from godzillabot.services.technical_analysis import SessionContext
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,8 @@ class MarketContext:
     lessons_learned: List[str] = field(default_factory=list)
     market_regime: str = "unknown"
     volatility_pct: float = 0.0
+    # FOREX session awareness
+    session_context: Optional[SessionContext] = None
 
 
 class AIDecisionEngine:
@@ -114,7 +117,17 @@ CRYPTO-SPECIFIC:
 23. RESPECT 24/7 MARKETS. Unlike stocks, crypto never closes. This means stop losses are critical because gaps and flash crashes happen at any hour. Never hold an unprotected position overnight. (Crypto risk reality)
 24. STABLECOINS ARE NOT OPPORTUNITIES. Never try to trade USD-pegged stablecoins against USD. Skip wrapped tokens and leveraged tokens. Focus only on assets with genuine price discovery. (Capital efficiency)
 25. BEWARE APATHY-DRIVEN PEAKS. Not all market tops are euphoric. Some are characterized by slow erosion and repeated false rallies that trap buyers. If volume is declining while price is flat or slowly rising, that is distribution, not accumulation. (Ben Cowen: apathy vs euphoria peaks)
-26. LIQUIDITY MATTERS MORE THAN SIGNAL QUALITY. A perfect technical setup on a $50K daily volume pair is worthless -- you cannot enter or exit efficiently. Minimum $100K daily volume for any trade. (Practical execution)"""
+26. LIQUIDITY MATTERS MORE THAN SIGNAL QUALITY. A perfect technical setup on a $50K daily volume pair is worthless -- you cannot enter or exit efficiently. Minimum $100K daily volume for any trade. (Practical execution)
+
+FOREX SESSION AWARENESS (time-based edge):
+27. KNOW WHICH SESSION YOU ARE IN. Crypto follows institutional money flows that mirror FOREX sessions. Asian (00:00-09:00 UTC), London (07:00-16:00 UTC), New York (12:00-21:00 UTC). Each session has distinct volatility, volume, and directional characteristics. Factor the current session into every decision. (Institutional flow analysis)
+28. ASIAN SESSION: RANGE-SETTING, NOT TREND-SETTING. The Asian session typically consolidates and defines the day's initial range. Breakout signals during Asian hours have lower follow-through probability. Prefer HOLD or small accumulation entries at range extremes. Do not chase breakouts during this session. (Session probability: ~60% of Asian breakouts fail)
+29. LONDON SESSION: THE TREND-SETTER. London open (07:00-08:00 UTC) is one of the highest-probability breakout windows. The first 1-2 hours often define the day's direction. Asian range breakouts during London open carry significantly higher conviction. This is the primary session for initiating positions. (Session probability: London sets the daily trend ~65% of days)
+30. LONDON-NEW YORK OVERLAP: PEAK OPPORTUNITY. The 12:00-16:00 UTC overlap is the highest-volume, highest-volatility period of the 24h cycle. Volume runs 2-3x Asian averages. Breakout signals here carry the highest conviction. This is the optimal window for executing high-confidence trades. Widen ATR-based stops to accommodate increased volatility. (Session probability: Largest daily moves occur in this window ~70% of the time)
+31. NEW YORK SESSION: CONTINUATION OR REVERSAL. Trends initiated in London often continue into early NY (12:00-16:00 UTC) or reverse in late NY (16:00-21:00 UTC). After 16:00 UTC, volume tapers and false signals increase. Avoid initiating new positions in the last 2 hours of NY. (Session probability: London trend holds through early NY ~60% of the time)
+32. OFF-HOURS AND WEEKENDS: REDUCE EXPOSURE. Between NY close (21:00 UTC) and Asian open (00:00 UTC), liquidity thins dramatically. Weekends see 30-50% volume drops. Spreads widen, false breakouts increase, and stop-hunting is more common. Strong HOLD bias during these periods. Only act on existing positions (stop loss management) -- do not initiate new trades. (Risk management: lower liquidity = higher slippage risk)
+33. DAY-OF-WEEK PATTERNS. Monday Asian can be volatile as markets digest weekend news -- wait for London confirmation. Friday NY often sees position reduction ahead of the weekend -- be cautious with new entries in the afternoon. Mid-week (Tuesday-Thursday) sessions show the most consistent institutional behavior. (Day-of-week edge: mid-week trends are most reliable)
+34. SESSION TRANSITIONS ARE DANGER ZONES. When one session closes and another opens (especially Asian-to-London at 07:00-09:00 UTC), closing positions from the prior session create short-term counter-moves. Do not mistake transition noise for trend reversals. Wait 30-60 minutes after a session open before acting on directional signals. (Transition discipline)"""
 
     def __init__(self, config: AIConfig):
         self._config = config
@@ -246,6 +259,32 @@ CRYPTO-SPECIFIC:
         regime_text = context.market_regime or "unknown"
         vol_text = f"{context.volatility_pct:.2f}%" if context.volatility_pct else "N/A"
 
+        # -- FOREX session context --
+        session_text = "  Session data unavailable."
+        if context.session_context:
+            sc = context.session_context
+            session_lines = [
+                f"  Time (UTC): {sc.timestamp_utc.strftime('%Y-%m-%d %H:%M UTC')} "
+                f"({['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][sc.timestamp_utc.weekday()]})",
+                f"  Primary Session: {sc.primary_session.upper().replace('_', ' ')}",
+                f"  Active Sessions: {', '.join(s.capitalize() for s in sc.active_sessions) if sc.active_sessions else 'None'}",
+                f"  Session Phase: {sc.session_phase.capitalize()}",
+                f"  Volatility Bias: {sc.volatility_bias.upper()}",
+                f"  Hours Until Session End: {sc.session_hours_remaining:.1f}h",
+            ]
+            if sc.overlap:
+                session_lines.append(
+                    f"  Active Overlap: {sc.overlap.upper().replace('_', '-')}"
+                )
+            if sc.is_weekend:
+                session_lines.append("  ** WEEKEND ** (reduced volume, wider spreads)")
+            session_lines.append(f"  Behavior: {sc.expected_behavior}")
+            if sc.probabilistic_notes:
+                session_lines.append("  Session Notes:")
+                for note in sc.probabilistic_notes:
+                    session_lines.append(f"    - {note}")
+            session_text = "\n".join(session_lines)
+
         prompt = f"""TRADING PAIR: {context.pair}
 CURRENT PRICE: ${context.current_price:.8f}
 
@@ -255,6 +294,9 @@ TECHNICAL INDICATORS:
 MARKET REGIME:
   Regime: {regime_text}
   Volatility (ATR/Price): {vol_text}
+
+FOREX SESSION CONTEXT:
+{session_text}
 
 PORTFOLIO:
   Total Value: ${context.portfolio_value_usd:,.2f}
@@ -275,7 +317,7 @@ RECENT DECISIONS FOR THIS PAIR:
 LESSONS LEARNED:
 {lessons_text}
 
-Based on ALL the above data -- especially your past performance and lessons learned -- provide your trading decision as JSON."""
+Based on ALL the above data -- especially the current FOREX session context, your past performance, and lessons learned -- provide your trading decision as JSON. Explicitly reference the session context in your reasoning when it influences the decision."""
 
         return prompt
 
