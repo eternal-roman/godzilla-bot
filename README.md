@@ -95,7 +95,7 @@ All settings in `config.json`:
   "ai": {
     "enabled": true,
     "provider": "xai",
-    "model": "grok-3-mini",
+    "model": "grok-4-1-fast-reasoning",
     "temperature": 0.2
   }
 }
