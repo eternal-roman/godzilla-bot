@@ -6,7 +6,7 @@ the slower trading analysis cycles.
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 
 from godzillabot.config import RiskConfig, TradingConfig
@@ -199,7 +199,7 @@ class PositionMonitor:
 
         # Time-based exit: warn if position stale (>48h with < 1% gain)
         if position.created_at:
-            age_hours = (datetime.now() - position.created_at).total_seconds() / 3600
+            age_hours = self._elapsed_hours(position.created_at)
             pnl_pct = (current_price - entry_price) / entry_price * 100
             if age_hours > 48 and abs(pnl_pct) < 1.0:
                 logger.info(
@@ -225,6 +225,11 @@ class PositionMonitor:
         pnl_usd = (current_price - entry) * qty
         pnl_pct = (current_price - entry) / entry * 100 if entry > 0 else 0
 
+        # Compute hold duration from position open time
+        hold_hours = 0.0
+        if position.created_at:
+            hold_hours = self._elapsed_hours(position.created_at)
+
         result = {
             'asset': asset,
             'action': 'SELL',
@@ -234,6 +239,7 @@ class PositionMonitor:
             'pnl_usd': pnl_usd,
             'pnl_pct': pnl_pct,
             'entry_price': entry,
+            'hold_duration_hours': hold_hours,
         }
 
         if dry_run:
@@ -359,3 +365,18 @@ class PositionMonitor:
     def set_portfolio_peak(self, value: float) -> None:
         """Set the portfolio peak value (call on startup)."""
         self._portfolio_peak = value
+
+    @staticmethod
+    def _elapsed_hours(dt: datetime) -> float:
+        """Compute hours elapsed since *dt*, handling tz-aware and naive datetimes.
+
+        Both operands are normalised to UTC before subtraction so that a
+        timezone-aware ``created_at`` (common when read back from SQLite via
+        ``datetime.fromisoformat``) never raises ``TypeError`` when compared
+        against the current wall-clock time.
+        """
+        now = datetime.now(timezone.utc)
+        if dt.tzinfo is None:
+            # Treat naive datetimes as UTC (matches SQLite CURRENT_TIMESTAMP)
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (now - dt).total_seconds() / 3600

@@ -184,7 +184,7 @@ class TradingOrchestrator:
                                 journal_id=journal_id,
                                 pnl_usd=action.get('pnl_usd', 0),
                                 pnl_pct=action.get('pnl_pct', 0),
-                                hold_duration_hours=0,  # calculated from position timestamps
+                                hold_duration_hours=action.get('hold_duration_hours', 0),
                             )
 
                 await asyncio.sleep(interval)
@@ -572,7 +572,11 @@ class TradingOrchestrator:
                 if entry > 0:
                     pnl_pct = (exec_price - entry) / entry * 100
                 if existing_position.created_at:
-                    hold_hours = (datetime.now() - existing_position.created_at).total_seconds() / 3600
+                    now_utc = datetime.now(timezone.utc)
+                    created = existing_position.created_at
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=timezone.utc)
+                    hold_hours = (now_utc - created).total_seconds() / 3600
 
                 # Record outcome in journal
                 if journal_id:
