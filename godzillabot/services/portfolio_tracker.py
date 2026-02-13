@@ -5,15 +5,11 @@ All P&L flows through this one module to avoid the old inconsistency bugs.
 """
 
 import logging
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any
-from decimal import Decimal
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 
-from godzillabot.core.value_objects import Price, Money, Quantity
 from godzillabot.core.entities import Position
 from godzillabot.persistence.repositories import TradeRepository, PositionRepository
-from godzillabot.constants import Colors
-
 logger = logging.getLogger(__name__)
 
 

@@ -82,14 +82,17 @@ RESPONSE FORMAT (JSON only):
 
     def __init__(self, config: AIConfig):
         self._config = config
+        self._enabled = config.enabled
         api_key = os.getenv(config.api_key_env, '')
+
         if not api_key:
             logger.warning(f"AI API key not found in env var {config.api_key_env}")
+            self._enabled = False
 
         self._client = AsyncOpenAI(
-            api_key=api_key,
+            api_key=api_key or 'not-set',
             base_url=config.base_url,
-        )
+        ) if api_key else None
         self._model = config.model
         self._timeout = config.request_timeout
         self._temperature = config.temperature
@@ -159,6 +162,9 @@ Analyze the above data and provide your trading decision as JSON."""
         Returns:
             AIDecision with the recommended action.
         """
+        if not self._enabled or not self._client:
+            return self._safe_hold(context.pair, "AI engine disabled or no API key")
+
         prompt = self._build_prompt(context)
 
         try:

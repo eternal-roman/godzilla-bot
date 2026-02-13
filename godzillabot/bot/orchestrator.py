@@ -6,14 +6,14 @@ Replaces the 1,787-line monolith with ~250 focused lines.
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
-from typing import Dict, Optional, Any, List
+from datetime import datetime
+from typing import Dict, Optional
 from decimal import Decimal
 
 from godzillabot.config import Settings
 from godzillabot.core.value_objects import TradingPair, Price, Quantity
 from godzillabot.core.entities import Trade, Position
-from godzillabot.core.enums import OrderSide, OrderType, ExecutionStatus
+from godzillabot.core.enums import OrderType
 from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
 from godzillabot.persistence.repositories import (
     TradeRepository, PositionRepository, MarketDataRepository,
@@ -321,7 +321,6 @@ class TradingOrchestrator:
         if portfolio.positions:
             logger.info("\nHOLDINGS BREAKDOWN:")
             for pos in portfolio.positions:
-                status = f"{pnl_indicator} {pnl_symbol}" if pos.is_profitable else f"!! BELOW COST BASIS"
                 logger.info(
                     f"{Colors.SUBTREE}{pos.asset}: {pos.quantity:.6f} "
                     f"(${pos.current_value_usd:,.4f} USD @ ${pos.current_price:,.4f})"

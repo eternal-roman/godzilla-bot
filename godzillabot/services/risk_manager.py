@@ -6,7 +6,7 @@ Uses ATR-based volatility-normalized position sizing.
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Any
+from typing import Dict, Optional
 from decimal import Decimal
 
 from godzillabot.config import RiskConfig

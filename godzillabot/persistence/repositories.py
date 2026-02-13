@@ -57,11 +57,13 @@ class TradeRepository:
         )
         result = []
         for r in rows:
+            price = r['executed_price'] if r['executed_price'] else r['price']
+            qty = r['quantity']
             result.append({
                 'id': r['id'], 'side': r['side'].lower(),
-                'amount': r['executed_price'] and r['quantity'],
-                'price': r['executed_price'] or r['price'],
-                'cost': (r['executed_price'] or r['price']) * r['quantity'],
+                'amount': qty,
+                'price': price,
+                'cost': price * qty,
                 'fee': {'cost': 0}, 'timestamp': r['created_at'],
                 'pair': f"{r['pair_base']}/{r['pair_quote']}",
             })
