@@ -1,7 +1,8 @@
 """Risk management: position sizing, risk gates, stop loss management.
 
 All trading decisions pass through here before execution.
-Uses ATR-based volatility-normalized position sizing.
+Uses ATR-based volatility-normalized position sizing with adaptive
+risk based on win rate and portfolio drawdown tracking.
 """
 
 import logging
@@ -12,6 +13,7 @@ from decimal import Decimal
 from godzillabot.config import RiskConfig
 from godzillabot.services.ai_decision_engine import AIDecision
 from godzillabot.services.fee_calculator import calculate_fees
+from godzillabot.services.technical_analysis import SessionContext
 from godzillabot.constants import Colors
 
 logger = logging.getLogger(__name__)
@@ -32,11 +34,26 @@ class RiskAssessment:
 
 
 class RiskManager:
-    """Validates and sizes trades based on risk parameters."""
+    """Validates and sizes trades based on risk parameters with learning."""
 
     def __init__(self, config: RiskConfig):
         self._config = config
-        self._daily_pnl: float = 0.0  # track daily P&L
+        self._daily_pnl: float = 0.0
+        self._portfolio_peak: float = 0.0
+
+        # Win rate tracking for adaptive sizing
+        self._recent_win_rate: Optional[float] = None
+        self._total_trades_tracked: int = 0
+
+    def update_win_rate(self, win_rate: float, total_trades: int) -> None:
+        """Update win rate from journal metrics for adaptive sizing.
+
+        Args:
+            win_rate: Recent win rate (0.0-1.0).
+            total_trades: Total trades the win rate is based on.
+        """
+        self._recent_win_rate = win_rate
+        self._total_trades_tracked = total_trades
 
     def assess_trade(
         self,
@@ -46,6 +63,7 @@ class RiskManager:
         portfolio_value: float,
         cash_available: float,
         current_positions: Dict[str, float],  # asset -> value in USD
+        session: Optional[SessionContext] = None,
     ) -> RiskAssessment:
         """Evaluate a trade decision against risk rules.
 
@@ -56,6 +74,7 @@ class RiskManager:
             portfolio_value: Total portfolio value in USD.
             cash_available: Available cash in USD.
             current_positions: Map of asset -> USD value of open positions.
+            session: Current FOREX session context for time-aware adjustments.
 
         Returns:
             RiskAssessment with approved size and levels, or rejection.
@@ -67,6 +86,26 @@ class RiskManager:
                 risk_usd=0, reward_usd=0, reward_risk_ratio=0,
                 rejection_reason="HOLD decision - no trade needed",
             )
+
+        # -- Gate 0: Session-based entry restrictions --
+        if session and decision.action == 'BUY':
+            # Block new entries during off-hours unless high confidence
+            if session.primary_session == 'off_hours' and decision.confidence < 0.80:
+                return self._reject(
+                    f"Off-hours session (21:00-00:00 UTC): "
+                    f"confidence {decision.confidence:.0%} below 80% threshold "
+                    f"for low-liquidity periods"
+                )
+            # Block new entries on weekends unless high confidence
+            if session.is_weekend and decision.confidence < 0.80:
+                return self._reject(
+                    f"Weekend trading: confidence {decision.confidence:.0%} below "
+                    f"80% threshold (reduced volume, wider spreads)"
+                )
+
+        # Track portfolio peak for drawdown calculation
+        if portfolio_value > self._portfolio_peak:
+            self._portfolio_peak = portfolio_value
 
         # -- Gate 1: Confidence threshold --
         if decision.confidence < 0.6:
@@ -81,14 +120,30 @@ class RiskManager:
 
         # -- Gate 3: Max open positions --
         if decision.action == 'BUY' and len(current_positions) >= self._config.max_open_positions:
-            return self._reject(f"Max positions reached: {len(current_positions)}/{self._config.max_open_positions}")
+            return self._reject(
+                f"Max positions reached: {len(current_positions)}"
+                f"/{self._config.max_open_positions}"
+            )
 
         # -- Gate 4: Cash reserve --
         min_cash = portfolio_value * self._config.min_cash_reserve_pct
         investable_cash = max(0, cash_available - min_cash)
 
         if decision.action == 'BUY' and investable_cash <= 0:
-            return self._reject(f"Insufficient cash after reserve: ${cash_available:,.2f} (reserve: ${min_cash:,.2f})")
+            return self._reject(
+                f"Insufficient cash after reserve: ${cash_available:,.2f} "
+                f"(reserve: ${min_cash:,.2f})"
+            )
+
+        # -- Gate 5: Portfolio drawdown circuit breaker --
+        if self._portfolio_peak > 0:
+            drawdown = (self._portfolio_peak - portfolio_value) / self._portfolio_peak
+            emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
+            if decision.action == 'BUY' and drawdown >= emergency_pct * 0.8:
+                return self._reject(
+                    f"Near drawdown limit: {drawdown:.1%} "
+                    f"(threshold: {emergency_pct:.0%}). No new positions."
+                )
 
         # -- Position sizing --
         if decision.action == 'BUY':
@@ -96,21 +151,20 @@ class RiskManager:
                 decision, current_price, atr, portfolio_value, investable_cash,
             )
         else:
-            # For SELL, size is determined by current holding (handled by caller)
-            position_size_usd = 0  # placeholder
+            position_size_usd = 0
 
         # -- Stop loss and take profit --
         stop_loss_pct = decision.stop_loss_pct or self._default_stop_loss_pct(atr, current_price)
-        take_profit_pct = decision.take_profit_pct or (stop_loss_pct * 2.5)  # min 2.5:1 R:R
+        take_profit_pct = decision.take_profit_pct or (stop_loss_pct * 2.5)
 
         if decision.action == 'BUY':
             stop_loss_price = current_price * (1 - stop_loss_pct)
             take_profit_price = current_price * (1 + take_profit_pct)
-        else:  # SELL
+        else:
             stop_loss_price = current_price * (1 + stop_loss_pct)
             take_profit_price = current_price * (1 - take_profit_pct)
 
-        # -- Gate 5: Reward/Risk ratio --
+        # -- Gate 6: Reward/Risk ratio --
         risk_usd = position_size_usd * stop_loss_pct
         reward_usd = position_size_usd * take_profit_pct
         rr_ratio = (reward_usd / risk_usd) if risk_usd > 0 else 0
@@ -118,13 +172,46 @@ class RiskManager:
         if decision.action == 'BUY' and rr_ratio < 1.5:
             return self._reject(f"R:R ratio too low: {rr_ratio:.1f} < 1.5")
 
-        # -- Gate 6: Fee viability --
+        # -- Gate 7: Fee viability --
         fees = calculate_fees(Decimal(str(position_size_usd)))
         if float(fees.break_even_pct) > take_profit_pct * 100 * 0.3:
             return self._reject(
                 f"Fees eat too much of profit: break-even {float(fees.break_even_pct):.2f}% "
                 f"vs target {take_profit_pct * 100:.2f}%"
             )
+
+        # -- Gate 8: Win-rate adjusted sizing (reduce if losing) --
+        if (self._recent_win_rate is not None
+                and self._total_trades_tracked >= 10
+                and self._recent_win_rate < 0.40
+                and decision.action == 'BUY'):
+            original_size = position_size_usd
+            position_size_usd = position_size_usd * 0.5
+            logger.info(
+                f"{Colors.WARNING}[Risk]{Colors.RESET} "
+                f"Win rate low ({self._recent_win_rate:.0%}): "
+                f"size reduced ${original_size:,.2f} -> ${position_size_usd:,.2f}"
+            )
+            # Recalculate risk/reward
+            risk_usd = position_size_usd * stop_loss_pct
+            reward_usd = position_size_usd * take_profit_pct
+
+        # -- Gate 9: Session-based position size scaling --
+        if session and decision.action == 'BUY':
+            session_scale = self._session_size_multiplier(session)
+            if session_scale < 1.0:
+                original_size = position_size_usd
+                position_size_usd = position_size_usd * session_scale
+                logger.info(
+                    f"{Colors.WARNING}[Risk]{Colors.RESET} "
+                    f"Session adjustment ({session.primary_session}, "
+                    f"vol_bias={session.volatility_bias}): "
+                    f"size scaled {session_scale:.0%} "
+                    f"${original_size:,.2f} -> ${position_size_usd:,.2f}"
+                )
+                # Recalculate risk/reward after session adjustment
+                risk_usd = position_size_usd * stop_loss_pct
+                reward_usd = position_size_usd * take_profit_pct
 
         position_size_qty = position_size_usd / current_price if current_price > 0 else 0
 
@@ -157,16 +244,30 @@ class RiskManager:
 
         Core formula: position_size = (risk_budget) / (atr * multiplier)
         Capped by max position size and available cash.
+        Adaptive: risk per trade scales with win rate.
         """
-        # Risk budget: % of portfolio we're willing to risk per trade
-        risk_budget = portfolio_value * self._config.risk_per_trade_pct
+        # Adaptive risk per trade based on track record
+        base_risk_pct = self._config.risk_per_trade_pct
+        if (self._recent_win_rate is not None
+                and self._total_trades_tracked >= 10):
+            if self._recent_win_rate >= 0.55:
+                # Performing well -- use full risk budget
+                risk_pct = base_risk_pct
+            elif self._recent_win_rate >= 0.45:
+                # Marginal -- use 75% risk budget
+                risk_pct = base_risk_pct * 0.75
+            else:
+                # Underperforming -- use 50% risk budget
+                risk_pct = base_risk_pct * 0.50
+        else:
+            # Not enough history -- start conservative at 1%
+            risk_pct = min(base_risk_pct, 0.01)
+
+        risk_budget = portfolio_value * risk_pct
 
         # ATR-based sizing (if ATR available)
         if atr and atr > 0 and current_price > 0:
-            # How many ATRs is our stop loss?
             stop_distance = atr * self._config.stop_loss_atr_multiplier
-            # Position size = risk budget / stop distance (in price terms)
-            # This normalizes position size by volatility
             qty = risk_budget / stop_distance
             size_usd = qty * current_price
         else:
@@ -182,9 +283,44 @@ class RiskManager:
 
         # Floor by minimum trade size
         if size_usd < 10.0:
-            size_usd = 0  # below minimum
+            size_usd = 0
 
         return round(size_usd, 2)
+
+    def _session_size_multiplier(self, session: SessionContext) -> float:
+        """Compute position size multiplier based on FOREX session.
+
+        Scales position sizes down during low-liquidity periods to account
+        for wider spreads, thinner order books, and higher false signal rates.
+
+        Returns:
+            Multiplier between 0.0 and 1.0 (1.0 = full size, 0.5 = half size).
+        """
+        if session.is_weekend:
+            return 0.50  # 50% size on weekends
+
+        if session.primary_session == 'off_hours':
+            return 0.60  # 60% size during off-hours
+
+        if session.primary_session == 'asian':
+            if session.session_phase == 'close':
+                return 0.75  # Tapering into London transition
+            return 0.80  # Asian session: lower volume/conviction
+
+        if session.primary_session == 'london_new_york_overlap':
+            return 1.0  # Peak session: full size
+
+        if session.primary_session == 'london':
+            if session.session_phase == 'open':
+                return 0.90  # Slightly cautious at open (transition noise)
+            return 1.0  # London mid/close: full size
+
+        if session.primary_session == 'new_york':
+            if session.session_phase == 'close':
+                return 0.75  # Tapering volume in late NY
+            return 1.0  # NY open/mid: full size
+
+        return 1.0  # Default: no adjustment
 
     def _default_stop_loss_pct(self, atr: Optional[float], current_price: float) -> float:
         """Calculate default stop loss percentage from ATR."""

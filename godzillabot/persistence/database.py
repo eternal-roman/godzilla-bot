@@ -98,6 +98,57 @@ class Database:
             "CREATE INDEX IF NOT EXISTS idx_tx_currency "
             "ON transactions(currency, timestamp DESC)")
 
+        # Decision journal -- every AI decision recorded for learning
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS decision_journal (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TIMESTAMP NOT NULL,
+                pair TEXT NOT NULL,
+                action TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                reasoning TEXT,
+                indicators_json TEXT,
+                price_at_decision REAL NOT NULL,
+                portfolio_value REAL,
+                outcome TEXT DEFAULT 'OPEN',
+                outcome_pnl_usd REAL,
+                outcome_pnl_pct REAL,
+                outcome_hold_duration_hours REAL,
+                closed_at TIMESTAMP,
+                risk_assessment_json TEXT
+            )
+        """)
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_journal_pair "
+            "ON decision_journal(pair, timestamp DESC)")
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_journal_outcome "
+            "ON decision_journal(outcome)")
+
+        # Rolling performance metrics snapshot
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS performance_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TIMESTAMP NOT NULL,
+                total_trades INTEGER,
+                win_count INTEGER,
+                loss_count INTEGER,
+                win_rate REAL,
+                avg_win_pct REAL,
+                avg_loss_pct REAL,
+                expectancy REAL,
+                profit_factor REAL,
+                max_drawdown_pct REAL,
+                sharpe_estimate REAL,
+                best_pair TEXT,
+                worst_pair TEXT,
+                metrics_json TEXT
+            )
+        """)
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_perf_ts "
+            "ON performance_metrics(timestamp DESC)")
+
         await self._connection.commit()
 
     async def _apply_migrations(self) -> None:

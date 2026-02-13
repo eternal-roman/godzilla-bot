@@ -1,14 +1,17 @@
 {
   "trading": {
     "mode": "dry_run",
-    "pairs": ["ADA/USD"],
-    "excluded_pairs": ["BTC/USD"],
-    "intervals": ["4h", "1d"],
-    "confidence_threshold": 0.7,
-    "query_interval": 3600,
+    "pairs": ["BTC/USD", "ETH/USD", "ADA/USD"],
+    "excluded_pairs": [],
+    "intervals": ["1h", "4h"],
+    "confidence_threshold": 0.65,
+    "query_interval": 900,
+    "position_check_interval": 60,
     "min_trade_size_usd": 10,
-    "max_trade_size_usd": 10000,
-    "db_path": "data/godzillabot.db"
+    "max_trade_size_usd": 5000,
+    "db_path": "data/godzillabot.db",
+    "scanner_enabled": true,
+    "scanner_top_n": 5
   },
   "exchange": {
     "name": "kraken",
@@ -21,7 +24,10 @@
     "max_position_size": 0.10,
     "max_daily_loss": 0.05,
     "max_open_positions": 5,
-    "stop_loss_atr_multiplier": 2.0
+    "stop_loss_atr_multiplier": 2.0,
+    "trailing_stop_enabled": true,
+    "trailing_stop_atr_multiplier": 1.5,
+    "emergency_drawdown_pct": 0.10
   },
   "ai": {
     "enabled": true,

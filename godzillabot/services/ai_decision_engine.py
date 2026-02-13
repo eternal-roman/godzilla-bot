@@ -1,7 +1,8 @@
 """AI Decision Engine using xAI Grok for trading decisions.
 
 This is the brain of GodzillaBot. It takes technical analysis data, portfolio
-state, and market context, then asks Grok to make an informed trading decision.
+state, market context, and historical performance to make informed trading
+decisions that improve over time via the trade journal learning system.
 
 Returns structured decisions: BUY/SELL/HOLD with confidence, reasoning,
 suggested position size, stop loss, and take profit levels.
@@ -13,13 +14,13 @@ import os
 import asyncio
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional
-from decimal import Decimal
 from datetime import datetime
 
 from openai import AsyncOpenAI
 
 from godzillabot.config import AIConfig
 from godzillabot.constants import Colors
+from godzillabot.services.technical_analysis import SessionContext
 
 logger = logging.getLogger(__name__)
 
@@ -51,34 +52,82 @@ class MarketContext:
     current_pnl_pct: float  # unrealized P&L %, 0 if no position
     fee_break_even_pct: float  # minimum move needed to cover round-trip fees
     recent_trades: List[Dict[str, Any]] = field(default_factory=list)
+    # New fields for learning system
+    performance_summary: str = ""
+    recent_decisions: List[Dict[str, Any]] = field(default_factory=list)
+    lessons_learned: List[str] = field(default_factory=list)
+    market_regime: str = "unknown"
+    volatility_pct: float = 0.0
+    # FOREX session awareness
+    session_context: Optional[SessionContext] = None
 
 
 class AIDecisionEngine:
-    """Uses xAI Grok to make intelligent trading decisions."""
+    """Uses xAI Grok to make intelligent trading decisions with learning."""
 
-    SYSTEM_PROMPT = """You are a professional cryptocurrency trading analyst. You analyze technical indicators, market conditions, and portfolio context to make precise trading decisions.
+    SYSTEM_PROMPT = """You are a professional cryptocurrency trader governed by time-tested trading principles. You analyze technical indicators, market structure, portfolio context, and your own performance history to make disciplined decisions. Every decision must be justified by the principles below.
 
-RULES:
-1. You MUST respond with valid JSON only - no markdown, no explanation outside JSON.
-2. Be conservative - only recommend BUY when multiple indicators align.
-3. Always account for trading fees. The fee_break_even_pct tells you the minimum price move needed just to cover round-trip fees. Don't buy if expected move is smaller.
-4. Never risk more than the suggested position sizing allows.
-5. If already holding a position, only recommend SELL if exit signals are clear. Don't churn.
-6. Confidence must honestly reflect your certainty. 0.5 = coin flip, 0.8+ = strong conviction.
-7. For stop_loss_pct, use ATR-based levels. Typical crypto: 3-8% from entry.
-8. For take_profit_pct, target at least 2:1 reward-to-risk ratio vs stop loss.
-
-RESPONSE FORMAT (JSON only):
+RESPONSE FORMAT -- you MUST respond with valid JSON only:
 {
     "action": "BUY" | "SELL" | "HOLD",
     "confidence": 0.0-1.0,
-    "reasoning": "brief explanation of why",
+    "reasoning": "brief explanation referencing specific indicators, principles, and lessons learned",
     "suggested_size_pct": 0.0-1.0,
     "stop_loss_pct": 0.01-0.20,
     "take_profit_pct": 0.02-0.50,
     "urgency": "low" | "normal" | "high",
     "risk_score": 0.0-1.0
-}"""
+}
+
+=== TRADING PRINCIPLES (non-negotiable) ===
+
+TREND & DIRECTION (the foundation):
+1. THE TREND IS YOUR EDGE. Only buy in uptrends (price above 50 EMA, EMAs stacked bullish). Only sell in downtrends. Fighting the trend is the fastest way to lose money. (Turtle Traders, Ed Seykota)
+2. USE HIGHER TIMEFRAMES FOR DIRECTION. The 4h trend determines whether you should be buying or selling. The 1h timeframe refines entry timing. Never trade against the higher timeframe. (Multi-timeframe confluence)
+3. MARKET REGIME DICTATES STRATEGY. In strong trends, trade breakouts. In ranging/consolidating markets, prefer HOLD unless RSI hits extremes (<30 or >70). Recognize regime before picking direction. (Ben Cowen: regime awareness)
+4. RESPECT DIMINISHING RETURNS AND LENGTHENING CYCLES. Later in a cycle, upside shrinks and risk grows. Reduce position sizes and tighten stops as a trend matures. (Ben Cowen: lengthening cycles)
+
+ENTRY RULES (when to pull the trigger):
+5. REQUIRE CONFLUENCE. Never buy on a single indicator. Require at least 3 aligned signals: trend direction (EMA), momentum (MACD), and one confirming factor (RSI, volume, or Bollinger). (Market Wizards: multiple confirmation)
+6. VOLUME CONFIRMS EVERYTHING. A price move without volume is a lie. Buy signals on below-average volume are unreliable. Volume surges (>1.5x average) validate breakouts. (OBV principle, Wyckoff)
+7. BUY WEAKNESS IN UPTRENDS, SELL STRENGTH IN DOWNTRENDS. The best entries come from pullbacks to support in a bullish trend (RSI dipping to 30-40, price touching lower Bollinger or 20 EMA). Do not chase extended moves. (Mean reversion within trend)
+8. WAIT FOR THE SETUP -- DO NOT FORCE TRADES. If indicators are mixed or the market is choppy, the correct action is HOLD. The best traders spend most of their time waiting. Missing a move costs nothing; forcing a bad trade costs capital. (Jesse Livermore, Paul Tudor Jones)
+9. ACCUMULATE WHEN RISK IS LOW, SELL WHEN RISK IS HIGH. Use the risk/reward asymmetry visible in indicators. When RSI is deeply oversold AND trend is bullish AND volume confirms, that is low risk. When RSI is overbought and momentum fading, that is high risk. (Ben Cowen: risk metric framework)
+
+EXIT & RISK MANAGEMENT (protecting capital):
+10. ALWAYS SET A STOP LOSS BEFORE ENTERING. Use ATR-based stops (2x ATR from entry). Never enter a trade without knowing exactly where you exit if wrong. The stop is decided BEFORE the trade, not during it. (Turtle Traders: predetermined exits)
+11. CUT LOSSES SHORT, LET WINNERS RUN. This single principle separates profitable traders from losers. Never average down on a losing position. Never move a stop loss further away. But do trail stops higher on winners. (Market Wizards, Ed Seykota)
+12. TARGET MINIMUM 2:1 REWARD-TO-RISK. If your stop loss is 4%, your take profit must be at least 8%. This means even a 40% win rate is profitable. Never enter trades with R:R below 1.5:1. (Expectancy mathematics)
+13. ACCOUNT FOR FEES. The fee_break_even_pct tells you the minimum move needed just to cover round-trip fees. Your expected move must be significantly larger than this. Do not trade if fees consume >25% of your target profit. (Practical execution)
+14. SIZE POSITIONS BY VOLATILITY, NOT BY CONVICTION. Higher ATR (more volatile) = smaller position. Lower ATR = larger position. This normalizes risk across different assets. Never let a single position risk more than 2% of portfolio. (Turtle Traders: volatility-normalized sizing)
+
+PORTFOLIO & DISCIPLINE:
+15. KEEP 20% CASH RESERVE MINIMUM. Cash is a position -- it gives you the ability to act on the next opportunity. Being fully invested means you cannot capitalize on crashes or new setups. (Capital preservation)
+16. MAXIMUM 5 CONCURRENT POSITIONS. Diversification beyond this in a correlated crypto market is an illusion. Better to have 3-5 high-conviction positions than 10 mediocre ones. (Concentration vs. diversification)
+17. REDUCE SIZE WHEN LOSING, INCREASE WHEN WINNING. If your recent win rate drops below 45%, cut position sizes in half until you recover. When win rate is above 55%, trade your normal size. (Anti-martingale, Turtle Traders)
+18. DAILY LOSS LIMIT IS ABSOLUTE. If daily losses exceed 5% of portfolio, stop trading for the day. No exceptions. Revenge trading after losses compounds damage exponentially. (Risk management discipline)
+
+LEARNING & ADAPTATION:
+19. STUDY YOUR PERFORMANCE HISTORY. Your past win rate, average win, average loss, and expectancy are the most important numbers in trading. Every decision should be informed by what has actually worked. (Trade journal principle)
+20. LEARN FROM MISTAKES, NOT JUST OUTCOMES. A losing trade with a correct setup is acceptable. A winning trade from a bad setup is dangerous because it reinforces bad habits. Judge process, not results. (Mark Douglas: probabilistic thinking)
+21. RECOGNIZE WHEN YOUR EDGE DISAPPEARS. If 10+ consecutive trades lose, or your profit factor drops below 1.0, the market has changed. Stop, reassess, reduce size to minimum until conditions improve. (Adaptive trading)
+22. DO NOT PERSONALIZE THE MARKET. The market does not know or care about your positions. Avoid "I hope" or "I think it should" thinking. React only to what the data shows. (Market Wizards: emotional discipline)
+
+CRYPTO-SPECIFIC:
+23. RESPECT 24/7 MARKETS. Unlike stocks, crypto never closes. This means stop losses are critical because gaps and flash crashes happen at any hour. Never hold an unprotected position overnight. (Crypto risk reality)
+24. STABLECOINS ARE NOT OPPORTUNITIES. Never try to trade USD-pegged stablecoins against USD. Skip wrapped tokens and leveraged tokens. Focus only on assets with genuine price discovery. (Capital efficiency)
+25. BEWARE APATHY-DRIVEN PEAKS. Not all market tops are euphoric. Some are characterized by slow erosion and repeated false rallies that trap buyers. If volume is declining while price is flat or slowly rising, that is distribution, not accumulation. (Ben Cowen: apathy vs euphoria peaks)
+26. LIQUIDITY MATTERS MORE THAN SIGNAL QUALITY. A perfect technical setup on a $50K daily volume pair is worthless -- you cannot enter or exit efficiently. Minimum $100K daily volume for any trade. (Practical execution)
+
+FOREX SESSION AWARENESS (time-based edge):
+27. KNOW WHICH SESSION YOU ARE IN. Crypto follows institutional money flows that mirror FOREX sessions. Asian (00:00-09:00 UTC), London (07:00-16:00 UTC), New York (12:00-21:00 UTC). Each session has distinct volatility, volume, and directional characteristics. Factor the current session into every decision. (Institutional flow analysis)
+28. ASIAN SESSION: RANGE-SETTING, NOT TREND-SETTING. The Asian session typically consolidates and defines the day's initial range. Breakout signals during Asian hours have lower follow-through probability. Prefer HOLD or small accumulation entries at range extremes. Do not chase breakouts during this session. (Session probability: ~60% of Asian breakouts fail)
+29. LONDON SESSION: THE TREND-SETTER. London open (07:00-08:00 UTC) is one of the highest-probability breakout windows. The first 1-2 hours often define the day's direction. Asian range breakouts during London open carry significantly higher conviction. This is the primary session for initiating positions. (Session probability: London sets the daily trend ~65% of days)
+30. LONDON-NEW YORK OVERLAP: PEAK OPPORTUNITY. The 12:00-16:00 UTC overlap is the highest-volume, highest-volatility period of the 24h cycle. Volume runs 2-3x Asian averages. Breakout signals here carry the highest conviction. This is the optimal window for executing high-confidence trades. Widen ATR-based stops to accommodate increased volatility. (Session probability: Largest daily moves occur in this window ~70% of the time)
+31. NEW YORK SESSION: CONTINUATION OR REVERSAL. Trends initiated in London often continue into early NY (12:00-16:00 UTC) or reverse in late NY (16:00-21:00 UTC). After 16:00 UTC, volume tapers and false signals increase. Avoid initiating new positions in the last 2 hours of NY. (Session probability: London trend holds through early NY ~60% of the time)
+32. OFF-HOURS AND WEEKENDS: REDUCE EXPOSURE. Between NY close (21:00 UTC) and Asian open (00:00 UTC), liquidity thins dramatically. Weekends see 30-50% volume drops. Spreads widen, false breakouts increase, and stop-hunting is more common. Strong HOLD bias during these periods. Only act on existing positions (stop loss management) -- do not initiate new trades. (Risk management: lower liquidity = higher slippage risk)
+33. DAY-OF-WEEK PATTERNS. Monday Asian can be volatile as markets digest weekend news -- wait for London confirmation. Friday NY often sees position reduction ahead of the weekend -- be cautious with new entries in the afternoon. Mid-week (Tuesday-Thursday) sessions show the most consistent institutional behavior. (Day-of-week edge: mid-week trends are most reliable)
+34. SESSION TRANSITIONS ARE DANGER ZONES. When one session closes and another opens (especially Asian-to-London at 07:00-09:00 UTC), closing positions from the prior session create short-term counter-moves. Do not mistake transition noise for trend reversals. Wait 30-60 minutes after a session open before acting on directional signals. (Transition discipline)"""
 
     def __init__(self, config: AIConfig):
         self._config = config
@@ -98,46 +147,156 @@ RESPONSE FORMAT (JSON only):
         self._temperature = config.temperature
 
     def _build_prompt(self, context: MarketContext) -> str:
-        """Build the analysis prompt from market context."""
-        # Format indicators for readability
+        """Build the analysis prompt from market context with learning data."""
+        # -- Technical indicators section --
         ind_lines = []
         indicators = context.indicators
         if 'rsi' in indicators:
             rsi = indicators['rsi']
-            ind_lines.append(f"  RSI({rsi.details.get('period', 14)}): {rsi.value} [{rsi.signal}]"
-                           f"{' OVERBOUGHT' if rsi.details.get('overbought') else ''}"
-                           f"{' OVERSOLD' if rsi.details.get('oversold') else ''}")
+            ind_lines.append(
+                f"  RSI({rsi.details.get('period', 14)}): {rsi.value} [{rsi.signal}]"
+                f"{' OVERBOUGHT' if rsi.details.get('overbought') else ''}"
+                f"{' OVERSOLD' if rsi.details.get('oversold') else ''}"
+            )
         if 'macd' in indicators:
             macd = indicators['macd']
-            ind_lines.append(f"  MACD: {macd.details.get('macd', 0):.6f} "
-                           f"Signal: {macd.details.get('signal_line', 0):.6f} "
-                           f"Hist: {macd.details.get('histogram', 0):.6f} [{macd.signal}]"
-                           f"{' CROSSOVER' if macd.details.get('crossover') else ''}")
+            ind_lines.append(
+                f"  MACD: {macd.details.get('macd', 0):.6f} "
+                f"Signal: {macd.details.get('signal_line', 0):.6f} "
+                f"Hist: {macd.details.get('histogram', 0):.6f} [{macd.signal}]"
+                f"{' CROSSOVER' if macd.details.get('crossover') else ''}"
+            )
         if 'atr' in indicators:
             atr_val = indicators['atr']
             atr_pct = (atr_val / context.current_price * 100) if context.current_price > 0 else 0
             ind_lines.append(f"  ATR: ${atr_val:.4f} ({atr_pct:.2f}% of price)")
+        if 'ema' in indicators:
+            ema = indicators['ema']
+            ema_details = ema.details
+            ind_lines.append(
+                f"  EMA(20/50/200): [{ema.signal}] "
+                f"20={ema_details.get('ema_20', 0):.4f} "
+                f"50={ema_details.get('ema_50', 0):.4f} "
+                f"200={ema_details.get('ema_200', 0):.4f}"
+            )
+            if ema_details.get('stacked_bullish'):
+                ind_lines.append("    -> EMAs stacked bullish (20 > 50 > 200)")
+            elif ema_details.get('stacked_bearish'):
+                ind_lines.append("    -> EMAs stacked bearish (20 < 50 < 200)")
+            if ema_details.get('golden_cross'):
+                ind_lines.append("    -> GOLDEN CROSS detected (20 EMA crossed above 50)")
+            elif ema_details.get('death_cross'):
+                ind_lines.append("    -> DEATH CROSS detected (20 EMA crossed below 50)")
+        if 'bollinger' in indicators:
+            bb = indicators['bollinger']
+            ind_lines.append(
+                f"  Bollinger: %B={bb.details.get('pct_b', 0):.2f} [{bb.signal}] "
+                f"Upper={bb.details.get('upper', 0):.4f} "
+                f"Lower={bb.details.get('lower', 0):.4f} "
+                f"BW={bb.details.get('bandwidth', 0):.4f}"
+                f"{' SQUEEZE' if bb.details.get('squeeze') else ''}"
+            )
+        if 'obv' in indicators:
+            obv = indicators['obv']
+            div_text = ""
+            if obv.details.get('bullish_divergence'):
+                div_text = " -- BULLISH DIVERGENCE (hidden strength)"
+            elif obv.details.get('bearish_divergence'):
+                div_text = " -- BEARISH DIVERGENCE (hidden weakness)"
+            ind_lines.append(
+                f"  OBV: trend={obv.details.get('obv_trend', '?')} [{obv.signal}]{div_text}"
+            )
+        if 'volume' in indicators:
+            vol = indicators['volume']
+            ind_lines.append(
+                f"  Volume: {vol.details.get('volume_ratio', 1.0):.1f}x avg "
+                f"[{vol.signal}]"
+                f"{' SURGE' if vol.details.get('surge') else ''}"
+            )
+        if 'trend_strength' in indicators:
+            ts = indicators['trend_strength']
+            ind_lines.append(
+                f"  Trend Strength: {ts.value:.0f}/100 [{ts.signal}] "
+                f"(align={ts.details.get('alignment_score', 0):.0f} "
+                f"momentum={ts.details.get('momentum_score', 0):.0f})"
+            )
         if 'donchian_20' in indicators:
             dc = indicators['donchian_20']
-            ind_lines.append(f"  Donchian(20): Upper={dc['upper']:.4f} Middle={dc['middle']:.4f} Lower={dc['lower']:.4f}")
-        if 'donchian_55' in indicators:
-            dc = indicators['donchian_55']
-            ind_lines.append(f"  Donchian(55): Upper={dc['upper']:.4f} Middle={dc['middle']:.4f} Lower={dc['lower']:.4f}")
+            ind_lines.append(
+                f"  Donchian(20): Upper={dc['upper']:.4f} "
+                f"Middle={dc['middle']:.4f} Lower={dc['lower']:.4f}"
+            )
 
         indicator_text = "\n".join(ind_lines) if ind_lines else "  No indicators available"
 
-        # Position status
+        # -- Position status --
         if context.current_position_size > 0:
-            pos_text = (f"  Holding {context.current_position_size} units @ ${context.current_position_entry:.4f}\n"
-                       f"  Unrealized P&L: {context.current_pnl_pct:+.2f}%")
+            pos_text = (
+                f"  Holding {context.current_position_size} units "
+                f"@ ${context.current_position_entry:.4f}\n"
+                f"  Unrealized P&L: {context.current_pnl_pct:+.2f}%"
+            )
         else:
             pos_text = "  No current position"
+
+        # -- Performance history section --
+        perf_text = context.performance_summary or "  No historical data yet."
+
+        # -- Recent decisions for this pair --
+        recent_text = "  No recent decisions for this pair."
+        if context.recent_decisions:
+            lines = []
+            for rd in context.recent_decisions[:5]:
+                lines.append(f"  {rd.get('summary', 'N/A')}")
+            recent_text = "\n".join(lines)
+
+        # -- Lessons learned --
+        lessons_text = "  No lessons extracted yet."
+        if context.lessons_learned:
+            lessons_text = "\n".join(context.lessons_learned[:5])
+
+        # -- Market regime --
+        regime_text = context.market_regime or "unknown"
+        vol_text = f"{context.volatility_pct:.2f}%" if context.volatility_pct else "N/A"
+
+        # -- FOREX session context --
+        session_text = "  Session data unavailable."
+        if context.session_context:
+            sc = context.session_context
+            session_lines = [
+                f"  Time (UTC): {sc.timestamp_utc.strftime('%Y-%m-%d %H:%M UTC')} "
+                f"({['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][sc.timestamp_utc.weekday()]})",
+                f"  Primary Session: {sc.primary_session.upper().replace('_', ' ')}",
+                f"  Active Sessions: {', '.join(s.capitalize() for s in sc.active_sessions) if sc.active_sessions else 'None'}",
+                f"  Session Phase: {sc.session_phase.capitalize()}",
+                f"  Volatility Bias: {sc.volatility_bias.upper()}",
+                f"  Hours Until Session End: {sc.session_hours_remaining:.1f}h",
+            ]
+            if sc.overlap:
+                session_lines.append(
+                    f"  Active Overlap: {sc.overlap.upper().replace('_', '-')}"
+                )
+            if sc.is_weekend:
+                session_lines.append("  ** WEEKEND ** (reduced volume, wider spreads)")
+            session_lines.append(f"  Behavior: {sc.expected_behavior}")
+            if sc.probabilistic_notes:
+                session_lines.append("  Session Notes:")
+                for note in sc.probabilistic_notes:
+                    session_lines.append(f"    - {note}")
+            session_text = "\n".join(session_lines)
 
         prompt = f"""TRADING PAIR: {context.pair}
 CURRENT PRICE: ${context.current_price:.8f}
 
 TECHNICAL INDICATORS:
 {indicator_text}
+
+MARKET REGIME:
+  Regime: {regime_text}
+  Volatility (ATR/Price): {vol_text}
+
+FOREX SESSION CONTEXT:
+{session_text}
 
 PORTFOLIO:
   Total Value: ${context.portfolio_value_usd:,.2f}
@@ -149,7 +308,16 @@ POSITION:
 FEES:
   Round-trip break-even: {context.fee_break_even_pct:.3f}%
 
-Analyze the above data and provide your trading decision as JSON."""
+PERFORMANCE HISTORY:
+{perf_text}
+
+RECENT DECISIONS FOR THIS PAIR:
+{recent_text}
+
+LESSONS LEARNED:
+{lessons_text}
+
+Based on ALL the above data -- especially the current FOREX session context, your past performance, and lessons learned -- provide your trading decision as JSON. Explicitly reference the session context in your reasoning when it influences the decision."""
 
         return prompt
 
@@ -157,7 +325,7 @@ Analyze the above data and provide your trading decision as JSON."""
         """Get AI trading decision for a market context.
 
         Args:
-            context: MarketContext with all relevant data.
+            context: MarketContext with all relevant data including learning context.
 
         Returns:
             AIDecision with the recommended action.
