@@ -572,7 +572,11 @@ class TradingOrchestrator:
                 if entry > 0:
                     pnl_pct = (exec_price - entry) / entry * 100
                 if existing_position.created_at:
-                    hold_hours = (datetime.now() - existing_position.created_at).total_seconds() / 3600
+                    now_utc = datetime.now(timezone.utc)
+                    created = existing_position.created_at
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=timezone.utc)
+                    hold_hours = (now_utc - created).total_seconds() / 3600
 
                 # Record outcome in journal
                 if journal_id:
