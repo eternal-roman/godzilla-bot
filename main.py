@@ -1,4 +1,4 @@
-"""GodzillaBot v3.0.0 - AI-Powered Cryptocurrency Trading Bot.
+"""GodzillaBot v0.1.0 - AI-Powered Cryptocurrency Trading Bot.
 
 Entry point:
   Live trading:  python main.py
@@ -17,7 +17,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v3.0.0 - AI-Powered Cryptocurrency Trading Bot',
+        description='GodzillaBot v0.1.0 - AI-Powered Cryptocurrency Trading Bot',
     )
     parser.add_argument(
         '--backtest', action='store_true',

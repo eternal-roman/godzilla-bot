@@ -28,7 +28,7 @@ BANNER = f"""
 ██    ██ ██    ██ ██   ██  ███    ██ ██      ██      ██   ██ ██   ██ ██    ██    ██
  ██████   ██████  ██████  ███████ ██ ███████ ███████ ██   ██ ██████   ██████     ██
 {Colors.RESET}
-{Colors.SYSTEM} v3.0.0 | AI-Powered Crypto Trading | Kraken Exchange{Colors.RESET}
+{Colors.SYSTEM} v0.1.0 | AI-Powered Crypto Trading | Kraken Exchange{Colors.RESET}
 {'=' * 70}
 """
 
@@ -58,7 +58,7 @@ class ConsoleApplication:
                 log_file=self._settings.logging.log_file if self._settings.logging.file_enabled else None,
             )
 
-            logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot v3.0.0 initializing...")
+            logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot v0.1.0 initializing...")
 
             # Validate API keys
             api_key = os.getenv('KRAKEN_API_KEY')
