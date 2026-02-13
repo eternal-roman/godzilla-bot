@@ -53,7 +53,7 @@ class AIConfig:
     """AI decision engine configuration."""
     enabled: bool = True
     provider: str = "xai"
-    model: str = "grok-3-mini"
+    model: str = "grok-4-1-fast-reasoning"
     api_key_env: str = "XAI_API_KEY"
     base_url: str = "https://api.x.ai/v1"
     max_tokens: int = 1024

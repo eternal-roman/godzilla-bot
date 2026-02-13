@@ -80,7 +80,7 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 ## AI Decision Engine
 
 - Provider: xAI (Grok) via OpenAI-compatible API
-- Model: grok-3-mini (configurable in config.json)
+- Model: grok-4-1-fast-reasoning (configurable in config.json)
 - Structured JSON response: action, confidence, reasoning, size, SL, TP
 - Fallback: HOLD on any AI failure (never trade when AI is unavailable)
 
