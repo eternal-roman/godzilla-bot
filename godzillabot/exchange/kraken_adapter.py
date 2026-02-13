@@ -219,6 +219,282 @@ class KrakenExchangeAdapter:
         )
         return order
 
+    async def create_limit_order(
+        self, symbol: str, side: str, amount: float, price: float,
+        post_only: bool = True,
+    ) -> Dict[str, Any]:
+        """Create a limit order with optional post-only flag.
+
+        Post-only (maker) orders are cancelled if they would immediately cross
+        the spread, guaranteeing maker fee rates.
+
+        Args:
+            symbol: Trading pair (e.g., 'BTC/USD').
+            side: 'buy' or 'sell'.
+            amount: Order quantity in base currency.
+            price: Limit price in quote currency.
+            post_only: If True, order is cancelled if it would take liquidity.
+
+        Returns:
+            CCXT order dict with id, status, filled, remaining, etc.
+        """
+        params = {}
+        if post_only:
+            params['postOnly'] = True
+        return await self.create_order(
+            symbol=symbol, type='limit', side=side,
+            amount=amount, price=price, params=params,
+        )
+
+    async def create_limit_order_with_timeout(
+        self, symbol: str, side: str, amount: float, price: float,
+        timeout_sec: float = 30.0, poll_interval: float = 2.0,
+        fallback_to_market: bool = False,
+    ) -> Dict[str, Any]:
+        """Place a limit order and wait for fill, with timeout and fallback.
+
+        Places a post-only limit order and polls for completion. On timeout,
+        cancels any unfilled remainder and optionally falls back to a market
+        order for the remaining quantity.
+
+        Args:
+            symbol: Trading pair.
+            side: 'buy' or 'sell'.
+            amount: Order quantity in base currency.
+            price: Limit price.
+            timeout_sec: Max seconds to wait for fill.
+            poll_interval: Seconds between status checks.
+            fallback_to_market: If True, fill remainder via market order on timeout.
+
+        Returns:
+            Dict with combined fill info: 'id', 'filled', 'remaining',
+            'average', 'status', 'order_type' ('limit' or 'market_fallback').
+        """
+        self._ensure_initialized()
+        order = await self.create_limit_order(symbol, side, amount, price, post_only=True)
+        order_id = order.get('id')
+
+        if not order_id:
+            # Order was rejected immediately (e.g., post-only crossed spread)
+            logger.warning(
+                f"{Colors.WARNING}[Order]{Colors.RESET} "
+                f"Limit order rejected (no id), likely post-only cross"
+            )
+            if fallback_to_market:
+                market_order = await self.create_order(
+                    symbol=symbol, type='market', side=side, amount=amount,
+                )
+                market_order['order_type'] = 'market_fallback'
+                return market_order
+            order['order_type'] = 'limit'
+            order['status'] = order.get('status', 'canceled')
+            return order
+
+        elapsed = 0.0
+        while elapsed < timeout_sec:
+            await asyncio.sleep(poll_interval)
+            elapsed += poll_interval
+            try:
+                status = await self.fetch_order(order_id, symbol)
+                filled = status.get('filled', 0) or 0
+                remaining = status.get('remaining', amount) or 0
+                order_status = status.get('status', 'open')
+
+                if order_status == 'closed':
+                    # Fully filled
+                    status['order_type'] = 'limit'
+                    logger.info(
+                        f"{Colors.SUCCESS}[Order]{Colors.RESET} "
+                        f"Limit filled: {filled} {symbol} @ avg {status.get('average', price)}"
+                    )
+                    return status
+
+                if order_status == 'canceled':
+                    # Cancelled externally or post-only rejection
+                    status['order_type'] = 'limit'
+                    return status
+
+            except Exception as e:
+                logger.debug(f"Order poll error: {e}")
+
+        # Timeout reached -- cancel remaining
+        try:
+            final_status = await self.fetch_order(order_id, symbol)
+            filled = final_status.get('filled', 0) or 0
+            remaining = final_status.get('remaining', 0) or 0
+
+            if final_status.get('status') == 'open' and remaining > 0:
+                await self.cancel_order(order_id, symbol)
+                logger.info(
+                    f"{Colors.WARNING}[Order]{Colors.RESET} "
+                    f"Limit timeout: filled {filled}/{amount}, cancelled remainder"
+                )
+
+            result = {
+                'id': order_id,
+                'filled': filled,
+                'remaining': remaining,
+                'average': final_status.get('average') or price,
+                'status': 'partial' if filled > 0 else 'canceled',
+                'order_type': 'limit',
+            }
+
+            # Fallback to market for unfilled portion
+            if fallback_to_market and remaining > 0:
+                market_order = await self.create_order(
+                    symbol=symbol, type='market', side=side, amount=remaining,
+                )
+                market_filled = market_order.get('filled', remaining) or remaining
+                market_avg = market_order.get('average') or market_order.get('price', price)
+
+                # Compute blended average price
+                total_filled = filled + market_filled
+                if total_filled > 0:
+                    blended_avg = (
+                        (filled * (final_status.get('average') or price))
+                        + (market_filled * market_avg)
+                    ) / total_filled
+                else:
+                    blended_avg = price
+
+                result = {
+                    'id': order_id,
+                    'filled': total_filled,
+                    'remaining': 0,
+                    'average': blended_avg,
+                    'status': 'closed',
+                    'order_type': 'market_fallback',
+                    'limit_filled': filled,
+                    'market_filled': market_filled,
+                }
+                logger.info(
+                    f"{Colors.SUCCESS}[Order]{Colors.RESET} "
+                    f"Market fallback: {market_filled} {symbol} filled, "
+                    f"blended avg ${blended_avg:,.4f}"
+                )
+
+            return result
+
+        except Exception as e:
+            logger.error(f"{Colors.ERROR}[Order]{Colors.RESET} Timeout cleanup error: {e}")
+            return {
+                'id': order_id, 'filled': 0, 'remaining': amount,
+                'average': price, 'status': 'error', 'order_type': 'limit',
+            }
+
+    async def fetch_order(
+        self, order_id: str, symbol: str,
+    ) -> Dict[str, Any]:
+        """Fetch the current status of an order.
+
+        Args:
+            order_id: Exchange order ID.
+            symbol: Trading pair symbol.
+
+        Returns:
+            CCXT order dict with status, filled, remaining, average, etc.
+        """
+        self._ensure_initialized()
+        return await asyncio.wait_for(
+            self._exchange.fetch_order(order_id, symbol),
+            timeout=self._timeout,
+        )
+
+    async def cancel_order(
+        self, order_id: str, symbol: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Cancel an open order.
+
+        Args:
+            order_id: Exchange order ID to cancel.
+            symbol: Trading pair symbol (optional for Kraken but recommended).
+
+        Returns:
+            CCXT cancellation response.
+        """
+        self._ensure_initialized()
+        result = await asyncio.wait_for(
+            self._exchange.cancel_order(order_id, symbol),
+            timeout=self._timeout,
+        )
+        logger.info(
+            f"{Colors.WARNING}[Order]{Colors.RESET} "
+            f"Cancelled order {order_id}"
+        )
+        return result
+
+    async def fetch_open_orders(
+        self, symbol: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Fetch all open orders, optionally filtered by symbol.
+
+        Args:
+            symbol: Trading pair to filter by, or None for all.
+
+        Returns:
+            List of CCXT order dicts.
+        """
+        self._ensure_initialized()
+        return await asyncio.wait_for(
+            self._exchange.fetch_open_orders(symbol),
+            timeout=self._timeout,
+        )
+
+    async def cancel_all_orders(
+        self, symbol: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Cancel all open orders for a symbol (or all symbols).
+
+        Args:
+            symbol: Trading pair, or None for all.
+
+        Returns:
+            List of cancellation responses.
+        """
+        self._ensure_initialized()
+        return await asyncio.wait_for(
+            self._exchange.cancel_all_orders(symbol),
+            timeout=self._timeout,
+        )
+
+    async def create_orders_batch(
+        self, orders: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Place multiple orders in a single API call (Kraken batch add).
+
+        Uses CCXT's ``create_orders()`` to submit all orders atomically in
+        one request, which is dramatically faster than placing them one by one
+        when deploying multi-level grid strategies.
+
+        Args:
+            orders: List of order dicts, each with keys:
+                symbol, type, side, amount, price, params (optional).
+
+        Returns:
+            List of CCXT order response dicts.
+        """
+        self._ensure_initialized()
+        order_requests = []
+        for o in orders:
+            req = {
+                'symbol': o['symbol'],
+                'type': o.get('type', 'limit'),
+                'side': o['side'],
+                'amount': o['amount'],
+                'price': o.get('price'),
+                'params': o.get('params', {}),
+            }
+            order_requests.append(req)
+        results = await asyncio.wait_for(
+            self._exchange.create_orders(order_requests),
+            timeout=self._timeout * 2,
+        )
+        logger.info(
+            f"{Colors.SUCCESS}[Order]{Colors.RESET} "
+            f"Batch placed {len(results or [])} orders"
+        )
+        return results or []
+
     async def fetch_tickers(self, symbols: Optional[List[str]] = None) -> Dict[str, Any]:
         """Fetch tickers for multiple symbols in a single API call.
 
@@ -266,6 +542,53 @@ class KrakenExchangeAdapter:
                 if "Invalid nonce" in str(e) and attempt < max_retries - 1:
                     continue
                 raise
+
+    async def fetch_ohlcv_paginated(
+        self, symbol: str, timeframe: str = '1h',
+        total_bars: int = 720,
+    ) -> List[List[float]]:
+        """Fetch OHLCV with pagination for longer histories.
+
+        Kraken's per-request maximum is ~720 candles. This method paginates
+        automatically when more bars are requested, using the ``since``
+        parameter to walk forward through history.
+
+        Args:
+            symbol: Trading pair (e.g., 'BTC/USD').
+            timeframe: Candle interval (e.g., '1h', '4h').
+            total_bars: Total number of candles to fetch.
+
+        Returns:
+            List of OHLCV candle lists, deduplicated and sorted by timestamp.
+        """
+        self._ensure_initialized()
+        all_candles: List[List[float]] = []
+        since = None
+        limit = 720  # Kraken max per request
+
+        while len(all_candles) < total_bars:
+            batch = await self.fetch_ohlcv(
+                symbol, timeframe, since=since, limit=limit,
+            )
+            if not batch:
+                break
+            all_candles.extend(batch)
+            # Advance to just after the last candle's timestamp
+            since = int(batch[-1][0]) + 1
+            if len(batch) < limit:
+                break
+            await asyncio.sleep(1.0)  # rate limit courtesy
+
+        # Deduplicate by timestamp and sort
+        seen: set = set()
+        unique: List[List[float]] = []
+        for c in all_candles:
+            ts = c[0]
+            if ts not in seen:
+                seen.add(ts)
+                unique.append(c)
+        unique.sort(key=lambda x: x[0])
+        return unique[:total_bars]
 
     async def get_trade_history(
         self, symbol: Optional[str] = None,

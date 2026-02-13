@@ -60,10 +60,88 @@ class MarketContext:
     volatility_pct: float = 0.0
     # FOREX session awareness
     session_context: Optional[SessionContext] = None
+    # Sentiment data (Fear & Greed Index)
+    sentiment_data: Optional[Dict[str, Any]] = None
+    # Order book imbalance (from WebSocket L2 data, >1 = buy pressure)
+    order_book_imbalance: float = 1.0
 
 
 class AIDecisionEngine:
-    """Uses xAI Grok to make intelligent trading decisions with learning."""
+    """Uses xAI Grok to make intelligent trading decisions with learning.
+
+    Supports two modes:
+      - Single-agent: Quick screen for HOLD decisions (1 API call, fast)
+      - Multi-agent debate: Bull/Bear/Sentiment analysts feed a Risk Reviewer
+        for BUY/SELL decisions (4 parallel API calls, thorough)
+    """
+
+    # -- Multi-Agent System Prompts --
+
+    BULL_ANALYST_PROMPT = """You are a BULLISH crypto analyst. Your job is to find the STRONGEST possible case for buying this asset RIGHT NOW.
+
+Focus on:
+- EMA alignment and bullish stacking
+- MACD momentum (positive histogram, signal crossovers)
+- Volume confirmation (surges, OBV trend)
+- Support levels holding
+- Bullish divergences (price making lower lows, RSI making higher lows)
+- Oversold conditions as buying opportunities
+- Fear & Greed Index in fear territory (contrarian bullish signal)
+- Favorable FOREX session for entries
+
+IGNORE bearish signals. Your job is to advocate STRONGLY for buying. Be specific about which indicators support the bullish case and why.
+
+Respond with JSON:
+{
+    "conviction": 0.0-1.0,
+    "analysis": "detailed bullish case with specific indicator references",
+    "key_levels": {"support": price, "resistance": price},
+    "catalysts": ["list of bullish catalysts"]
+}"""
+
+    BEAR_ANALYST_PROMPT = """You are a BEARISH crypto analyst. Your job is to find the STRONGEST possible case for selling or avoiding this asset RIGHT NOW.
+
+Focus on:
+- Resistance levels approaching
+- Overbought RSI (>70)
+- Declining volume on rallies
+- Bearish divergences (price making higher highs, RSI making lower highs)
+- Distribution patterns
+- Bollinger Band overextension
+- Fear & Greed Index in extreme greed territory (contrarian bearish signal)
+- Unfavorable FOREX session timing
+
+IGNORE bullish signals. Your job is to advocate STRONGLY for selling or holding cash. Be specific about which indicators support the bearish case and why.
+
+Respond with JSON:
+{
+    "conviction": 0.0-1.0,
+    "analysis": "detailed bearish case with specific indicator references",
+    "key_levels": {"support": price, "resistance": price},
+    "risks": ["list of bearish risks"]
+}"""
+
+    SENTIMENT_ANALYST_PROMPT = """You are a SENTIMENT analyst for cryptocurrency markets. Your job is to analyze the Fear & Greed Index and what it implies for near-term price action.
+
+Key principles:
+- Extreme Fear (0-25): historically precedes bounces/recoveries
+- Fear (25-45): cautious market, potential accumulation zone
+- Greed (45-75): bullish sentiment supports momentum
+- Extreme Greed (75-100): historically precedes corrections
+
+Also consider:
+- Direction of sentiment change (rising fear vs falling fear)
+- FOREX session context and its implications
+- Whether sentiment aligns with or contradicts technical signals
+
+Respond with JSON:
+{
+    "conviction": 0.0-1.0,
+    "analysis": "sentiment analysis and its implications for price action",
+    "sentiment_bias": "bullish" | "bearish" | "neutral",
+    "contrarian_signal": true | false,
+    "explanation": "why this sentiment level matters right now"
+}"""
 
     SYSTEM_PROMPT = """You are a professional cryptocurrency trader governed by time-tested trading principles. You analyze technical indicators, market structure, portfolio context, and your own performance history to make disciplined decisions. Every decision must be justified by the principles below.
 
@@ -285,6 +363,26 @@ FOREX SESSION AWARENESS (time-based edge):
                     session_lines.append(f"    - {note}")
             session_text = "\n".join(session_lines)
 
+        # -- Sentiment section --
+        sentiment_text = "  Sentiment data unavailable."
+        if context.sentiment_data and context.sentiment_data.get('available'):
+            sd = context.sentiment_data
+            sentiment_text = (
+                f"  Fear & Greed Index: {sd['value']:.0f}/100 "
+                f"({sd['classification']})"
+            )
+            if sd.get('previous') is not None:
+                change = sd['value'] - sd['previous']
+                direction = 'rising' if change > 0 else 'falling' if change < 0 else 'stable'
+                sentiment_text += f"\n  Trend: {direction} (prev: {sd['previous']:.0f})"
+
+        # -- Order book imbalance --
+        ob_text = "  No order book data available."
+        if context.order_book_imbalance != 1.0:
+            imb = context.order_book_imbalance
+            bias = "BUY pressure" if imb > 1.2 else "SELL pressure" if imb < 0.8 else "balanced"
+            ob_text = f"  Bid/Ask Imbalance: {imb:.2f}x ({bias})"
+
         prompt = f"""TRADING PAIR: {context.pair}
 CURRENT PRICE: ${context.current_price:.8f}
 
@@ -294,6 +392,12 @@ TECHNICAL INDICATORS:
 MARKET REGIME:
   Regime: {regime_text}
   Volatility (ATR/Price): {vol_text}
+
+ORDER BOOK:
+{ob_text}
+
+MARKET SENTIMENT:
+{sentiment_text}
 
 FOREX SESSION CONTEXT:
 {session_text}
@@ -317,12 +421,18 @@ RECENT DECISIONS FOR THIS PAIR:
 LESSONS LEARNED:
 {lessons_text}
 
-Based on ALL the above data -- especially the current FOREX session context, your past performance, and lessons learned -- provide your trading decision as JSON. Explicitly reference the session context in your reasoning when it influences the decision."""
+Based on ALL the above data -- especially the current FOREX session context, sentiment, your past performance, and lessons learned -- provide your trading decision as JSON. Explicitly reference the session context and sentiment in your reasoning when they influence the decision."""
 
         return prompt
 
     async def analyze(self, context: MarketContext) -> AIDecision:
-        """Get AI trading decision for a market context.
+        """Get AI trading decision using a two-stage approach.
+
+        Stage 1 (Quick Screen): Fast single call to determine if the pair
+        warrants attention. If HOLD, returns immediately (saves API costs).
+
+        Stage 2 (Multi-Agent Debate): For BUY/SELL signals, runs parallel
+        Bull/Bear/Sentiment analyst calls, then synthesizes via Risk Reviewer.
 
         Args:
             context: MarketContext with all relevant data including learning context.
@@ -335,6 +445,32 @@ Based on ALL the above data -- especially the current FOREX session context, you
 
         prompt = self._build_prompt(context)
 
+        # Stage 1: Quick screen (single call, fast)
+        screen_decision = await self._quick_screen(context, prompt)
+        if screen_decision.action == 'HOLD':
+            return screen_decision
+
+        # Stage 2: Multi-agent debate for BUY/SELL signals
+        try:
+            decision = await self._multi_agent_analyze(context, prompt)
+            return decision
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[AI]{Colors.RESET} "
+                f"Multi-agent failed ({e}), using screen result"
+            )
+            return screen_decision
+
+    async def _quick_screen(
+        self, context: MarketContext, prompt: str,
+    ) -> AIDecision:
+        """Quick single-call screen to filter HOLD decisions.
+
+        Uses a shorter max_tokens to minimize cost and latency.
+
+        Returns:
+            AIDecision from the screening call.
+        """
         try:
             response = await asyncio.wait_for(
                 self._client.chat.completions.create(
@@ -344,41 +480,123 @@ Based on ALL the above data -- especially the current FOREX session context, you
                         {"role": "user", "content": prompt},
                     ],
                     temperature=self._temperature,
+                    max_tokens=512,
+                ),
+                timeout=self._timeout,
+            )
+
+            raw = response.choices[0].message.content.strip()
+            data = self._parse_json_response(raw)
+
+            decision = self._build_decision(data, context.pair)
+
+            logger.info(
+                f"{Colors.INFO}[AI Screen]{Colors.RESET} "
+                f"{context.pair}: {decision.action} "
+                f"(confidence={decision.confidence:.0%})"
+            )
+
+            return decision
+
+        except Exception as e:
+            logger.error(
+                f"{Colors.ERROR}[AI Screen]{Colors.RESET} Error: {e}"
+            )
+            return self._safe_hold(context.pair, f"Screen error: {e}")
+
+    async def _multi_agent_analyze(
+        self, context: MarketContext, prompt: str,
+    ) -> AIDecision:
+        """Run multi-agent debate: Bull/Bear/Sentiment analysts -> Risk Reviewer.
+
+        Runs three analyst calls in parallel, then feeds all analyses into
+        the Risk Reviewer (using the full 34-principle system prompt) for
+        the final decision.
+
+        Args:
+            context: MarketContext with full data.
+            prompt: Pre-built market data prompt.
+
+        Returns:
+            AIDecision from the Risk Reviewer.
+        """
+        logger.info(
+            f"{Colors.INFO}[AI Multi-Agent]{Colors.RESET} "
+            f"Running Bull/Bear/Sentiment debate for {context.pair}"
+        )
+
+        # Step 1: Parallel analyst calls
+        bull_task = self._call_agent(
+            self.BULL_ANALYST_PROMPT, prompt, max_tokens=512,
+        )
+        bear_task = self._call_agent(
+            self.BEAR_ANALYST_PROMPT, prompt, max_tokens=512,
+        )
+        sentiment_task = self._call_agent(
+            self.SENTIMENT_ANALYST_PROMPT, prompt, max_tokens=512,
+        )
+
+        results = await asyncio.gather(
+            bull_task, bear_task, sentiment_task,
+            return_exceptions=True,
+        )
+
+        bull_analysis = results[0] if not isinstance(results[0], Exception) else "Bull analysis unavailable."
+        bear_analysis = results[1] if not isinstance(results[1], Exception) else "Bear analysis unavailable."
+        sentiment_analysis = results[2] if not isinstance(results[2], Exception) else "Sentiment analysis unavailable."
+
+        logger.info(
+            f"{Colors.INFO}[AI Multi-Agent]{Colors.RESET} "
+            f"Analysts complete. Synthesizing with Risk Reviewer..."
+        )
+
+        # Step 2: Risk Reviewer synthesizes all inputs
+        reviewer_prompt = f"""{prompt}
+
+=== ANALYST DEBATE ===
+
+BULL ANALYST CASE:
+{bull_analysis}
+
+BEAR ANALYST CASE:
+{bear_analysis}
+
+SENTIMENT ANALYST:
+{sentiment_analysis}
+
+=== YOUR TASK ===
+You have heard the bull case, the bear case, and the sentiment analysis above.
+Now synthesize all of these viewpoints together with the technical data and
+your 34 trading principles to make the FINAL trading decision.
+
+Consider:
+- Which analyst made the stronger case and why?
+- Does sentiment confirm or contradict the technical picture?
+- What does risk management dictate given the debate?
+- Reference specific arguments from each analyst in your reasoning.
+
+Provide your final decision as JSON."""
+
+        try:
+            response = await asyncio.wait_for(
+                self._client.chat.completions.create(
+                    model=self._model,
+                    messages=[
+                        {"role": "system", "content": self.SYSTEM_PROMPT},
+                        {"role": "user", "content": reviewer_prompt},
+                    ],
+                    temperature=self._temperature,
                     max_tokens=self._config.max_tokens,
                 ),
                 timeout=self._timeout,
             )
 
             raw = response.choices[0].message.content.strip()
-
-            # Parse JSON response (handle potential markdown wrapping)
-            if raw.startswith('```'):
-                raw = raw.split('\n', 1)[1] if '\n' in raw else raw[3:]
-                raw = raw.rsplit('```', 1)[0]
-            raw = raw.strip()
-
-            data = json.loads(raw)
-
-            decision = AIDecision(
-                action=data.get('action', 'HOLD').upper(),
-                confidence=max(0.0, min(1.0, float(data.get('confidence', 0.5)))),
-                reasoning=data.get('reasoning', 'No reasoning provided'),
-                pair=context.pair,
-                suggested_size_pct=max(0.0, min(1.0, float(data.get('suggested_size_pct', 0.0)))),
-                stop_loss_pct=data.get('stop_loss_pct'),
-                take_profit_pct=data.get('take_profit_pct'),
-                urgency=data.get('urgency', 'normal'),
-                risk_score=max(0.0, min(1.0, float(data.get('risk_score', 0.5)))),
-            )
-
-            # Validate action
-            if decision.action not in ('BUY', 'SELL', 'HOLD'):
-                decision.action = 'HOLD'
-                decision.confidence = 0.0
-                decision.reasoning = f"Invalid action '{data.get('action')}' returned by AI"
+            data = self._parse_json_response(raw)
+            decision = self._build_decision(data, context.pair)
 
             logger.info(
-                f"{Colors.INFO}[AI]{Colors.RESET} "
+                f"{Colors.SUCCESS}[AI Multi-Agent]{Colors.RESET} "
                 f"{context.pair}: {decision.action} "
                 f"(confidence={decision.confidence:.0%}, risk={decision.risk_score:.2f})"
             )
@@ -390,15 +608,84 @@ Based on ALL the above data -- especially the current FOREX session context, you
 
             return decision
 
-        except json.JSONDecodeError as e:
-            logger.error(f"{Colors.ERROR}[AI]{Colors.RESET} Failed to parse response: {e}")
-            return self._safe_hold(context.pair, f"JSON parse error: {e}")
-        except asyncio.TimeoutError:
-            logger.error(f"{Colors.ERROR}[AI]{Colors.RESET} Request timed out")
-            return self._safe_hold(context.pair, "AI request timed out")
         except Exception as e:
-            logger.error(f"{Colors.ERROR}[AI]{Colors.RESET} Error: {e}")
-            return self._safe_hold(context.pair, f"AI error: {e}")
+            logger.error(
+                f"{Colors.ERROR}[AI Multi-Agent]{Colors.RESET} "
+                f"Reviewer failed: {e}"
+            )
+            return self._safe_hold(context.pair, f"Multi-agent reviewer error: {e}")
+
+    async def _call_agent(
+        self, system_prompt: str, user_prompt: str, max_tokens: int = 512,
+    ) -> str:
+        """Make a single agent call and return the raw response text.
+
+        Args:
+            system_prompt: Agent-specific system prompt.
+            user_prompt: Market data prompt.
+            max_tokens: Max response tokens.
+
+        Returns:
+            Raw response text from the agent.
+        """
+        response = await asyncio.wait_for(
+            self._client.chat.completions.create(
+                model=self._model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=self._temperature + 0.1,  # slightly higher for diverse opinions
+                max_tokens=max_tokens,
+            ),
+            timeout=self._timeout,
+        )
+        return response.choices[0].message.content.strip()
+
+    def _parse_json_response(self, raw: str) -> dict:
+        """Parse a JSON response, handling markdown code fences.
+
+        Args:
+            raw: Raw response text that may be wrapped in ```json ... ```.
+
+        Returns:
+            Parsed dict from the JSON response.
+        """
+        if raw.startswith('```'):
+            raw = raw.split('\n', 1)[1] if '\n' in raw else raw[3:]
+            raw = raw.rsplit('```', 1)[0]
+        raw = raw.strip()
+        return json.loads(raw)
+
+    def _build_decision(self, data: dict, pair: str) -> AIDecision:
+        """Build an AIDecision from parsed JSON data.
+
+        Args:
+            data: Parsed response dict.
+            pair: Trading pair symbol.
+
+        Returns:
+            Validated AIDecision instance.
+        """
+        decision = AIDecision(
+            action=data.get('action', 'HOLD').upper(),
+            confidence=max(0.0, min(1.0, float(data.get('confidence', 0.5)))),
+            reasoning=data.get('reasoning', 'No reasoning provided'),
+            pair=pair,
+            suggested_size_pct=max(0.0, min(1.0, float(data.get('suggested_size_pct', 0.0)))),
+            stop_loss_pct=data.get('stop_loss_pct'),
+            take_profit_pct=data.get('take_profit_pct'),
+            urgency=data.get('urgency', 'normal'),
+            risk_score=max(0.0, min(1.0, float(data.get('risk_score', 0.5)))),
+        )
+
+        # Validate action
+        if decision.action not in ('BUY', 'SELL', 'HOLD'):
+            decision.action = 'HOLD'
+            decision.confidence = 0.0
+            decision.reasoning = f"Invalid action '{data.get('action')}' returned by AI"
+
+        return decision
 
     def _safe_hold(self, pair: str, reason: str) -> AIDecision:
         """Return a safe HOLD decision when AI fails."""

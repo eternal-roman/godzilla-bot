@@ -28,7 +28,7 @@ BANNER = f"""
 ██    ██ ██    ██ ██   ██  ███    ██ ██      ██      ██   ██ ██   ██ ██    ██    ██
  ██████   ██████  ██████  ███████ ██ ███████ ███████ ██   ██ ██████   ██████     ██
 {Colors.RESET}
-{Colors.SYSTEM} v3.0.0 | AI-Powered Crypto Trading | Kraken Exchange{Colors.RESET}
+{Colors.SYSTEM} v0.1.0 | AI-Powered Crypto Trading | Kraken Exchange{Colors.RESET}
 {'=' * 70}
 """
 
@@ -36,9 +36,10 @@ BANNER = f"""
 class ConsoleApplication:
     """Main application that wires everything together."""
 
-    def __init__(self, config_path: str = "config.json"):
+    def __init__(self, config_path: str = "config.json", mode_override: Optional[str] = None):
         self._settings: Optional[Settings] = None
         self._config_path = config_path
+        self._mode_override = mode_override
         self._orchestrator: Optional[TradingOrchestrator] = None
         self._exchange: Optional[KrakenExchangeAdapter] = None
         self._database: Optional[Database] = None
@@ -52,13 +53,17 @@ class ConsoleApplication:
             load_dotenv()
             self._settings = load_settings(self._config_path)
 
+            # Apply CLI mode override if provided
+            if self._mode_override:
+                self._settings.trading.mode = self._mode_override
+
             # Setup logging
             setup_logging(
                 level=self._settings.logging.level,
                 log_file=self._settings.logging.log_file if self._settings.logging.file_enabled else None,
             )
 
-            logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot v3.0.0 initializing...")
+            logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot v0.1.0 initializing...")
 
             # Validate API keys
             api_key = os.getenv('KRAKEN_API_KEY')

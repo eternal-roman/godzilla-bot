@@ -1,7 +1,8 @@
 """Active position monitor: SL/TP execution, trailing stops, circuit breaker.
 
-Runs on a fast loop (default 60s) to protect open positions between
-the slower trading analysis cycles.
+Runs on a fast loop (default 10s when WebSocket is active, 60s on REST)
+to protect open positions between the slower trading analysis cycles.
+Uses WebSocket real-time prices when available, falling back to REST.
 """
 
 import asyncio
@@ -15,6 +16,7 @@ from godzillabot.persistence.repositories import PositionRepository, TradeReposi
 from godzillabot.persistence.database import Database
 from godzillabot.core.value_objects import TradingPair, Price, Quantity
 from godzillabot.core.entities import Trade, Position
+from godzillabot.services.websocket_feed import KrakenWebSocketFeed
 from godzillabot.constants import Colors
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,7 @@ class PositionMonitor:
         db: Database,
         risk_config: RiskConfig,
         trading_config: TradingConfig,
+        ws_feed: Optional[KrakenWebSocketFeed] = None,
     ):
         self._exchange = exchange
         self._position_repo = position_repo
@@ -38,6 +41,7 @@ class PositionMonitor:
         self._db = db
         self._risk_config = risk_config
         self._trading_config = trading_config
+        self._ws_feed = ws_feed
 
         # Trailing stop tracking: asset -> highest_price_since_entry
         self._high_watermarks: Dict[str, float] = {}
@@ -83,13 +87,19 @@ class PositionMonitor:
                     if result:
                         actions.append(result)
 
-                    # Track position value for circuit breaker
+                    # Track position value for circuit breaker (WS-first)
                     symbol = f"{pos.asset}/USD"
                     try:
-                        ticker = await self._exchange.get_market_data(
-                            TradingPair.from_symbol(symbol)
-                        )
-                        price = float(ticker.last.value)
+                        price = None
+                        if self._ws_feed and self._ws_feed.connected:
+                            tick = await self._ws_feed.get_price(symbol)
+                            if tick and tick.get("last"):
+                                price = float(tick["last"])
+                        if price is None:
+                            ticker = await self._exchange.get_market_data(
+                                TradingPair.from_symbol(symbol)
+                            )
+                            price = float(ticker.last.value)
                         qty = float(pos.quantity.value)
                         total_position_value += price * qty
                     except Exception:
@@ -123,14 +133,21 @@ class PositionMonitor:
         asset = position.asset
         symbol = f"{asset}/USD"
 
-        # Get current price
-        try:
-            pair = TradingPair.from_symbol(symbol)
-            market_data = await self._exchange.get_market_data(pair)
-            current_price = float(market_data.last.value)
-        except Exception as e:
-            logger.debug(f"Cannot fetch price for {symbol}: {e}")
-            return None
+        # Get current price -- prefer WebSocket for speed, fall back to REST
+        current_price = None
+        if self._ws_feed and self._ws_feed.connected:
+            tick = await self._ws_feed.get_price(symbol)
+            if tick and tick.get("last"):
+                current_price = float(tick["last"])
+
+        if current_price is None:
+            try:
+                pair = TradingPair.from_symbol(symbol)
+                market_data = await self._exchange.get_market_data(pair)
+                current_price = float(market_data.last.value)
+            except Exception as e:
+                logger.debug(f"Cannot fetch price for {symbol}: {e}")
+                return None
 
         entry_price = float(position.entry_price.value)
         qty = float(position.quantity.value)

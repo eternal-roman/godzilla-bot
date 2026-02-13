@@ -1,8 +1,8 @@
-# GodzillaBot v3.0 Cursor Rules
+# GodzillaBot v0.1.0 Cursor Rules
 
 ## Architecture Overview
 
-GodzillaBot v3.0 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
+GodzillaBot v0.1.0 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
 
 **File structure (24 files):**
 ```
@@ -73,7 +73,7 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 ## Fee Calculator
 
 **CRITICAL**: Use actual Kraken fee rates with NO artificial inflation.
-- The old 2x fee_weighting bug has been fixed in v3.0
+- The old 2x fee_weighting bug has been fixed in v0.1.0
 - Round-trip taker fees at tier 0: 0.52% (0.26% entry + 0.26% exit)
 - Never add buffer percentages on top of actual fees
 

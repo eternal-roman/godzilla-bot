@@ -27,6 +27,7 @@ class TradeStatus(Enum):
     """Trade status enumeration."""
     PENDING = "PENDING"
     EXECUTED = "EXECUTED"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
     CANCELLED = "CANCELLED"
     FAILED = "FAILED"
 

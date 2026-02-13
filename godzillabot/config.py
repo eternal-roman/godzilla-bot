@@ -20,12 +20,15 @@ class TradingConfig:
     intervals: List[str] = field(default_factory=lambda: ["1h", "4h"])
     confidence_threshold: float = 0.65
     cycle_interval: int = 900  # seconds between trading cycles (15 min)
-    position_check_interval: int = 60  # seconds between position checks
+    position_check_interval: int = 10  # seconds between position checks (fast with WS)
+    position_check_interval_rest: int = 60  # fallback interval when WS is unavailable
     min_trade_size_usd: float = 10.0
     max_trade_size_usd: float = 5000.0
     db_path: str = "data/godzillabot.db"
     scanner_enabled: bool = True
     scanner_top_n: int = 5
+    ws_enabled: bool = True  # Enable WebSocket real-time feed
+    ws_book_depth: int = 25  # Order book depth (10, 25, 100, 500, 1000)
 
 
 @dataclass

@@ -29,9 +29,12 @@ class FeeResult:
     break_even_pct: Decimal  # minimum price move to break even
 
 
-# Kraken's actual fee tiers (30-day volume thresholds in USD)
+# Kraken's actual Spot Crypto fee tiers (30-day volume thresholds in USD)
+# Source: https://www.kraken.com/features/fee-schedule (Kraken Pro Spot Crypto)
+# Last verified: 2026-02-13
 KRAKEN_FEE_TIERS = [
-    (Decimal('0'),        FeeRates(Decimal('0.0016'), Decimal('0.0026'))),   # $0-$50K
+    (Decimal('0'),        FeeRates(Decimal('0.0025'), Decimal('0.0040'))),   # $0-$10K
+    (Decimal('10000'),    FeeRates(Decimal('0.0020'), Decimal('0.0035'))),   # $10K-$50K
     (Decimal('50000'),    FeeRates(Decimal('0.0014'), Decimal('0.0024'))),   # $50K-$100K
     (Decimal('100000'),   FeeRates(Decimal('0.0012'), Decimal('0.0022'))),   # $100K-$250K
     (Decimal('250000'),   FeeRates(Decimal('0.0010'), Decimal('0.0020'))),   # $250K-$500K
@@ -54,13 +57,14 @@ def get_fee_rates(volume_30d_usd: Decimal = Decimal('0')) -> FeeRates:
 
 def calculate_fees(
     trade_amount_usd: Decimal,
-    entry_type: str = 'taker',
+    entry_type: str = 'maker',
     exit_type: str = 'taker',
     volume_30d_usd: Decimal = Decimal('0'),
 ) -> FeeResult:
     """Calculate accurate round-trip trading fees.
 
     Uses ACTUAL Kraken rates -- no artificial inflation.
+    Defaults to maker entry (limit orders) and taker exit (market SL/TP).
 
     Args:
         trade_amount_usd: Trade size in USD.

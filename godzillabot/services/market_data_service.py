@@ -1,4 +1,13 @@
-"""Market data fetching, caching, and distribution service."""
+"""Market data fetching, caching, and distribution service.
+
+Supports two data sources:
+  - REST API polling (default fallback, always available)
+  - WebSocket v2 real-time feed (sub-second updates when connected)
+
+The WebSocket feed is optional. When available, `get_realtime_price()`
+returns instant data from the in-memory cache. When unavailable, the
+service transparently falls back to REST polling.
+"""
 
 import asyncio
 import logging
@@ -6,30 +15,117 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
 from decimal import Decimal
 
-from godzillabot.core.value_objects import TradingPair, Price
+from godzillabot.core.value_objects import TradingPair, Price, Quantity
 from godzillabot.core.entities import MarketData
 from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
 from godzillabot.persistence.repositories import MarketDataRepository
+from godzillabot.services.websocket_feed import KrakenWebSocketFeed
 from godzillabot.constants import Colors
 
 logger = logging.getLogger(__name__)
 
 
 class MarketDataService:
-    """Fetches and caches market data from exchange."""
+    """Fetches and caches market data from exchange with optional WebSocket."""
 
     def __init__(
         self,
         exchange: KrakenExchangeAdapter,
         market_repo: MarketDataRepository,
+        ws_feed: Optional[KrakenWebSocketFeed] = None,
     ):
         self._exchange = exchange
         self._market_repo = market_repo
+        self._ws_feed = ws_feed
         self._price_cache: Dict[str, MarketData] = {}
         self._ohlcv_cache: Dict[str, List[List[float]]] = {}
 
+    @property
+    def ws_feed(self) -> Optional[KrakenWebSocketFeed]:
+        """Access the WebSocket feed (may be None)."""
+        return self._ws_feed
+
+    def set_ws_feed(self, feed: KrakenWebSocketFeed) -> None:
+        """Set the WebSocket feed after construction."""
+        self._ws_feed = feed
+
+    async def get_realtime_price(self, symbol: str) -> Optional[MarketData]:
+        """Get real-time price from WebSocket cache, falling back to REST.
+
+        This is the preferred method for fast reads (position monitor,
+        grid trading). It avoids a REST API call when WebSocket data
+        is available.
+
+        Args:
+            symbol: Trading pair (e.g., 'BTC/USD').
+
+        Returns:
+            MarketData if available, otherwise None.
+        """
+        # Try WebSocket first
+        if self._ws_feed and self._ws_feed.connected:
+            tick = await self._ws_feed.get_price(symbol)
+            if tick:
+                try:
+                    pair = TradingPair.from_symbol(symbol)
+                    md = MarketData(
+                        pair=pair,
+                        timestamp=datetime.now(),
+                        bid=Price(float(tick.get("bid", 0))),
+                        ask=Price(float(tick.get("ask", 0))),
+                        last=Price(float(tick.get("last", 0))),
+                        volume=Quantity(float(tick.get("volume", 0))),
+                        high_24h=Price(float(tick.get("high", 0))),
+                        low_24h=Price(float(tick.get("low", 0))),
+                        vwap_24h=Price(float(tick.get("vwap", 0))),
+                    )
+                    self._price_cache[symbol] = md
+                    return md
+                except Exception as e:
+                    logger.debug(f"WS price parse error for {symbol}: {e}")
+
+        # Fallback to REST cache
+        if symbol in self._price_cache:
+            return self._price_cache[symbol]
+
+        # Fallback to REST API call
+        try:
+            pair = TradingPair.from_symbol(symbol)
+            data = await self._exchange.get_market_data(pair)
+            self._price_cache[symbol] = data
+            return data
+        except Exception as e:
+            logger.debug(f"REST price fetch failed for {symbol}: {e}")
+            return None
+
+    def get_order_book_imbalance(self, symbol: str, depth: int = 10) -> float:
+        """Get bid/ask imbalance from WebSocket order book.
+
+        Args:
+            symbol: Trading pair.
+            depth: Number of levels to consider.
+
+        Returns:
+            Imbalance ratio (>1 = buy pressure, <1 = sell pressure, 1.0 = neutral/no data).
+        """
+        if self._ws_feed and self._ws_feed.connected:
+            return self._ws_feed.get_bid_ask_imbalance(symbol, depth)
+        return 1.0  # neutral when no WS data
+
+    def get_spread_info(self, symbol: str) -> Optional[dict]:
+        """Get current bid/ask spread from WebSocket ticker.
+
+        Returns:
+            Dict with bid, ask, spread, spread_pct, or None.
+        """
+        if self._ws_feed and self._ws_feed.connected:
+            return self._ws_feed.get_spread(symbol)
+        return None
+
     async def fetch_prices(self, pairs: List[str]) -> Dict[str, MarketData]:
         """Fetch current prices for all configured trading pairs.
+
+        Uses WebSocket data when available, otherwise falls back to REST.
 
         Args:
             pairs: List of pair symbols (e.g., ['ADA/USD', 'BTC/USD']).
@@ -38,7 +134,19 @@ class MarketDataService:
             Dict mapping pair symbol to MarketData.
         """
         results = {}
-        for symbol in pairs:
+
+        # If WebSocket is connected, try to serve from cache first
+        ws_hits = set()
+        if self._ws_feed and self._ws_feed.connected:
+            for symbol in pairs:
+                md = await self.get_realtime_price(symbol)
+                if md:
+                    results[symbol] = md
+                    ws_hits.add(symbol)
+
+        # REST fetch for any pairs not served by WebSocket
+        rest_pairs = [s for s in pairs if s not in ws_hits]
+        for symbol in rest_pairs:
             try:
                 pair = TradingPair.from_symbol(symbol)
                 data = await self._exchange.get_market_data(pair)

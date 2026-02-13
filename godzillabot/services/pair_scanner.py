@@ -86,6 +86,10 @@ class PairScanner:
         self._discovered_pairs: List[str] = []
         self._last_discovery: Optional[datetime] = None
 
+        # Ticker cache: populated by _pre_filter_by_volume(), consumed by
+        # _evaluate_pair() to avoid redundant per-pair ticker API calls.
+        self._ticker_cache: Dict[str, Dict[str, Any]] = {}
+
     async def discover_pairs(self) -> List[str]:
         """Discover all viable USD trading pairs from the exchange.
 
@@ -191,7 +195,7 @@ class PairScanner:
 
         # Step 3: Full evaluation with OHLCV + indicators on top candidates
         opportunities = []
-        batch_size = 3  # conservative batch size for OHLCV fetches
+        batch_size = 5  # OHLCV is a public endpoint with lenient rate limits
         for i in range(0, len(ohlcv_candidates), batch_size):
             batch = ohlcv_candidates[i:i + batch_size]
             tasks = [self._evaluate_pair(pair) for pair in batch]
@@ -265,6 +269,10 @@ class PairScanner:
                 )
                 return []
 
+            # Cache all tickers so _evaluate_pair() can reuse them
+            # instead of making redundant per-pair get_market_data() calls.
+            self._ticker_cache = dict(all_tickers)
+
             candidate_set = set(candidates)
             scored = []
 
@@ -314,6 +322,9 @@ class PairScanner:
     async def _evaluate_pair(self, pair: str) -> Optional[PairOpportunity]:
         """Evaluate a single pair with technical indicators.
 
+        Uses cached ticker data from _pre_filter_by_volume() to avoid
+        redundant per-pair API calls. Only fetches OHLCV (one call per pair).
+
         Args:
             pair: Trading pair symbol (e.g., 'ADA/USD').
 
@@ -321,14 +332,27 @@ class PairScanner:
             PairOpportunity or None if data unavailable.
         """
         try:
-            trading_pair = TradingPair.from_symbol(pair)
-
-            # Fetch ticker for spread and current price
-            market_data = await self._exchange.get_market_data(trading_pair)
-            current_price = float(market_data.last.value)
-            bid = float(market_data.bid.value)
-            ask = float(market_data.ask.value)
-            base_volume = float(market_data.volume.value)
+            # Use cached ticker data from bulk fetch (populated by
+            # _pre_filter_by_volume). Falls back to per-pair API call
+            # only on cache miss, which should not happen in normal flow.
+            cached_ticker = self._ticker_cache.get(pair)
+            if cached_ticker:
+                current_price = float(cached_ticker.get('last', 0))
+                bid = float(cached_ticker.get('bid', 0))
+                ask = float(cached_ticker.get('ask', 0))
+                base_volume = float(
+                    cached_ticker.get('baseVolume')
+                    or cached_ticker.get('volume')
+                    or 0
+                )
+            else:
+                # Cache miss fallback -- should rarely happen
+                trading_pair = TradingPair.from_symbol(pair)
+                market_data = await self._exchange.get_market_data(trading_pair)
+                current_price = float(market_data.last.value)
+                bid = float(market_data.bid.value)
+                ask = float(market_data.ask.value)
+                base_volume = float(market_data.volume.value)
 
             if current_price <= 0:
                 return None

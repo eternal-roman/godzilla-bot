@@ -22,6 +22,7 @@ from godzillabot.persistence.repositories import (
 )
 from godzillabot.persistence.database import Database
 from godzillabot.services.market_data_service import MarketDataService
+from godzillabot.services.websocket_feed import KrakenWebSocketFeed
 from godzillabot.services.technical_analysis import (
     analyze_pair, multi_timeframe_analysis, compute_session_context,
 )
@@ -32,6 +33,10 @@ from godzillabot.services.fee_calculator import calculate_fees
 from godzillabot.services.trade_journal import TradeJournal
 from godzillabot.services.position_monitor import PositionMonitor
 from godzillabot.services.pair_scanner import PairScanner
+from godzillabot.services.strategy_engine import StrategyEngine
+from godzillabot.services.grid_strategy import GridStrategy
+from godzillabot.services.mean_reversion_strategy import MeanReversionStrategy
+from godzillabot.services.sentiment_service import SentimentService
 from godzillabot.constants import Colors
 
 logger = logging.getLogger(__name__)
@@ -59,8 +64,13 @@ class TradingOrchestrator:
         self._position_repo = PositionRepository(db)
         self._market_repo = MarketDataRepository(db)
 
+        # WebSocket feed for real-time market data
+        self._ws_feed = KrakenWebSocketFeed()
+
         # Services
-        self._market_data = MarketDataService(exchange, self._market_repo)
+        self._market_data = MarketDataService(
+            exchange, self._market_repo, ws_feed=self._ws_feed,
+        )
         self._portfolio = PortfolioTracker(self._trade_repo, self._position_repo)
         self._journal = TradeJournal(db)
         self._monitor = PositionMonitor(
@@ -70,7 +80,20 @@ class TradingOrchestrator:
             db=db,
             risk_config=settings.risk,
             trading_config=settings.trading,
+            ws_feed=self._ws_feed,
         )
+
+        # Sentiment service for Fear & Greed Index data
+        self._sentiment = SentimentService()
+
+        # Strategy engine -- routes to the right strategy per regime
+        self._strategy_engine = StrategyEngine()
+        self._grid_strategy = GridStrategy(
+            exchange=exchange,
+            db=db,
+            cash_reserve_pct=settings.risk.min_cash_reserve_pct,
+        )
+        self._mean_reversion = MeanReversionStrategy()
 
         # Pair scanner -- dynamically discovers pairs from exchange
         scanner_enabled = getattr(settings.trading, 'scanner_enabled', False)
@@ -96,13 +119,52 @@ class TradingOrchestrator:
             f"Scanner: {'ON' if self._scanner else 'OFF'}"
         )
 
-        # Initialize portfolio peak for circuit breaker
+        # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
             balances = await self._market_data.get_balances()
             cash = balances.get('USD', 0.0)
-            self._monitor.set_portfolio_peak(cash)
+
+            # Estimate total portfolio value including position market values
+            total_value = cash
+            for asset, qty in balances.items():
+                if asset == 'USD' or qty <= 0 or '.STAKED' in asset:
+                    continue
+                symbol = f"{asset}/USD"
+                try:
+                    md = await self._market_data.get_realtime_price(symbol)
+                    if md:
+                        total_value += qty * float(md.last.value)
+                except Exception:
+                    pass
+
+            self._monitor.set_portfolio_peak(total_value)
+            logger.info(
+                f"{Colors.INFO}[System]{Colors.RESET} "
+                f"Portfolio peak initialized: ${total_value:,.2f}"
+            )
         except Exception:
             pass
+
+        # Initialize grid strategy DB table
+        try:
+            await self._grid_strategy.initialize_db()
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[System]{Colors.RESET} "
+                f"Grid DB init failed: {e}"
+            )
+
+        # Start WebSocket feed for real-time data
+        try:
+            await self._ws_feed.start(
+                symbols=self._settings.trading.pairs,
+                book_depth=25,
+            )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[System]{Colors.RESET} "
+                f"WebSocket feed failed to start: {e}. Continuing with REST only."
+            )
 
         # Run all loops concurrently
         try:
@@ -121,8 +183,12 @@ class TradingOrchestrator:
             )
 
     async def stop(self) -> None:
-        """Stop the trading loop."""
+        """Stop the trading loop and WebSocket feed."""
         self._running = False
+        try:
+            await self._ws_feed.stop()
+        except Exception:
+            pass
         logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Orchestrator stopping...")
 
     # ------------------------------------------------------------------
@@ -154,8 +220,14 @@ class TradingOrchestrator:
     # ------------------------------------------------------------------
 
     async def _monitoring_loop(self) -> None:
-        """Fast position monitoring loop."""
-        interval = getattr(self._settings.trading, 'position_check_interval', 60)
+        """Fast position monitoring loop.
+
+        Uses a shorter interval (default 10s) when WebSocket is connected
+        for near-real-time position protection. Falls back to the slower
+        REST interval (default 60s) when WebSocket is unavailable.
+        """
+        ws_interval = getattr(self._settings.trading, 'position_check_interval', 10)
+        rest_interval = getattr(self._settings.trading, 'position_check_interval_rest', 60)
         dry_run = self._settings.trading.mode == 'dry_run'
 
         # Wait for first trading cycle to complete before monitoring
@@ -163,6 +235,9 @@ class TradingOrchestrator:
 
         while self._running:
             try:
+                # Use faster interval when WebSocket is connected
+                interval = ws_interval if self._ws_feed.connected else rest_interval
+
                 if self._monitor.is_halted:
                     logger.warning(
                         f"{Colors.WARNING}[Monitor]{Colors.RESET} "
@@ -195,7 +270,7 @@ class TradingOrchestrator:
                 logger.error(
                     f"{Colors.ERROR}[Monitor]{Colors.RESET} Monitor loop error: {e}"
                 )
-                await asyncio.sleep(interval)
+                await asyncio.sleep(rest_interval)
 
     # ------------------------------------------------------------------
     # Daily reset loop
@@ -207,36 +282,41 @@ class TradingOrchestrator:
             try:
                 now = datetime.now(timezone.utc)
 
-                # Check if we should run (once per day, after midnight)
+                # Run once per day when the UTC date rolls over
                 if self._last_daily_reset is None or now.date() > self._last_daily_reset.date():
-                    if now.hour >= 0:
+                    logger.info(
+                        f"\n{Colors.HEADER}"
+                        f"{'=' * 70}\n"
+                        f"  DAILY RESET | {now.strftime('%Y-%m-%d')}\n"
+                        f"{'=' * 70}"
+                        f"{Colors.RESET}"
+                    )
+
+                    # Compute and store performance metrics
+                    snap = await self._journal.compute_and_store_metrics()
+                    if snap.total_trades > 0:
                         logger.info(
-                            f"\n{Colors.HEADER}"
-                            f"{'=' * 70}\n"
-                            f"  DAILY RESET | {now.strftime('%Y-%m-%d')}\n"
-                            f"{'=' * 70}"
-                            f"{Colors.RESET}"
+                            f"{Colors.INFO}[Daily]{Colors.RESET} "
+                            f"Performance: {snap.total_trades} trades | "
+                            f"Win rate: {snap.win_rate:.0%} | "
+                            f"Expectancy: ${snap.expectancy:+,.2f} | "
+                            f"Profit Factor: {snap.profit_factor:.2f}"
                         )
 
-                        # Compute and store performance metrics
-                        snap = await self._journal.compute_and_store_metrics()
-                        if snap.total_trades > 0:
-                            logger.info(
-                                f"{Colors.INFO}[Daily]{Colors.RESET} "
-                                f"Performance: {snap.total_trades} trades | "
-                                f"Win rate: {snap.win_rate:.0%} | "
-                                f"Expectancy: ${snap.expectancy:+,.2f} | "
-                                f"Profit Factor: {snap.profit_factor:.2f}"
-                            )
-
-                        # Reset daily P&L
-                        self._risk.reset_daily()
-                        self._last_daily_reset = now
-
-                        logger.info(
-                            f"{Colors.SUCCESS}[Daily]{Colors.RESET} "
-                            f"Daily counters reset. New trading day started."
+                    # Feed win rate into risk manager for adaptive sizing
+                    if snap.total_trades >= 5:
+                        self._risk.update_win_rate(
+                            snap.win_rate, snap.total_trades,
                         )
+
+                    # Reset daily P&L
+                    self._risk.reset_daily()
+                    self._last_daily_reset = now
+
+                    logger.info(
+                        f"{Colors.SUCCESS}[Daily]{Colors.RESET} "
+                        f"Daily counters reset. New trading day started."
+                    )
 
                 # Sleep until next check (check every 30 minutes)
                 await asyncio.sleep(1800)
@@ -330,6 +410,16 @@ class TradingOrchestrator:
                     f"{Colors.ERROR}[Trade]{Colors.RESET} Error on {pair_symbol}: {e}"
                 )
 
+        # Update risk manager with latest performance metrics every cycle
+        try:
+            latest_metrics = await self._journal.get_latest_metrics()
+            if latest_metrics and latest_metrics.total_trades >= 5:
+                self._risk.update_win_rate(
+                    latest_metrics.win_rate, latest_metrics.total_trades,
+                )
+        except Exception:
+            pass
+
         elapsed = (datetime.now() - cycle_start).total_seconds()
         logger.info(
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
@@ -374,8 +464,9 @@ class TradingOrchestrator:
         pair = TradingPair.from_symbol(pair_symbol)
 
         # Fetch OHLCV for technical analysis (multi-timeframe)
-        ohlcv_4h = await self._market_data.fetch_ohlcv(pair_symbol, '4h', limit=100)
-        ohlcv_1h = await self._market_data.fetch_ohlcv(pair_symbol, '1h', limit=100)
+        # EMA(200) requires 210+ candles to stabilize; Kraken max per request is 720.
+        ohlcv_4h = await self._market_data.fetch_ohlcv(pair_symbol, '4h', limit=250)
+        ohlcv_1h = await self._market_data.fetch_ohlcv(pair_symbol, '1h', limit=250)
 
         # Run analysis
         if ohlcv_4h and ohlcv_1h and len(ohlcv_1h) >= 30:
@@ -389,9 +480,94 @@ class TradingOrchestrator:
         pos_entry = float(position.entry_price.value) if position and not position.is_closed else 0
         pos_pnl_pct = float(position.calculate_pnl_percentage(Price(current_price))) if pos_qty > 0 else 0
 
-        # Calculate fee break-even
+        # -- Strategy Selection --
+        regime = analysis.get('regime', 'unknown')
+        has_grid = self._grid_strategy.has_active_grid(pair_symbol)
+        strategy = self._strategy_engine.select_strategy(regime, analysis, has_grid)
+
+        logger.info(
+            f"{Colors.INFO}[Strategy]{Colors.RESET} "
+            f"{pair_symbol}: regime={regime} -> strategy={strategy}"
+        )
+
+        # Route to grid strategy
+        if strategy == 'grid_trading':
+            await self._handle_grid_strategy(
+                pair_symbol, pair, current_price, analysis, portfolio,
+            )
+            return
+
+        # Route to cash preservation
+        if strategy == 'cash_preservation':
+            if has_grid:
+                await self._grid_strategy.cancel_grid(pair_symbol)
+            logger.info(
+                f"{Colors.WARNING}[Strategy]{Colors.RESET} "
+                f"{pair_symbol}: Cash preservation mode -- no trading"
+            )
+            return
+
+        # Route to mean reversion strategy
+        decision = None  # will be set by MR or AI below
+        if strategy == 'mean_reversion':
+            params = self._strategy_engine.get_strategy_params(strategy, analysis)
+            has_mr_position = pos_qty > 0
+            signal = self._mean_reversion.evaluate(
+                current_price=current_price,
+                rsi=params.get('rsi', 50),
+                bb_pct_b=params.get('bb_pct_b', 0.5),
+                bb_middle=params.get('bb_middle') or current_price,
+                volume_ratio=params.get('volume_ratio', 1.0),
+                has_position=has_mr_position,
+            )
+            if signal.action != 'HOLD':
+                logger.info(
+                    f"{Colors.INFO}[MeanReversion]{Colors.RESET} "
+                    f"{pair_symbol}: {signal.action} | {signal.reasoning}"
+                )
+                await self._journal.record_decision(
+                    pair=pair_symbol,
+                    action=signal.action,
+                    confidence=signal.confidence,
+                    reasoning=signal.reasoning,
+                    indicators=analysis.get('indicators', {}),
+                    price=current_price,
+                    portfolio_value=portfolio.total_value_usd,
+                )
+                if signal.action == 'BUY' and not has_mr_position:
+                    from godzillabot.services.ai_decision_engine import AIDecision
+                    decision = AIDecision(
+                        action='BUY',
+                        confidence=signal.confidence,
+                        reasoning=signal.reasoning,
+                        pair=pair_symbol,
+                        stop_loss_pct=(current_price - signal.stop_loss_price) / current_price if signal.stop_loss_price > 0 else 0.02,
+                        take_profit_pct=(signal.take_profit_price - current_price) / current_price if signal.take_profit_price > 0 else 0.03,
+                        suggested_size_pct=signal.position_size_multiplier * 0.10,
+                    )
+                elif signal.action == 'SELL' and has_mr_position:
+                    from godzillabot.services.ai_decision_engine import AIDecision
+                    decision = AIDecision(
+                        action='SELL',
+                        confidence=signal.confidence,
+                        reasoning=signal.reasoning,
+                        pair=pair_symbol,
+                        stop_loss_pct=0.0,
+                        take_profit_pct=0.0,
+                        suggested_size_pct=1.0,  # exit full position
+                    )
+                else:
+                    # BUY but already in position -- skip
+                    return
+            # If MR says HOLD, fall through to trend following AI
+
+        # -- Trend Following / AI Decision --
+        # Calculate fee break-even (maker entry, taker exit)
         trade_size_est = portfolio.cash_usd * 0.1 if portfolio.cash_usd > 0 else 1000
-        fees = calculate_fees(Decimal(str(trade_size_est)))
+        fees = calculate_fees(
+            Decimal(str(trade_size_est)),
+            entry_type='maker', exit_type='taker',
+        )
 
         # Get learning context from journal
         perf_summary = await self._journal.get_performance_summary()
@@ -401,7 +577,17 @@ class TradingOrchestrator:
         # Compute FOREX session context for time-aware decisions
         session_ctx = compute_session_context()
 
-        # Build AI context with full learning data + session awareness
+        # Fetch sentiment data (Fear & Greed Index)
+        sentiment_data = None
+        try:
+            sentiment_data = await self._sentiment.get_fear_greed()
+        except Exception as e:
+            logger.debug(f"Sentiment fetch failed: {e}")
+
+        # Get order book imbalance from WebSocket (1.0 = neutral if no data)
+        ob_imbalance = self._market_data.get_order_book_imbalance(pair_symbol)
+
+        # Build AI context with full learning data + session + sentiment
         context = MarketContext(
             pair=pair_symbol,
             current_price=current_price,
@@ -418,10 +604,14 @@ class TradingOrchestrator:
             market_regime=analysis.get('regime', 'unknown'),
             volatility_pct=analysis.get('volatility_pct', 0.0),
             session_context=session_ctx,
+            sentiment_data=sentiment_data,
+            order_book_imbalance=ob_imbalance,
         )
 
-        # Get AI decision
-        decision = await self._ai.analyze(context)
+        # Get AI decision if not already set by mean reversion
+        if decision is None:
+            decision = await self._ai.analyze(context)
+
 
         # Record every decision in journal (including HOLDs)
         risk_assessment_dict = None
@@ -492,7 +682,107 @@ class TradingOrchestrator:
         else:
             await self._execute_trade(
                 pair, decision, assessment, current_price, position, journal_id,
+                market_data=market_data,
             )
+
+    async def _handle_grid_strategy(
+        self,
+        pair_symbol: str,
+        pair: TradingPair,
+        current_price: float,
+        analysis: Dict,
+        portfolio,
+    ) -> None:
+        """Handle grid trading strategy for ranging/consolidating markets.
+
+        If a grid is active: check fills, recalibrate if needed.
+        If no grid: calculate and deploy a new grid.
+        """
+        indicators = analysis.get('indicators', {})
+        atr_result = indicators.get('atr')
+        atr_val = atr_result if isinstance(atr_result, (int, float)) else 0
+        donchian = indicators.get('donchian', {})
+        regime = analysis.get('regime', 'unknown')
+
+        if self._grid_strategy.has_active_grid(pair_symbol):
+            # Check if grid needs recalibration
+            if self._grid_strategy.needs_recalibration(
+                pair_symbol, current_price, atr_val, regime,
+            ):
+                await self._grid_strategy.cancel_grid(pair_symbol)
+                # Will re-deploy below
+            else:
+                # Check for fills and place counter-orders
+                fill_events = await self._grid_strategy.check_fills(pair_symbol)
+                for event in fill_events:
+                    await self._journal.record_decision(
+                        pair=pair_symbol,
+                        action=event['side'].upper(),
+                        confidence=0.70,
+                        reasoning=(
+                            f"Grid {event['side']} fill at level {event['level']} "
+                            f"@ ${event['price']:,.4f}, "
+                            f"profit: ${event.get('profit_usd', 0):+,.2f}"
+                        ),
+                        indicators=indicators,
+                        price=event['price'],
+                        portfolio_value=portfolio.total_value_usd,
+                    )
+
+                # Log grid status
+                summary = self._grid_strategy.get_grid_summary(pair_symbol)
+                if summary:
+                    logger.info(
+                        f"{Colors.INFO}[Grid]{Colors.RESET} "
+                        f"{pair_symbol}: {summary['open_orders']} open, "
+                        f"{summary['fills_count']} fills, "
+                        f"profit: ${summary['total_profit_usd']:+,.2f}"
+                    )
+                return
+
+        # No active grid (or just cancelled) -- deploy new grid
+        if not donchian or not donchian.get('upper') or atr_val <= 0:
+            logger.info(
+                f"{Colors.WARNING}[Grid]{Colors.RESET} "
+                f"{pair_symbol}: Insufficient data for grid "
+                f"(donchian={bool(donchian)}, atr={atr_val})"
+            )
+            return
+
+        # Calculate investable cash for grid
+        min_cash = portfolio.total_value_usd * self._settings.risk.min_cash_reserve_pct
+        investable = max(0, portfolio.cash_usd - min_cash)
+        # Allocate a portion to grid (30% of investable cash per grid)
+        grid_allocation = investable * 0.30
+
+        if grid_allocation < 50:  # minimum $50 for a grid
+            logger.info(
+                f"{Colors.WARNING}[Grid]{Colors.RESET} "
+                f"{pair_symbol}: Insufficient cash for grid "
+                f"(${grid_allocation:,.2f} available)"
+            )
+            return
+
+        grid = self._grid_strategy.calculate_grid(
+            pair=pair_symbol,
+            current_price=current_price,
+            donchian_upper=donchian['upper'],
+            donchian_lower=donchian['lower'],
+            atr=atr_val,
+            investable_cash=grid_allocation,
+        )
+
+        if grid:
+            dry_run = self._settings.trading.mode == 'dry_run'
+            if dry_run:
+                logger.info(
+                    f"{Colors.WARNING}[DRY RUN]{Colors.RESET} "
+                    f"Would deploy {grid.num_levels}-level grid for "
+                    f"{pair_symbol}: ${grid.lower_bound:,.2f}-"
+                    f"${grid.upper_bound:,.2f}"
+                )
+            else:
+                await self._grid_strategy.deploy_grid(grid)
 
     async def _execute_trade(
         self,
@@ -502,39 +792,86 @@ class TradingOrchestrator:
         current_price: float,
         existing_position: Optional[Position],
         journal_id: Optional[int] = None,
+        market_data=None,
     ) -> None:
-        """Execute a live trade on the exchange."""
+        """Execute a live trade on the exchange.
+
+        Uses limit orders for BUY entries (maker fee) with a timeout-based
+        fill strategy. Falls back to market orders if the limit is not filled.
+        SELL exits use market orders for guaranteed execution.
+        """
         try:
             symbol = f"{pair.base}/{pair.quote}"
 
             if decision.action == 'BUY':
-                order = await self._exchange.create_order(
-                    symbol=symbol, type='market', side='buy',
+                # Use limit order at best bid for maker fee
+                # Determine limit price: use bid from market_data if available,
+                # otherwise use current_price as a conservative limit
+                if market_data and hasattr(market_data, 'bid'):
+                    limit_price = float(market_data.bid.value)
+                else:
+                    limit_price = current_price
+
+                order = await self._exchange.create_limit_order_with_timeout(
+                    symbol=symbol,
+                    side='buy',
                     amount=assessment.position_size_qty,
+                    price=limit_price,
+                    timeout_sec=30.0,
+                    fallback_to_market=True,
                 )
+
+                # Check if order was actually filled
+                filled_qty = order.get('filled', 0) or 0
+                if filled_qty <= 0:
+                    logger.warning(
+                        f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                        f"BUY order for {symbol} got zero fill, skipping"
+                    )
+                    return
+
             elif decision.action == 'SELL' and existing_position:
                 sell_qty = float(existing_position.quantity.value)
+                # SELL exits use market orders for guaranteed execution
                 order = await self._exchange.create_order(
                     symbol=symbol, type='market', side='sell',
                     amount=sell_qty,
                 )
+                filled_qty = order.get('filled', 0) or 0
+                if filled_qty <= 0:
+                    logger.warning(
+                        f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                        f"SELL order for {symbol} got zero fill, skipping"
+                    )
+                    return
             else:
                 return
 
             # Record trade
             exec_price = order.get('average') or order.get('price') or current_price
+            order_type_used = order.get('order_type', 'limit')
+
             if decision.action == 'BUY':
-                trade = Trade.create_market_buy(
-                    pair=pair,
-                    quantity=Quantity(order.get('filled') or assessment.position_size_qty),
-                    price=Price(exec_price),
-                    stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
-                    take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
-                )
+                if order_type_used == 'market_fallback':
+                    trade = Trade.create_market_buy(
+                        pair=pair,
+                        quantity=Quantity(filled_qty),
+                        price=Price(exec_price),
+                        stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
+                        take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
+                    )
+                else:
+                    trade = Trade.create_limit_buy(
+                        pair=pair,
+                        quantity=Quantity(filled_qty),
+                        price=Price(exec_price),
+                        stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
+                        take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
+                    )
             else:
                 trade = Trade.create_market_sell(
                     pair=pair,
-                    quantity=Quantity(order.get('filled') or float(existing_position.quantity.value)),
+                    quantity=Quantity(filled_qty),
                     price=Price(exec_price),
                 )
             trade.execute(Price(exec_price))
@@ -544,12 +881,12 @@ class TradingOrchestrator:
             if decision.action == 'BUY':
                 if existing_position and not existing_position.is_closed:
                     existing_position.add_to_position(
-                        Quantity(assessment.position_size_qty), Price(exec_price))
+                        Quantity(filled_qty), Price(exec_price))
                     await self._position_repo.save(existing_position)
                 else:
                     new_pos = Position(
                         asset=pair.base,
-                        quantity=Quantity(assessment.position_size_qty),
+                        quantity=Quantity(filled_qty),
                         entry_price=Price(exec_price),
                         stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
                         take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
@@ -558,16 +895,36 @@ class TradingOrchestrator:
                     await self._position_repo.save(new_pos)
 
             elif decision.action == 'SELL' and existing_position:
-                existing_position.close(Price(exec_price))
+                sell_qty = float(existing_position.quantity.value)
+                is_full_exit = filled_qty >= sell_qty * 0.99  # within 1% = full
+
+                if is_full_exit:
+                    existing_position.close(Price(exec_price))
+                else:
+                    # Partial fill -- reduce position, don't close
+                    remaining = sell_qty - filled_qty
+                    existing_position.quantity = Quantity(remaining)
+                    logger.warning(
+                        f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                        f"Partial SELL fill for {symbol}: "
+                        f"{filled_qty:.6f}/{sell_qty:.6f} filled, "
+                        f"{remaining:.6f} remaining"
+                    )
                 await self._position_repo.save(existing_position)
 
                 # Record P&L
                 realized_pnl = 0.0
                 pnl_pct = 0.0
                 hold_hours = 0.0
-                if existing_position.realized_pnl:
+                if is_full_exit and existing_position.realized_pnl:
                     realized_pnl = float(existing_position.realized_pnl.amount)
                     self._risk.record_pnl(realized_pnl)
+                elif not is_full_exit:
+                    # Compute partial P&L manually
+                    entry = float(existing_position.entry_price.value)
+                    if entry > 0:
+                        realized_pnl = filled_qty * (exec_price - entry)
+                        self._risk.record_pnl(realized_pnl)
                 entry = float(existing_position.entry_price.value)
                 if entry > 0:
                     pnl_pct = (exec_price - entry) / entry * 100

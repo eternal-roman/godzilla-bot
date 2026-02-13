@@ -1,4 +1,4 @@
-# GodzillaBot v3.0 - AI-Powered Cryptocurrency Trading Bot
+# GodzillaBot v0.1.0 - AI-Powered Cryptocurrency Trading Bot
 
 AI-driven cryptocurrency trading bot using **xAI Grok** for intelligent trading decisions on the **Kraken** exchange.
 
