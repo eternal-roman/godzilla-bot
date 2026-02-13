@@ -1,12 +1,123 @@
 """GodzillaBot v3.0.0 - AI-Powered Cryptocurrency Trading Bot.
 
-Entry point. Run with: python main.py
+Entry point:
+  Live trading:  python main.py
+  Backtest:      python main.py --backtest --pair BTC/USD --bars 720
+  Walk-forward:  python main.py --backtest --optimize --pair ETH/USD --bars 2000
 """
 
+import argparse
 import asyncio
+import logging
 import sys
 import os
 import signal
+
+
+def _parse_args() -> argparse.Namespace:
+    """Parse command-line arguments."""
+    parser = argparse.ArgumentParser(
+        description='GodzillaBot v3.0.0 - AI-Powered Cryptocurrency Trading Bot',
+    )
+    parser.add_argument(
+        '--backtest', action='store_true',
+        help='Run backtest mode instead of live trading',
+    )
+    parser.add_argument(
+        '--pair', default='BTC/USD',
+        help='Pair to backtest (default: BTC/USD)',
+    )
+    parser.add_argument(
+        '--bars', type=int, default=720,
+        help='Number of 1h candles to fetch (default: 720 = 30 days)',
+    )
+    parser.add_argument(
+        '--capital', type=float, default=600.0,
+        help='Starting capital for backtest (default: $600)',
+    )
+    parser.add_argument(
+        '--optimize', action='store_true',
+        help='Run walk-forward optimization instead of single backtest',
+    )
+    return parser.parse_args()
+
+
+async def run_backtest(args: argparse.Namespace) -> None:
+    """Run the backtester with paginated OHLCV data from the exchange.
+
+    This is a fully separate execution path from live trading -- no
+    positions, orders, or side effects.
+
+    Args:
+        args: Parsed CLI arguments with pair, bars, capital, optimize flags.
+    """
+    from dotenv import load_dotenv
+    load_dotenv()
+
+    from godzillabot.config import load_settings
+    from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
+    from godzillabot.services.backtester import Backtester
+
+    settings = load_settings()
+
+    api_key = os.getenv('KRAKEN_API_KEY', '')
+    api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
+
+    adapter = KrakenExchangeAdapter(api_key, api_secret)
+
+    print(f"\n{'=' * 60}")
+    print(f"  GODZILLABOT BACKTEST MODE")
+    print(f"{'=' * 60}")
+    print(f"  Pair:    {args.pair}")
+    print(f"  Bars:    {args.bars} (1h candles)")
+    print(f"  Capital: ${args.capital:,.2f}")
+    print(f"  Mode:    {'Walk-Forward Optimization' if args.optimize else 'Single Backtest'}")
+    print(f"{'=' * 60}\n")
+
+    try:
+        # Initialize with public-only access (OHLCV doesn't need auth)
+        await adapter.initialize(require_auth=False)
+
+        print(f"  Fetching {args.bars} candles for {args.pair}...")
+        ohlcv_data = await adapter.fetch_ohlcv_paginated(
+            symbol=args.pair,
+            timeframe='1h',
+            total_bars=args.bars,
+        )
+
+        if not ohlcv_data:
+            print(f"  ERROR: No OHLCV data returned for {args.pair}")
+            return
+
+        print(f"  Received {len(ohlcv_data)} candles. Running analysis...\n")
+
+        backtester = Backtester(
+            risk_config=settings.risk,
+            initial_capital=args.capital,
+        )
+
+        if args.optimize:
+            wf_result = await backtester.walk_forward_optimize(
+                ohlcv_data, pair=args.pair,
+            )
+            if wf_result.get('best_params'):
+                print(f"\n  BEST PARAMETERS: {wf_result['best_params']}")
+                if wf_result.get('train_result'):
+                    print(wf_result['train_result'].summary())
+                if wf_result.get('test_result'):
+                    print("\n  OUT-OF-SAMPLE VALIDATION:")
+                    print(wf_result['test_result'].summary())
+            else:
+                print("  Walk-forward optimization could not complete (insufficient data).")
+        else:
+            result = await backtester.run(ohlcv_data, pair=args.pair)
+            print(result.summary())
+
+    except Exception as e:
+        print(f"  ERROR: Backtest failed: {e}")
+        logging.exception("Backtest error")
+    finally:
+        await adapter.close()
 
 
 def main():
@@ -19,13 +130,23 @@ def main():
         except Exception:
             pass
 
+    args = _parse_args()
+
+    if args.backtest:
+        # Backtest mode -- separate execution path, no live trading
+        try:
+            asyncio.run(run_backtest(args))
+        except KeyboardInterrupt:
+            print("\nBacktest interrupted.")
+        return
+
+    # Live trading mode
     from godzillabot.ui.console_app import ConsoleApplication
 
     app = ConsoleApplication()
 
     # Handle Ctrl+C gracefully
     if sys.platform == 'win32':
-        # Windows: use signal handler
         def handler(signum, frame):
             print("\nShutdown signal received...")
             os._exit(0)

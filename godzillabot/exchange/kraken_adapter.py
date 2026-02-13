@@ -457,6 +457,44 @@ class KrakenExchangeAdapter:
             timeout=self._timeout,
         )
 
+    async def create_orders_batch(
+        self, orders: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Place multiple orders in a single API call (Kraken batch add).
+
+        Uses CCXT's ``create_orders()`` to submit all orders atomically in
+        one request, which is dramatically faster than placing them one by one
+        when deploying multi-level grid strategies.
+
+        Args:
+            orders: List of order dicts, each with keys:
+                symbol, type, side, amount, price, params (optional).
+
+        Returns:
+            List of CCXT order response dicts.
+        """
+        self._ensure_initialized()
+        order_requests = []
+        for o in orders:
+            req = {
+                'symbol': o['symbol'],
+                'type': o.get('type', 'limit'),
+                'side': o['side'],
+                'amount': o['amount'],
+                'price': o.get('price'),
+                'params': o.get('params', {}),
+            }
+            order_requests.append(req)
+        results = await asyncio.wait_for(
+            self._exchange.create_orders(order_requests),
+            timeout=self._timeout * 2,
+        )
+        logger.info(
+            f"{Colors.SUCCESS}[Order]{Colors.RESET} "
+            f"Batch placed {len(results or [])} orders"
+        )
+        return results or []
+
     async def fetch_tickers(self, symbols: Optional[List[str]] = None) -> Dict[str, Any]:
         """Fetch tickers for multiple symbols in a single API call.
 
@@ -504,6 +542,53 @@ class KrakenExchangeAdapter:
                 if "Invalid nonce" in str(e) and attempt < max_retries - 1:
                     continue
                 raise
+
+    async def fetch_ohlcv_paginated(
+        self, symbol: str, timeframe: str = '1h',
+        total_bars: int = 720,
+    ) -> List[List[float]]:
+        """Fetch OHLCV with pagination for longer histories.
+
+        Kraken's per-request maximum is ~720 candles. This method paginates
+        automatically when more bars are requested, using the ``since``
+        parameter to walk forward through history.
+
+        Args:
+            symbol: Trading pair (e.g., 'BTC/USD').
+            timeframe: Candle interval (e.g., '1h', '4h').
+            total_bars: Total number of candles to fetch.
+
+        Returns:
+            List of OHLCV candle lists, deduplicated and sorted by timestamp.
+        """
+        self._ensure_initialized()
+        all_candles: List[List[float]] = []
+        since = None
+        limit = 720  # Kraken max per request
+
+        while len(all_candles) < total_bars:
+            batch = await self.fetch_ohlcv(
+                symbol, timeframe, since=since, limit=limit,
+            )
+            if not batch:
+                break
+            all_candles.extend(batch)
+            # Advance to just after the last candle's timestamp
+            since = int(batch[-1][0]) + 1
+            if len(batch) < limit:
+                break
+            await asyncio.sleep(1.0)  # rate limit courtesy
+
+        # Deduplicate by timestamp and sort
+        seen: set = set()
+        unique: List[List[float]] = []
+        for c in all_candles:
+            ts = c[0]
+            if ts not in seen:
+                seen.add(ts)
+                unique.append(c)
+        unique.sort(key=lambda x: x[0])
+        return unique[:total_bars]
 
     async def get_trade_history(
         self, symbol: Optional[str] = None,

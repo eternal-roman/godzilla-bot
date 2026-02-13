@@ -201,6 +201,10 @@ class GridStrategy:
     async def deploy_grid(self, grid: GridState) -> bool:
         """Place all grid orders on the exchange.
 
+        Attempts batch placement (single API call) first. If the exchange
+        does not support batch orders or the batch call fails, falls back
+        to sequential per-level placement automatically.
+
         Args:
             grid: Calculated grid state to deploy.
 
@@ -210,41 +214,92 @@ class GridStrategy:
         pair = grid.pair
         placed_count = 0
 
-        for level in grid.levels:
+        # -- Attempt batch placement first (1 API call vs N) ---------------
+        batch_success = False
+        if hasattr(self._exchange, 'create_orders_batch'):
             try:
-                order = await self._exchange.create_limit_order(
-                    symbol=pair,
-                    side=level.side,
-                    amount=level.quantity,
-                    price=level.price,
-                    post_only=True,
+                order_requests = [
+                    {
+                        'symbol': pair,
+                        'type': 'limit',
+                        'side': level.side,
+                        'amount': level.quantity,
+                        'price': level.price,
+                        'params': {'postOnly': True},
+                    }
+                    for level in grid.levels
+                ]
+
+                results = await self._exchange.create_orders_batch(order_requests)
+
+                # Map returned order IDs back to grid levels
+                for level, result in zip(grid.levels, results):
+                    order_id = result.get('id') if isinstance(result, dict) else None
+                    if order_id:
+                        level.order_id = order_id
+                        level.status = 'OPEN'
+                        placed_count += 1
+
+                        await self._db.execute(
+                            """INSERT INTO grid_orders
+                               (pair, grid_level, side, price, quantity,
+                                exchange_order_id, status)
+                               VALUES (?, ?, ?, ?, ?, ?, 'OPEN')""",
+                            (pair, level.level_index, level.side,
+                             level.price, level.quantity, order_id),
+                        )
+                    else:
+                        level.status = 'CANCELLED'
+
+                batch_success = True
+                logger.info(
+                    f"{Colors.SUCCESS}[Grid]{Colors.RESET} "
+                    f"Batch deployed {placed_count}/{grid.num_levels} orders for {pair}"
                 )
-
-                order_id = order.get('id')
-                if order_id:
-                    level.order_id = order_id
-                    level.status = 'OPEN'
-                    placed_count += 1
-
-                    # Record in DB
-                    await self._db.execute(
-                        """INSERT INTO grid_orders
-                           (pair, grid_level, side, price, quantity,
-                            exchange_order_id, status)
-                           VALUES (?, ?, ?, ?, ?, ?, 'OPEN')""",
-                        (pair, level.level_index, level.side,
-                         level.price, level.quantity, order_id),
-                    )
-                else:
-                    level.status = 'CANCELLED'
 
             except Exception as e:
                 logger.warning(
                     f"{Colors.WARNING}[Grid]{Colors.RESET} "
-                    f"Failed to place level {level.level_index} "
-                    f"({level.side} @ ${level.price:,.2f}): {e}"
+                    f"Batch placement failed ({e}), falling back to sequential"
                 )
-                level.status = 'CANCELLED'
+
+        # -- Sequential fallback (original per-level logic) ----------------
+        if not batch_success:
+            placed_count = 0
+            for level in grid.levels:
+                try:
+                    order = await self._exchange.create_limit_order(
+                        symbol=pair,
+                        side=level.side,
+                        amount=level.quantity,
+                        price=level.price,
+                        post_only=True,
+                    )
+
+                    order_id = order.get('id')
+                    if order_id:
+                        level.order_id = order_id
+                        level.status = 'OPEN'
+                        placed_count += 1
+
+                        await self._db.execute(
+                            """INSERT INTO grid_orders
+                               (pair, grid_level, side, price, quantity,
+                                exchange_order_id, status)
+                               VALUES (?, ?, ?, ?, ?, ?, 'OPEN')""",
+                            (pair, level.level_index, level.side,
+                             level.price, level.quantity, order_id),
+                        )
+                    else:
+                        level.status = 'CANCELLED'
+
+                except Exception as e:
+                    logger.warning(
+                        f"{Colors.WARNING}[Grid]{Colors.RESET} "
+                        f"Failed to place level {level.level_index} "
+                        f"({level.side} @ ${level.price:,.2f}): {e}"
+                    )
+                    level.status = 'CANCELLED'
 
         await self._db.commit()
         self._active_grids[pair] = grid
