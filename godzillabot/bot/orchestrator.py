@@ -184,7 +184,7 @@ class TradingOrchestrator:
                                 journal_id=journal_id,
                                 pnl_usd=action.get('pnl_usd', 0),
                                 pnl_pct=action.get('pnl_pct', 0),
-                                hold_duration_hours=0,  # calculated from position timestamps
+                                hold_duration_hours=action.get('hold_duration_hours', 0),
                             )
 
                 await asyncio.sleep(interval)
