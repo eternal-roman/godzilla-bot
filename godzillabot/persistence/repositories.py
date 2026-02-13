@@ -1,0 +1,225 @@
+"""Consolidated database repositories for trades, positions, and market data."""
+
+import logging
+from datetime import datetime
+from typing import Optional, List, Dict, Any
+from decimal import Decimal
+
+from godzillabot.core.value_objects import TradingPair, Price, Quantity, TradeId, Volume
+from godzillabot.core.entities import Trade, Position, MarketData
+from godzillabot.core.enums import TradeSide, TradeStatus, OrderType
+from .database import Database
+
+logger = logging.getLogger(__name__)
+
+
+class TradeRepository:
+    """Repository for trade persistence."""
+
+    def __init__(self, db: Database):
+        self._db = db
+
+    async def save(self, trade: Trade) -> None:
+        await self._db.execute("""
+            INSERT OR REPLACE INTO trades
+            (id, pair_base, pair_quote, side, order_type, quantity, price,
+             status, created_at, executed_at, executed_price, stop_loss, take_profit, cancel_reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            str(trade.id), trade.pair.base, trade.pair.quote,
+            trade.side.value, trade.order_type.value,
+            float(trade.quantity.value), float(trade.price.value),
+            trade.status.value, trade.created_at.isoformat(),
+            trade.executed_at.isoformat() if trade.executed_at else None,
+            float(trade.executed_price.value) if trade.executed_price else None,
+            float(trade.stop_loss.value) if trade.stop_loss else None,
+            float(trade.take_profit.value) if trade.take_profit else None,
+            trade.cancel_reason,
+        ))
+        await self._db.commit()
+
+    async def get(self, trade_id: str) -> Optional[Trade]:
+        row = await self._db.fetchone("SELECT * FROM trades WHERE id = ?", (trade_id,))
+        return self._row_to_trade(row) if row else None
+
+    async def find_by_pair(self, base: str, quote: str) -> List[Trade]:
+        rows = await self._db.fetchall(
+            "SELECT * FROM trades WHERE pair_base = ? AND pair_quote = ? ORDER BY created_at DESC",
+            (base, quote),
+        )
+        return [self._row_to_trade(r) for r in rows]
+
+    async def get_trade_history_for_asset(self, asset: str) -> List[Dict[str, Any]]:
+        """Get trade history for an asset for cost basis calculations."""
+        rows = await self._db.fetchall(
+            "SELECT * FROM trades WHERE pair_base = ? AND status = 'EXECUTED' ORDER BY created_at ASC",
+            (asset,),
+        )
+        result = []
+        for r in rows:
+            price = r['executed_price'] if r['executed_price'] else r['price']
+            qty = r['quantity']
+            result.append({
+                'id': r['id'], 'side': r['side'].lower(),
+                'amount': qty,
+                'price': price,
+                'cost': price * qty,
+                'fee': {'cost': 0}, 'timestamp': r['created_at'],
+                'pair': f"{r['pair_base']}/{r['pair_quote']}",
+            })
+        return result
+
+    def _row_to_trade(self, row) -> Trade:
+        return Trade(
+            id=TradeId(row['id']),
+            pair=TradingPair(row['pair_base'], row['pair_quote']),
+            side=TradeSide(row['side']),
+            quantity=Quantity(row['quantity']),
+            price=Price(row['price']),
+            order_type=OrderType(row['order_type']),
+            status=TradeStatus(row['status']),
+            created_at=datetime.fromisoformat(row['created_at']) if isinstance(row['created_at'], str) else row['created_at'],
+            executed_at=datetime.fromisoformat(row['executed_at']) if row['executed_at'] and isinstance(row['executed_at'], str) else row['executed_at'],
+            executed_price=Price(row['executed_price']) if row['executed_price'] else None,
+            stop_loss=Price(row['stop_loss']) if row['stop_loss'] else None,
+            take_profit=Price(row['take_profit']) if row['take_profit'] else None,
+            cancel_reason=row['cancel_reason'],
+        )
+
+
+class PositionRepository:
+    """Repository for position persistence."""
+
+    def __init__(self, db: Database):
+        self._db = db
+
+    async def save(self, position: Position) -> None:
+        await self._db.execute("""
+            INSERT OR REPLACE INTO positions
+            (asset, quantity, entry_price, is_closed, exit_price, realized_pnl,
+             stop_loss, take_profit, created_at, closed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            position.asset, float(position.quantity.value),
+            float(position.entry_price.value), position.is_closed,
+            float(position.exit_price.value) if position.exit_price else None,
+            float(position.realized_pnl.amount) if position.realized_pnl else None,
+            float(position.stop_loss.value) if position.stop_loss else None,
+            float(position.take_profit.value) if position.take_profit else None,
+            position.created_at.isoformat() if position.created_at else datetime.now().isoformat(),
+            position.closed_at.isoformat() if position.closed_at else None,
+        ))
+        await self._db.commit()
+
+    async def find_by_asset(self, asset: str) -> Optional[Position]:
+        row = await self._db.fetchone(
+            "SELECT * FROM positions WHERE asset = ? AND is_closed = 0", (asset,))
+        return self._row_to_position(row) if row else None
+
+    async def find_open_positions(self) -> List[Position]:
+        rows = await self._db.fetchall(
+            "SELECT * FROM positions WHERE is_closed = 0 ORDER BY created_at DESC")
+        return [self._row_to_position(r) for r in rows]
+
+    async def update(self, position: Position) -> None:
+        await self.save(position)
+
+    def _row_to_position(self, row) -> Position:
+        created = None
+        if row['created_at']:
+            try:
+                created = datetime.fromisoformat(row['created_at']) if isinstance(row['created_at'], str) else row['created_at']
+            except (ValueError, TypeError):
+                created = None
+
+        # sqlite3.Row doesn't have .get() -- use try/except for optional columns
+        stop_loss = None
+        take_profit = None
+        try:
+            if row['stop_loss']:
+                stop_loss = Price(row['stop_loss'])
+        except (IndexError, KeyError):
+            pass
+        try:
+            if row['take_profit']:
+                take_profit = Price(row['take_profit'])
+        except (IndexError, KeyError):
+            pass
+
+        return Position(
+            asset=row['asset'],
+            quantity=Quantity(row['quantity']),
+            entry_price=Price(row['entry_price']),
+            is_closed=bool(row['is_closed']),
+            exit_price=Price(row['exit_price']) if row['exit_price'] else None,
+            realized_pnl=None,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            created_at=created,
+        )
+
+
+class MarketDataRepository:
+    """Repository for market data persistence."""
+
+    def __init__(self, db: Database):
+        self._db = db
+
+    async def save(self, data: MarketData) -> None:
+        await self._db.execute("""
+            INSERT INTO market_data
+            (pair_base, pair_quote, bid, ask, last, volume, timestamp, high_24h, low_24h, vwap_24h)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            data.pair.base, data.pair.quote,
+            float(data.bid.value), float(data.ask.value), float(data.last.value),
+            float(data.volume.value), data.timestamp.isoformat(),
+            float(data.high_24h.value) if data.high_24h else None,
+            float(data.low_24h.value) if data.low_24h else None,
+            float(data.vwap_24h.value) if data.vwap_24h else None,
+        ))
+        await self._db.commit()
+
+    async def get_latest(self, base: str, quote: str) -> Optional[MarketData]:
+        row = await self._db.fetchone(
+            "SELECT * FROM market_data WHERE pair_base = ? AND pair_quote = ? "
+            "ORDER BY timestamp DESC LIMIT 1", (base, quote))
+        return self._row_to_market_data(row) if row else None
+
+    async def save_ohlcv(self, pair: TradingPair, timeframe: str, candles: List[List]) -> int:
+        """Save OHLCV candlestick data. Returns count saved."""
+        saved = 0
+        for candle in candles:
+            try:
+                ts, o, h, l, c, v = candle[:6]
+                ts_dt = datetime.fromtimestamp(ts / 1000) if ts > 1e10 else datetime.fromtimestamp(ts)
+                await self._db.execute("""
+                    INSERT OR REPLACE INTO ohlcv_data
+                    (pair_base, pair_quote, timeframe, timestamp, open, high, low, close, volume)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (pair.base, pair.quote, timeframe, ts_dt.isoformat(), o, h, l, c, v))
+                saved += 1
+            except Exception as e:
+                logger.debug(f"Skip OHLCV candle: {e}")
+        if saved:
+            await self._db.commit()
+        return saved
+
+    async def get_recent_ohlcv(self, base: str, quote: str, timeframe: str, limit: int = 100) -> List[Dict]:
+        rows = await self._db.fetchall(
+            "SELECT * FROM ohlcv_data WHERE pair_base = ? AND pair_quote = ? AND timeframe = ? "
+            "ORDER BY timestamp DESC LIMIT ?", (base, quote, timeframe, limit))
+        return [dict(r) for r in rows]
+
+    def _row_to_market_data(self, row) -> MarketData:
+        ts = row['timestamp']
+        if isinstance(ts, str):
+            ts = datetime.fromisoformat(ts)
+        return MarketData(
+            pair=TradingPair(row['pair_base'], row['pair_quote']),
+            bid=Price(row['bid']), ask=Price(row['ask']), last=Price(row['last']),
+            volume=Quantity(row['volume']), timestamp=ts,
+            high_24h=Price(row['high_24h']) if row['high_24h'] else None,
+            low_24h=Price(row['low_24h']) if row['low_24h'] else None,
+            vwap_24h=Price(row['vwap_24h']) if row['vwap_24h'] else None,
+        )

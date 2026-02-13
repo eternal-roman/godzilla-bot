@@ -7,8 +7,8 @@ class OrderType(Enum):
     """Order type enumeration."""
     MARKET = "MARKET"
     LIMIT = "LIMIT"
-    STOP_LOSS = "STOP_LOSS"
-    TAKE_PROFIT = "TAKE_PROFIT"
+    STOP_LOSS = "STOP-LOSS"
+    TAKE_PROFIT = "TAKE-PROFIT"
 
 
 class OrderSide(Enum):
@@ -31,16 +31,11 @@ class TradeStatus(Enum):
     FAILED = "FAILED"
 
 
-class PositionStatus(Enum):
-    """Position status enumeration."""
-    OPEN = "OPEN"
-    CLOSED = "CLOSED"
-
-
 class ExecutionStatus(Enum):
     """Trade execution status."""
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
+    PENDING = "PENDING"
     PARTIAL = "PARTIAL"
 
 
@@ -64,23 +59,3 @@ class TradingMode(Enum):
     LIVE = "live"
     DRY_RUN = "dry_run"
     BACKTEST = "backtest"
-
-
-class TradingState(Enum):
-    """Trading state enumeration."""
-    IDLE = "IDLE"
-    FETCHING_MARKET_DATA = "FETCHING_MARKET_DATA"
-    ANALYZING_MARKET = "ANALYZING_MARKET"
-    REQUESTING_AI_DECISION = "REQUESTING_AI_DECISION"
-    EVALUATING_DECISION = "EVALUATING_DECISION"
-    EXECUTING_TRADE = "EXECUTING_TRADE"
-    MONITORING_POSITIONS = "MONITORING_POSITIONS"
-    ERROR = "ERROR"
-    SHUTDOWN = "SHUTDOWN"
-
-
-class AIConfidenceLevel(Enum):
-    """AI confidence level enumeration."""
-    LOW = "LOW"
-    MEDIUM = "MEDIUM"
-    HIGH = "HIGH"

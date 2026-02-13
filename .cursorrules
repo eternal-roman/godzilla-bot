@@ -1,0 +1,114 @@
+# GodzillaBot v3.0 Cursor Rules
+
+## Architecture Overview
+
+GodzillaBot v3.0 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
+
+**File structure (24 files):**
+```
+godzillabot/
+  core/          -- entities.py, value_objects.py, enums.py (domain layer)
+  services/      -- ai_decision_engine.py, technical_analysis.py, risk_manager.py,
+                    portfolio_tracker.py, fee_calculator.py, market_data_service.py
+  exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
+  persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
+  bot/           -- orchestrator.py (main trading loop)
+  ui/            -- console_app.py (initialization and display)
+  config.py, constants.py, logging_setup.py
+main.py, config.json
+```
+
+## Documentation Consolidation Rule
+
+**CRITICAL**: Maintain only TWO essential documentation files:
+1. **README.md** - Current/future operations, setup, usage, troubleshooting
+2. **RESEARCH_AND_INTEGRATION.md** - Research, architecture decisions, integration history
+
+**FORBIDDEN**: Creating additional .md files, status documents, or analysis reports.
+
+## File Naming Convention
+
+**DEFAULT**: snake_case for all file names.
+**TEST FILES**: test_*.py format in tests/ directory.
+**EXCEPTIONS**: Follow tool conventions (requirements.txt, pyproject.toml, Dockerfile).
+
+## Core Development Principles
+
+**FOCUS**: Fix existing code, not just generate new files.
+
+**TESTING PHILOSOPHY**: NEVER just fix the tests, fix the underlying bugs. The goal of writing a test file is to uncover critical flaws in the underlying code, not to get a passing test.
+
+## Environment Variables
+
+```python
+load_dotenv()
+api_key = os.getenv('KRAKEN_API_KEY')
+secret = os.getenv('KRAKEN_SECRET_KEY')
+ai_key = os.getenv('XAI_API_KEY')
+```
+
+## Portfolio Display Format
+
+```
+CURRENT PORTFOLIO:
+PORTFOLIO VALUE: $32600.58 ($6364.18 cash)
+
+HOLDINGS BREAKDOWN:
+ |-- ADA: 15639.071936 ($14244.1606 USD @ $0.9108)
+    |-- Cost Basis: $0.9265 | Total Invested: $14490.04
+    |-- Current Value: $14244.16 | P&L: -1.7% ($-245.88) !! BELOW COST BASIS
+
+UNREALIZED P&L: $-266.62 !! AT LOSS
+```
+
+**NOTE**: Avoid unicode emoji in console output (charmap codec issues on Windows).
+
+## Cost Basis Accounting
+
+**CRITICAL**: Always use FIFO (First In, First Out) cost basis:
+1. Sort buy transactions chronologically by timestamp
+2. Apply sells to oldest purchases first (FIFO)
+3. Calculate weighted average price only on remaining holdings after FIFO allocation
+
+## Fee Calculator
+
+**CRITICAL**: Use actual Kraken fee rates with NO artificial inflation.
+- The old 2x fee_weighting bug has been fixed in v3.0
+- Round-trip taker fees at tier 0: 0.52% (0.26% entry + 0.26% exit)
+- Never add buffer percentages on top of actual fees
+
+## AI Decision Engine
+
+- Provider: xAI (Grok) via OpenAI-compatible API
+- Model: grok-3-mini (configurable in config.json)
+- Structured JSON response: action, confidence, reasoning, size, SL, TP
+- Fallback: HOLD on any AI failure (never trade when AI is unavailable)
+
+## Risk Management
+
+- ATR-based volatility-normalized position sizing
+- Maximum 2% portfolio risk per trade
+- Minimum 1.5:1 reward/risk ratio
+- Daily loss limits (5% default)
+- Cash reserve requirement (20% default)
+- All decisions pass through risk gate before execution
+
+## Kraken Integration
+
+- CCXT uses STANDARD symbols (BTC/USD, ADA/USD), NOT Kraken internal format
+- Asset mapping: XBT->BTC, XXBT->BTC, ZUSD->USD, etc.
+- Nonce management with retry logic for API conflicts
+- Balance includes all suffixes: F (flex), M, B, S (staked)
+
+## Logging Standards
+
+**COLOR TAGS**:
+- System Messages: Purple `[System]`
+- Success/Profit: Green `[Success]`
+- Errors/Losses: Red `[Error]`
+- Warnings: Yellow `[Warning]`
+- Info: Cyan `[Info]`
+- Market Data: Cyan `[Market Data]`
+- AI Decisions: Cyan `[AI]`
+- Risk Gate: Green/Yellow `[Risk]`
+- Execution: Green `[Executed]` or Red `[Execution]`

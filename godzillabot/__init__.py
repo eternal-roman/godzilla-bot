@@ -1,5 +1,3 @@
-"""GodzillaBot - Next Generation Crypto Trading Bot."""
+"""GodzillaBot - AI-powered cryptocurrency trading bot."""
 
-__version__ = "2.0.0"
-__author__ = "GodzillaBot Team"
-__email__ = "dev@godzillabot.com"
+__version__ = "3.0.0"

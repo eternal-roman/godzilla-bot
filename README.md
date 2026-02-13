@@ -1,265 +1,171 @@
-# 🦖 GodzillaBot - Next Generation Crypto Trading Bot
+# GodzillaBot v3.0 - AI-Powered Cryptocurrency Trading Bot
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-[![Type Checked: mypy](https://img.shields.io/badge/type%20checked-mypy-blue)](http://mypy-lang.org/)
-[![Test Coverage](https://img.shields.io/badge/coverage-90%25+-green.svg)]()
+AI-driven cryptocurrency trading bot using **xAI Grok** for intelligent trading decisions on the **Kraken** exchange.
 
-GodzillaBot is a complete architectural redesign of the crypto trading bot, featuring a clean domain-driven design, event-driven architecture, and comprehensive test coverage.
-
-## 🏗️ Architecture
-
-GodzillaBot follows Domain-Driven Design (DDD) principles with a hexagonal architecture:
-
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                              Console Interface                               │
-│                         Clean, Minimal, Symmetrical                          │
-└──────────────────────────────────────────────────────────────────────────────┘
-                                   │
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                             Event Bus (AsyncIO)                              │
-│                       Pub/Sub Pattern for Decoupling                         │
-└──────────────────────────────────────────────────────────────────────────────┘
-                                   │
-┌───────────────────────────┬───────────────────────────┬───────────────────────────┐
-│        Core Domain        │      Application Layer    │       Infrastructure      │
-├───────────────────────────┼───────────────────────────┼───────────────────────────┤
-│ • Entities                │ • Use Cases               │ • Exchange Adapters       │
-│ • Value Objects           │ • Commands / Queries      │ • AI Service Adapters     │
-│ • Domain Events           │ • Event Handlers          │ • Database Repositories   │
-│ • Aggregates              │ • Orchestrators           │ • Logging Services        │
-│ • Repositories            │ • Decision Engine         │ • Configuration Loader    │
-└───────────────────────────┴───────────────────────────┴───────────────────────────┘
-```
-
-## ✨ Key Features
-
-- **Clean Architecture**: Separation of concerns with clear boundaries
-- **Event-Driven**: Loose coupling through event-based communication
-- **Test-Driven**: >90% test coverage with TDD approach
-- **Type Safe**: Full type hints with mypy validation
-- **Performance**: Optimized for low-latency trading
-- **Modular**: Easy to extend and maintain
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Python 3.11 or higher
-- TA-Lib library
-- Kraken API account
-- xAI API account for Grok4
-
-### Installation
+## Quick Start
 
 ```bash
-# Clone the repository
-git clone <repository-url>
-cd GodzillaBot
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
+# 1. Install dependencies
 pip install -r requirements.txt
 
-# Install development dependencies
-pip install -r requirements-dev.txt
+# 2. Set environment variables in .env
+KRAKEN_API_KEY=your_key
+KRAKEN_SECRET_KEY=your_secret
+XAI_API_KEY=your_xai_key
 
-# Install pre-commit hooks
-pre-commit install
+# 3. Run the bot
+python main.py
 ```
 
-### Configuration
+## How It Works
 
-Create a `.env` file in the project root:
-
-```env
-# Exchange Configuration
-KRAKEN_API_KEY=your_kraken_api_key
-KRAKEN_SECRET_KEY=your_kraken_secret_key
-
-# AI Configuration
-XAI_API_KEY=your_xai_api_key
-GROK_MODEL=grok-4-0709
-
-# Application Settings
-LOG_LEVEL=INFO
-TRADING_MODE=dry_run
+```
+Fetch Market Data --> Technical Analysis --> AI Decision (Grok) --> Risk Gate --> Execute
 ```
 
-### Running the Bot
+1. **Market Data**: Fetches real-time prices and OHLCV candlesticks from Kraken via CCXT
+2. **Technical Analysis**: Computes RSI, MACD, ATR, and Donchian Channels from price data
+3. **AI Decision Engine**: Feeds indicators + portfolio context to xAI Grok, which returns a structured BUY/SELL/HOLD decision with confidence, reasoning, position size, stop loss, and take profit
+4. **Risk Management**: Validates every AI decision through 6 risk gates:
+   - Confidence threshold (>= 60%)
+   - Daily loss limit (5% of portfolio)
+   - Max open positions (5)
+   - Cash reserve requirement (20%)
+   - Reward/risk ratio (>= 1.5:1)
+   - Fee viability check
+5. **Execution**: Places market orders on Kraken, records trades, updates positions
 
-```bash
-# Run the console application
-python -m godzillabot
+## Architecture
 
-# Run with specific config
-python -m godzillabot --config config.json
+```
+godzillabot/
+  core/                          # Domain layer
+    entities.py                  # Trade, Position, MarketData
+    value_objects.py             # Price, Quantity, Money, TradingPair
+    enums.py                     # OrderSide, TradeSide, TradeStatus, etc.
 
-# Run in different modes
-python -m godzillabot --mode backtest
-python -m godzillabot --mode dry_run
-python -m godzillabot --mode live
+  services/                      # Business logic
+    ai_decision_engine.py        # xAI Grok integration, prompt builder, response parser
+    technical_analysis.py        # RSI, MACD, ATR, Donchian (numpy-based, no TA-Lib)
+    risk_manager.py              # ATR position sizing, risk gates, daily limits
+    portfolio_tracker.py         # FIFO cost basis, P&L calculation
+    fee_calculator.py            # Kraken 9-tier fee structure (accurate, no inflation)
+    market_data_service.py       # Price fetching, OHLCV caching
+
+  exchange/                      # External integrations
+    kraken_adapter.py            # CCXT-based Kraken API with nonce management
+
+  persistence/                   # Data storage
+    database.py                  # SQLite with WAL mode, auto-reconnect
+    repositories.py              # Trade, Position, MarketData repos
+
+  bot/                           # Orchestration
+    orchestrator.py              # Main trading loop (~250 lines)
+
+  ui/                            # Presentation
+    console_app.py               # App initialization, banner, shutdown
+
+  config.py                      # Settings from config.json + env vars
+  constants.py                   # Colors, display constants
+  logging_setup.py               # Logging configuration
+
+main.py                          # Entry point
+config.json                      # All configuration in one place
 ```
 
-## 🧪 Testing
+## Configuration
 
-### Running Tests
+All settings in `config.json`:
+
+```json
+{
+  "trading": {
+    "mode": "dry_run",           // "dry_run" or "live"
+    "pairs": ["ADA/USD"],        // trading pairs to analyze
+    "excluded_pairs": ["BTC/USD"], // pairs to exclude
+    "query_interval": 3600,      // seconds between cycles
+    "db_path": "data/godzillabot.db"
+  },
+  "risk": {
+    "max_position_size": 0.10,   // max 10% per position
+    "max_daily_loss": 0.05,      // 5% daily loss limit
+    "max_open_positions": 5,
+    "stop_loss_atr_multiplier": 2.0
+  },
+  "ai": {
+    "enabled": true,
+    "provider": "xai",
+    "model": "grok-3-mini",
+    "temperature": 0.2
+  }
+}
+```
+
+## Trading Modes
+
+| Mode | Behavior |
+|------|----------|
+| `dry_run` | Real market data, simulated execution (logged but no orders placed) |
+| `live` | Real market data, real order execution on Kraken |
+
+## Fee Structure
+
+Uses Kraken's actual 9-tier fee schedule with NO artificial inflation:
+
+| 30-day Volume | Maker | Taker | Round-trip |
+|--------------|-------|-------|------------|
+| $0 - $50K | 0.16% | 0.26% | 0.52% |
+| $50K - $100K | 0.14% | 0.24% | 0.48% |
+| $100K - $250K | 0.12% | 0.22% | 0.44% |
+| $10M+ | 0.00% | 0.10% | 0.20% |
+
+## Position Sizing
+
+Uses ATR-based volatility-normalized sizing:
+
+```
+position_size = risk_budget / (ATR * stop_loss_multiplier)
+```
+
+- Risk budget: 2% of portfolio per trade (configurable)
+- Higher volatility = smaller positions (risk-adjusted)
+- Capped by max position size (10% of portfolio) and available cash
+
+## Testing
 
 ```bash
 # Run all tests
-pytest
+python -m pytest tests/ -v
 
-# Run unit tests only
-pytest tests/unit
-
-# Run with coverage
-pytest --cov=godzillabot --cov-report=html
-
-# Run specific test categories
-pytest -m "not integration"  # Skip integration tests
-pytest -m performance        # Run performance tests only
+# Run specific test file
+python -m pytest tests/test_services.py -v
 ```
 
-### Test Categories
+Test coverage:
+- **test_core.py**: Value objects, entities, domain logic (32 tests)
+- **test_services.py**: Fee calculator, technical analysis, risk manager (27 tests)
+- **test_integration.py**: Database, portfolio tracking, end-to-end flows (10 tests)
 
-- **Unit Tests**: Fast, isolated tests for individual components
-- **Integration Tests**: Test component interactions and external services
-- **End-to-End Tests**: Full system tests with real scenarios
-- **Performance Tests**: Benchmark and latency tests
-- **Security Tests**: Security validation and penetration tests
+## Requirements
 
-## 📁 Project Structure
+- Python >= 3.11
+- Kraken API key with trading permissions
+- xAI API key for Grok access
+- Dependencies: ccxt, numpy, aiosqlite, openai, python-dotenv
 
-```
-GodzillaBot/
-├── core/                    # Domain Layer
-│   ├── entities/           # Core business entities
-│   ├── value_objects/      # Immutable value objects
-│   ├── events/             # Domain events
-│   ├── repositories/       # Repository interfaces
-│   └── services/           # Domain services
-├── application/            # Application Layer
-│   ├── commands/          # Command handlers
-│   ├── queries/           # Query handlers
-│   ├── use_cases/         # Business use cases
-│   ├── orchestrators/     # Process orchestrators
-│   └── services/          # Application services
-├── infrastructure/        # Infrastructure Layer
-│   ├── adapters/         # External service adapters
-│   ├── persistence/      # Data persistence
-│   ├── messaging/        # Event bus implementation
-│   └── logging/          # Logging infrastructure
-├── presentation/         # Presentation Layer
-│   ├── console/         # Console interface
-│   └── api/             # REST API (future)
-├── shared/              # Shared Kernel
-│   ├── config/         # Configuration management
-│   ├── constants/      # Application constants
-│   ├── exceptions/     # Custom exceptions
-│   └── utils/          # Utility functions
-└── tests/              # Test Suite
-    ├── unit/           # Unit tests
-    ├── integration/    # Integration tests
-    ├── e2e/           # End-to-end tests
-    └── fixtures/       # Test fixtures
-```
+## Troubleshooting
 
-## 🔧 Development
+**"Missing KRAKEN_API_KEY"**: Ensure `.env` file exists with `KRAKEN_API_KEY` and `KRAKEN_SECRET_KEY`.
 
-### Code Style
+**"AI key not set"**: Set `XAI_API_KEY` in `.env`. Bot will run in HOLD-only mode without it.
 
-The project uses:
-- **Black** for code formatting
-- **Ruff** for linting
-- **mypy** for type checking
-- **pre-commit** hooks for quality assurance
+**"Nonce error"**: Kraken API nonce conflicts are auto-retried (up to 3 attempts with backoff).
 
-### Contributing
+**Windows encoding errors**: The bot auto-configures UTF-8 on Windows. Avoid unicode emoji in console output.
 
-1. Create a feature branch
-2. Write tests first (TDD)
-3. Implement the feature
-4. Ensure all tests pass
-5. Submit a pull request
+## Security
 
-### Building Documentation
-
-```bash
-cd docs
-make html
-```
-
-## 📊 Performance
-
-### Benchmarks
-
-- Event processing: >10,000 events/second
-- Decision latency: <100ms average
-- Market data processing: <50ms
-- Trade execution: <1s end-to-end
-
-### Resource Usage
-
-- Memory: <1GB steady state
-- CPU: <50% average on 4-core system
-- Disk I/O: <100 ops/second
-- Network: <1MB/s average
-
-## 🔒 Security
-
-- API keys stored in environment variables
-- All sensitive data encrypted at rest
-- Comprehensive input validation
-- Rate limiting on all external calls
-- Audit logging for all trading operations
-
-## 📈 Monitoring
-
-The bot includes comprehensive monitoring:
-- Real-time performance metrics
-- Health check endpoints
-- Prometheus metrics export
-- Structured logging with correlation IDs
-- Error tracking and alerting
-
-## 🆘 Troubleshooting
-
-### Common Issues
-
-1. **TA-Lib Installation**
-   ```bash
-   # On Ubuntu/Debian
-   sudo apt-get install ta-lib
-   
-   # On macOS
-   brew install ta-lib
-   ```
-
-2. **Import Errors**
-   ```bash
-   # Ensure you're in the virtual environment
-   which python  # Should show venv path
-   ```
-
-3. **API Connection Issues**
-   - Check API keys in .env file
-   - Verify network connectivity
-   - Check rate limits
-
-## 📝 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## ⚠️ Disclaimer
-
-**IMPORTANT**: Cryptocurrency trading involves substantial risk of loss and is not suitable for all investors. This bot is provided as-is without any guarantees. Always test thoroughly with small amounts before using in production.
-
-## 🙏 Acknowledgments
-
-- Built on the foundation of the original crypto trading bot
-- Inspired by clean architecture principles
-- Thanks to the DDD and event-driven architecture communities
+- API keys loaded from `.env` (never committed to git)
+- `.env` is in `.gitignore`
+- Database stored locally in `data/godzillabot.db`
+- No external data sharing beyond Kraken API and xAI API
