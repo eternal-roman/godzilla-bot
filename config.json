@@ -1,10 +1,7 @@
 {
   "trading": {
     "mode": "dry_run",
-    "pairs": [
-      "ADA/USD", "SOL/USD", "DOT/USD", "AVAX/USD", "LINK/USD",
-      "ATOM/USD", "MATIC/USD", "XRP/USD", "ETH/USD", "BTC/USD"
-    ],
+    "pairs": ["BTC/USD", "ETH/USD", "ADA/USD"],
     "excluded_pairs": [],
     "intervals": ["1h", "4h"],
     "confidence_threshold": 0.65,

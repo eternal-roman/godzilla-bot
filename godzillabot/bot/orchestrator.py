@@ -70,12 +70,11 @@ class TradingOrchestrator:
             trading_config=settings.trading,
         )
 
-        # Pair scanner (uses configured pairs as watchlist)
+        # Pair scanner -- dynamically discovers pairs from exchange
         scanner_enabled = getattr(settings.trading, 'scanner_enabled', False)
         scanner_top_n = getattr(settings.trading, 'scanner_top_n', 5)
         self._scanner = PairScanner(
             exchange=exchange,
-            watchlist=settings.trading.pairs if scanner_enabled else None,
             top_n=scanner_top_n,
         ) if scanner_enabled else None
 

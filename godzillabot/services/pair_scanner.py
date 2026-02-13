@@ -1,14 +1,19 @@
-"""Dynamic pair scanner: evaluates and ranks crypto pairs by opportunity quality.
+"""Dynamic pair scanner: discovers and ranks crypto pairs by opportunity quality.
 
-Scans a configurable watchlist, computes quick indicators, and returns
-the top N pairs ranked by opportunity score. Filters out low-quality
-setups (high spread, low volume, choppy price action).
+Instead of a fixed watchlist, this scanner dynamically discovers ALL available
+USD trading pairs from the exchange, filters out garbage (stablecoins, wrapped
+tokens, low-liquidity micro-caps), evaluates each viable pair with quick
+technical indicators, and returns the top N ranked by opportunity score.
+
+Pairs are discovered fresh each scan cycle -- if Kraken adds a new token
+tomorrow, the scanner will find it automatically.
 """
 
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Any, Set
 
 from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
 from godzillabot.core.value_objects import TradingPair
@@ -20,48 +25,126 @@ from godzillabot.constants import Colors
 logger = logging.getLogger(__name__)
 
 
+# Tokens to always skip -- stablecoins, wrapped assets, leveraged tokens,
+# and tokens with known liquidity or structural problems.
+EXCLUDED_BASES = {
+    # Stablecoins (trading stablecoin/USD is pointless)
+    'USDT', 'USDC', 'DAI', 'BUSD', 'TUSD', 'USDP', 'GUSD', 'FRAX',
+    'PYUSD', 'EURT', 'UST',
+    # Wrapped / pegged assets (mirror the underlying, no independent signal)
+    'WBTC', 'WETH', 'STETH', 'CBETH', 'RETH', 'MSOL', 'JITOSOR',
+    # Leveraged / index tokens
+    'ETHW',
+}
+
+# Quote currencies we trade against (extend if needed)
+VALID_QUOTES = {'USD'}
+
+
 @dataclass
 class PairOpportunity:
     """Scored opportunity for a trading pair."""
     pair: str
-    score: float  # 0-100 overall opportunity score
-    signal: str  # 'bullish', 'bearish', 'neutral'
+    score: float           # 0-100 overall opportunity score
+    signal: str            # 'bullish', 'bearish', 'neutral'
     current_price: float
     spread_pct: float
-    volume_ratio: float  # current volume vs average
-    atr_pct: float  # ATR as % of price (volatility)
+    volume_usd_24h: float  # estimated 24h volume in USD
+    volume_ratio: float    # current volume vs average
+    atr_pct: float         # ATR as % of price (volatility)
     rsi: Optional[float] = None
     macd_signal: Optional[str] = None
     details: Dict[str, Any] = field(default_factory=dict)
 
 
 class PairScanner:
-    """Scans and ranks multiple crypto pairs for opportunity quality."""
+    """Discovers and ranks crypto pairs from the exchange dynamically."""
 
-    # Default watchlist of major Kraken pairs
-    DEFAULT_WATCHLIST = [
-        'ADA/USD', 'SOL/USD', 'DOT/USD', 'AVAX/USD', 'LINK/USD',
-        'ATOM/USD', 'MATIC/USD', 'XRP/USD', 'ETH/USD', 'BTC/USD',
-        'NEAR/USD', 'FTM/USD', 'ALGO/USD', 'MANA/USD', 'SAND/USD',
-    ]
-
-    # Minimum thresholds for quality filtering
-    MAX_SPREAD_PCT = 0.5     # reject pairs with spread > 0.5%
-    MIN_ATR_PCT = 0.5        # need at least 0.5% ATR for profitable moves
-    MIN_VOLUME_RATIO = 0.5   # at least 50% of average volume
+    # Quality thresholds
+    MAX_SPREAD_PCT = 0.5          # reject pairs with spread > 0.5%
+    MIN_ATR_PCT = 0.3             # need at least 0.3% ATR for profitable moves
+    MIN_VOLUME_USD_24H = 100_000  # minimum $100k daily volume
+    MIN_SCORE = 40                # minimum viability score
 
     def __init__(
         self,
         exchange: KrakenExchangeAdapter,
-        watchlist: Optional[List[str]] = None,
         top_n: int = 5,
+        min_volume_usd: float = 100_000,
     ):
         self._exchange = exchange
-        self._watchlist = watchlist or self.DEFAULT_WATCHLIST
         self._top_n = top_n
+        self._min_volume_usd = min_volume_usd
 
-    async def scan(self, excluded_pairs: Optional[List[str]] = None) -> List[PairOpportunity]:
-        """Scan all watchlist pairs and return top opportunities.
+        # Cache discovered pairs (refreshed each scan)
+        self._discovered_pairs: List[str] = []
+        self._last_discovery: Optional[datetime] = None
+
+    async def discover_pairs(self) -> List[str]:
+        """Discover all viable USD trading pairs from the exchange.
+
+        Queries the exchange's loaded markets, filters for USD quote pairs,
+        removes stablecoins/wrapped tokens, and returns the candidate list.
+
+        Returns:
+            List of pair symbols (e.g., ['BTC/USD', 'ETH/USD', ...]).
+        """
+        try:
+            exchange_obj = self._exchange._exchange
+            if not exchange_obj or not exchange_obj.markets:
+                logger.warning(
+                    f"{Colors.WARNING}[Scanner]{Colors.RESET} "
+                    f"Exchange markets not loaded"
+                )
+                return self._discovered_pairs
+
+            viable = []
+            for symbol, market in exchange_obj.markets.items():
+                # Must be a spot market
+                if market.get('type') != 'spot':
+                    continue
+                # Must be active
+                if not market.get('active', True):
+                    continue
+
+                quote = market.get('quote', '')
+                base = market.get('base', '')
+
+                # Must trade against USD
+                if quote not in VALID_QUOTES:
+                    continue
+                # Skip excluded bases
+                if base in EXCLUDED_BASES:
+                    continue
+                # Skip if base looks like a stablecoin variant we missed
+                if base.endswith('USD') or 'USD' in base:
+                    continue
+
+                # Use the unified symbol format
+                unified = f"{base}/{quote}"
+                viable.append(unified)
+
+            self._discovered_pairs = sorted(viable)
+            self._last_discovery = datetime.now(timezone.utc)
+
+            logger.info(
+                f"{Colors.INFO}[Scanner]{Colors.RESET} "
+                f"Discovered {len(viable)} USD trading pairs from exchange"
+            )
+            return self._discovered_pairs
+
+        except Exception as e:
+            logger.error(
+                f"{Colors.ERROR}[Scanner]{Colors.RESET} "
+                f"Pair discovery failed: {e}"
+            )
+            return self._discovered_pairs
+
+    async def scan(
+        self,
+        excluded_pairs: Optional[List[str]] = None,
+    ) -> List[PairOpportunity]:
+        """Discover pairs, evaluate them, and return top opportunities.
 
         Args:
             excluded_pairs: Pairs to skip (already holding, etc.).
@@ -69,18 +152,41 @@ class PairScanner:
         Returns:
             List of PairOpportunity sorted by score descending, top N only.
         """
+        # Step 1: Discover available pairs from the exchange
+        all_pairs = await self.discover_pairs()
         excluded = set(excluded_pairs or [])
-        candidates = [p for p in self._watchlist if p not in excluded]
+        candidates = [p for p in all_pairs if p not in excluded]
 
         if not candidates:
             return []
 
-        # Scan all pairs concurrently (with rate limiting)
+        logger.info(
+            f"{Colors.INFO}[Scanner]{Colors.RESET} "
+            f"Evaluating {len(candidates)} candidate pairs..."
+        )
+
+        # Step 2: Quick pre-filter with ticker data (fast, no OHLCV needed)
+        # Fetch tickers in batches to find pairs with sufficient volume
+        pre_filtered = await self._pre_filter_by_volume(candidates)
+
+        if not pre_filtered:
+            logger.info(
+                f"{Colors.INFO}[Scanner]{Colors.RESET} "
+                f"No pairs passed volume pre-filter"
+            )
+            return []
+
+        logger.info(
+            f"{Colors.INFO}[Scanner]{Colors.RESET} "
+            f"{len(pre_filtered)} pairs passed volume pre-filter, "
+            f"running technical analysis..."
+        )
+
+        # Step 3: Full evaluation with OHLCV + indicators on survivors
         opportunities = []
-        # Process in batches of 5 to respect rate limits
-        batch_size = 5
-        for i in range(0, len(candidates), batch_size):
-            batch = candidates[i:i + batch_size]
+        batch_size = 4
+        for i in range(0, len(pre_filtered), batch_size):
+            batch = pre_filtered[i:i + batch_size]
             tasks = [self._evaluate_pair(pair) for pair in batch]
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -90,48 +196,94 @@ class PairScanner:
                 elif result is not None:
                     opportunities.append(result)
 
-            # Small delay between batches for rate limiting
-            if i + batch_size < len(candidates):
-                await asyncio.sleep(1.0)
+            if i + batch_size < len(pre_filtered):
+                await asyncio.sleep(1.5)
 
-        # Filter out low-quality pairs
+        # Step 4: Apply quality filters
         filtered = [
             opp for opp in opportunities
             if opp.spread_pct <= self.MAX_SPREAD_PCT
             and opp.atr_pct >= self.MIN_ATR_PCT
-            and opp.volume_ratio >= self.MIN_VOLUME_RATIO
-            and opp.signal != 'neutral'
+            and opp.score >= self.MIN_SCORE
         ]
 
         # Sort by score descending
         filtered.sort(key=lambda x: x.score, reverse=True)
-
         top = filtered[:self._top_n]
 
         if top:
             logger.info(
-                f"{Colors.INFO}[Scanner]{Colors.RESET} "
-                f"Scanned {len(candidates)} pairs, "
-                f"{len(filtered)} passed filters, top {len(top)}:"
+                f"\n{Colors.INFO}[Scanner]{Colors.RESET} "
+                f"Scanned {len(candidates)} pairs -> "
+                f"{len(pre_filtered)} viable -> "
+                f"{len(filtered)} passed TA filters -> top {len(top)}:"
             )
             for opp in top:
                 logger.info(
                     f" {Colors.SUBTREE}{opp.pair}: score={opp.score:.0f}/100 "
                     f"[{opp.signal.upper()}] "
+                    f"@ ${opp.current_price:,.4f} "
                     f"spread={opp.spread_pct:.3f}% "
-                    f"vol={opp.volume_ratio:.1f}x "
+                    f"vol=${opp.volume_usd_24h:,.0f} "
                     f"atr={opp.atr_pct:.2f}%"
                 )
         else:
             logger.info(
                 f"{Colors.INFO}[Scanner]{Colors.RESET} "
-                f"Scanned {len(candidates)} pairs -- no strong opportunities found"
+                f"Scanned {len(candidates)} pairs -> "
+                f"{len(pre_filtered)} viable -> "
+                f"no strong opportunities this cycle"
             )
 
         return top
 
+    async def _pre_filter_by_volume(
+        self, candidates: List[str],
+    ) -> List[str]:
+        """Quick pre-filter: only keep pairs with minimum 24h volume.
+
+        Uses ticker data which is much cheaper than OHLCV fetches.
+        """
+        viable = []
+        batch_size = 10
+        for i in range(0, len(candidates), batch_size):
+            batch = candidates[i:i + batch_size]
+            for pair in batch:
+                try:
+                    trading_pair = TradingPair.from_symbol(pair)
+                    market_data = await self._exchange.get_market_data(trading_pair)
+
+                    price = float(market_data.last.value)
+                    bid = float(market_data.bid.value)
+                    ask = float(market_data.ask.value)
+
+                    if price <= 0 or bid <= 0 or ask <= 0:
+                        continue
+
+                    # Estimate 24h USD volume
+                    base_volume = float(market_data.volume.value)
+                    vol_usd = base_volume * price
+
+                    # Check minimum volume
+                    if vol_usd < self._min_volume_usd:
+                        continue
+
+                    # Check spread isn't absurd
+                    spread = (ask - bid) / price * 100
+                    if spread > 1.0:
+                        continue
+
+                    viable.append(pair)
+                except Exception:
+                    continue
+
+            if i + batch_size < len(candidates):
+                await asyncio.sleep(1.0)
+
+        return viable
+
     async def _evaluate_pair(self, pair: str) -> Optional[PairOpportunity]:
-        """Evaluate a single pair for opportunity quality.
+        """Evaluate a single pair with technical indicators.
 
         Args:
             pair: Trading pair symbol (e.g., 'ADA/USD').
@@ -147,11 +299,13 @@ class PairScanner:
             current_price = float(market_data.last.value)
             bid = float(market_data.bid.value)
             ask = float(market_data.ask.value)
+            base_volume = float(market_data.volume.value)
 
             if current_price <= 0:
                 return None
 
-            spread_pct = ((ask - bid) / current_price * 100) if current_price > 0 else 999
+            spread_pct = ((ask - bid) / current_price * 100)
+            volume_usd_24h = base_volume * current_price
 
             # Fetch OHLCV for quick indicators
             ohlcv = await self._exchange.fetch_ohlcv(pair, '4h', limit=60)
@@ -187,49 +341,55 @@ class PairScanner:
             if bullish == 2:
                 score += 20  # strong bullish alignment
             elif bearish == 2:
-                score += 20  # strong bearish alignment (can short or time sells)
+                score += 15  # bearish alignment (potential sell signals)
             elif bullish > bearish:
                 score += 10
             elif bearish > bullish:
-                score += 10
+                score += 5
             else:
-                score -= 10  # no alignment = bad
+                score -= 5   # mixed signals
 
             # Volume confirmation (+/- 15)
             if vol_ratio >= 2.0:
-                score += 15  # volume surge
+                score += 15  # volume surge -- something is happening
             elif vol_ratio >= 1.3:
                 score += 10  # above average
             elif vol_ratio >= 1.0:
                 score += 5
             elif vol_ratio < 0.5:
-                score -= 15  # dead volume
+                score -= 10  # dead volume
 
-            # RSI extremes bonus (+10 for oversold/overbought)
+            # RSI extremes bonus
             if rsi_val <= 30:
-                score += 10  # oversold = buy opportunity
+                score += 12  # oversold -- high-probability buy zone
             elif rsi_val >= 70:
-                score += 5   # overbought = sell opportunity
+                score += 5   # overbought -- potential sell
             elif 45 <= rsi_val <= 55:
-                score -= 5   # no-man's land
+                score -= 3   # no momentum
 
-            # MACD crossover bonus (+10)
+            # MACD crossover bonus
             if macd_result and macd_result.details.get('crossover'):
-                score += 10
+                score += 12  # fresh crossover = strong signal
 
             # Spread penalty
             if spread_pct > 0.3:
-                score -= 10
-            elif spread_pct > 0.1:
-                score -= 5
+                score -= 8
+            elif spread_pct > 0.15:
+                score -= 4
 
             # Volatility: need enough for profit but not crazy
             if 1.0 <= atr_pct <= 5.0:
-                score += 5   # sweet spot
+                score += 5   # sweet spot for swing trading
             elif atr_pct > 8.0:
-                score -= 10  # too volatile
+                score -= 8   # too volatile / risky
             elif atr_pct < 0.3:
-                score -= 10  # too tight for profit
+                score -= 8   # too tight for profit after fees
+
+            # Liquidity bonus (higher volume = more trustworthy)
+            if volume_usd_24h >= 10_000_000:
+                score += 5   # highly liquid
+            elif volume_usd_24h >= 1_000_000:
+                score += 2
 
             # Clamp to 0-100
             score = max(0.0, min(100.0, score))
@@ -248,6 +408,7 @@ class PairScanner:
                 signal=overall_signal,
                 current_price=current_price,
                 spread_pct=round(spread_pct, 4),
+                volume_usd_24h=round(volume_usd_24h, 2),
                 volume_ratio=round(vol_ratio, 2),
                 atr_pct=round(atr_pct, 2),
                 rsi=round(rsi_val, 2) if rsi_result else None,
