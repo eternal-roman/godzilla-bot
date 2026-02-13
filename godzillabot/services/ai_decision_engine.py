@@ -62,6 +62,8 @@ class MarketContext:
     session_context: Optional[SessionContext] = None
     # Sentiment data (Fear & Greed Index)
     sentiment_data: Optional[Dict[str, Any]] = None
+    # Order book imbalance (from WebSocket L2 data, >1 = buy pressure)
+    order_book_imbalance: float = 1.0
 
 
 class AIDecisionEngine:
@@ -374,6 +376,13 @@ FOREX SESSION AWARENESS (time-based edge):
                 direction = 'rising' if change > 0 else 'falling' if change < 0 else 'stable'
                 sentiment_text += f"\n  Trend: {direction} (prev: {sd['previous']:.0f})"
 
+        # -- Order book imbalance --
+        ob_text = "  No order book data available."
+        if context.order_book_imbalance != 1.0:
+            imb = context.order_book_imbalance
+            bias = "BUY pressure" if imb > 1.2 else "SELL pressure" if imb < 0.8 else "balanced"
+            ob_text = f"  Bid/Ask Imbalance: {imb:.2f}x ({bias})"
+
         prompt = f"""TRADING PAIR: {context.pair}
 CURRENT PRICE: ${context.current_price:.8f}
 
@@ -383,6 +392,9 @@ TECHNICAL INDICATORS:
 MARKET REGIME:
   Regime: {regime_text}
   Volatility (ATR/Price): {vol_text}
+
+ORDER BOOK:
+{ob_text}
 
 MARKET SENTIMENT:
 {sentiment_text}

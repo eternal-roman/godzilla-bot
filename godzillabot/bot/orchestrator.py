@@ -286,6 +286,12 @@ class TradingOrchestrator:
                                 f"Profit Factor: {snap.profit_factor:.2f}"
                             )
 
+                        # Feed win rate into risk manager for adaptive sizing
+                        if snap.total_trades >= 5:
+                            self._risk.update_win_rate(
+                                snap.win_rate, snap.total_trades,
+                            )
+
                         # Reset daily P&L
                         self._risk.reset_daily()
                         self._last_daily_reset = now
@@ -387,6 +393,16 @@ class TradingOrchestrator:
                     f"{Colors.ERROR}[Trade]{Colors.RESET} Error on {pair_symbol}: {e}"
                 )
 
+        # Update risk manager with latest performance metrics every cycle
+        try:
+            latest_metrics = await self._journal.get_latest_metrics()
+            if latest_metrics and latest_metrics.total_trades >= 5:
+                self._risk.update_win_rate(
+                    latest_metrics.win_rate, latest_metrics.total_trades,
+                )
+        except Exception:
+            pass
+
         elapsed = (datetime.now() - cycle_start).total_seconds()
         logger.info(
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
@@ -431,8 +447,9 @@ class TradingOrchestrator:
         pair = TradingPair.from_symbol(pair_symbol)
 
         # Fetch OHLCV for technical analysis (multi-timeframe)
-        ohlcv_4h = await self._market_data.fetch_ohlcv(pair_symbol, '4h', limit=100)
-        ohlcv_1h = await self._market_data.fetch_ohlcv(pair_symbol, '1h', limit=100)
+        # EMA(200) requires 210+ candles to stabilize; Kraken max per request is 720.
+        ohlcv_4h = await self._market_data.fetch_ohlcv(pair_symbol, '4h', limit=250)
+        ohlcv_1h = await self._market_data.fetch_ohlcv(pair_symbol, '1h', limit=250)
 
         # Run analysis
         if ohlcv_4h and ohlcv_1h and len(ohlcv_1h) >= 30:
@@ -550,6 +567,9 @@ class TradingOrchestrator:
         except Exception as e:
             logger.debug(f"Sentiment fetch failed: {e}")
 
+        # Get order book imbalance from WebSocket (1.0 = neutral if no data)
+        ob_imbalance = self._market_data.get_order_book_imbalance(pair_symbol)
+
         # Build AI context with full learning data + session + sentiment
         context = MarketContext(
             pair=pair_symbol,
@@ -568,11 +588,13 @@ class TradingOrchestrator:
             volatility_pct=analysis.get('volatility_pct', 0.0),
             session_context=session_ctx,
             sentiment_data=sentiment_data,
+            order_book_imbalance=ob_imbalance,
         )
 
         # Get AI decision if not already set by mean reversion
         if decision is None:
             decision = await self._ai.analyze(context)
+
 
         # Record every decision in journal (including HOLDs)
         risk_assessment_dict = None

@@ -96,7 +96,8 @@ class KrakenWebSocketFeed:
             self._reconnect_task.cancel()
         if self._ws_client:
             try:
-                await self._ws_client.stop()
+                # stop() is synchronous in python-kraken-sdk v3.x
+                self._ws_client.stop()
             except Exception:
                 pass
             self._ws_client = None
