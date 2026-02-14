@@ -163,6 +163,47 @@ Test coverage:
 
 **Windows encoding errors**: The bot auto-configures UTF-8 on Windows. Avoid unicode emoji in console output.
 
+## Recording incoming transfers (cost basis)
+
+When you **transfer funds into this Kraken account** from another (e.g. Gemini), record one cost-basis lot so FIFO and P&L stay correct.
+
+**Rule:** One transfer = one row in `trades`. Run the recording **once** per transfer (if the row already exists, skip insert).
+
+**Cost basis vs value (do not reverse):**
+
+- **Cost basis** = USD **per unit** (e.g. USD per BTC). This is the `price` and `executed_price` in the row.
+- **Quantity** = amount of asset transferred (e.g. 0.01013 BTC).
+- **Value** (total) = **cost basis × quantity** (e.g. 78,172.56 × 0.01013 = 791.89 USD). Stored only implicitly; FIFO uses `price × quantity` per row.
+
+**Table:** `trades` (same as Kraken-executed trades).
+
+**Conventions (must match `TradeRepository` and portfolio FIFO):**
+
+| Field | Value |
+|-------|--------|
+| `id` | `transfer-{ASSET}-{YYYYMMDD-HHMMSS}` (e.g. `transfer-BTC-20260212-232319`). Unique; used to avoid duplicate inserts. |
+| `pair_base` | Asset symbol **uppercase** (e.g. `BTC`, `ADA`) — matches `TradingPair` and config. |
+| `pair_quote` | `USD` |
+| `side` | `BUY` |
+| `order_type` | `MARKET` |
+| `quantity` | Amount of asset transferred (REAL), e.g. 0.01013 BTC. |
+| `price` | **Cost basis per unit** in USD (REAL), e.g. 78172.56 USD per BTC. Not total value. |
+| `status` | `EXECUTED` |
+| `created_at`, `executed_at` | Transfer timestamp in **ISO 8601** (e.g. `2026-02-12T23:23:19`). Naive datetime; use same for both. |
+| `executed_price` | Same as cost basis per unit (REAL). Total value = price × quantity. |
+| `stop_loss`, `take_profit`, `cancel_reason` | NULL |
+
+**Steps for an agent:**
+
+1. Resolve asset, **quantity** (amount transferred), **cost basis** (USD per unit), and transfer timestamp. If only total value is given: `cost_basis_per_unit = total_value_usd / quantity`.
+2. **Do not** set price = total value; set `price` = cost basis per unit. Value = cost basis × quantity.
+3. Build `trade_id = f"transfer-{asset.upper()}-{ts.strftime('%Y%m%d-%H%M%S')}"` from transfer datetime.
+4. **Check:** `SELECT id FROM trades WHERE id = ?` with `trade_id`. If a row exists, do **not** insert; exit.
+5. **Insert:** One `INSERT INTO trades (...)` with the values above. Use `load_settings()` for `db_path` (e.g. `config.json` → `settings.trading.db_path`).
+6. Source (e.g. "Gemini") is not stored in DB; document externally if needed.
+
+**Confirmation:** After insert, run `SELECT * FROM trades WHERE id = 'transfer-{ASSET}-{suffix}';` and verify: `quantity` = amount transferred, `price` = `executed_price` = cost basis per unit, and value = price × quantity.
+
 ## Security
 
 - API keys loaded from `.env` (never committed to git)
