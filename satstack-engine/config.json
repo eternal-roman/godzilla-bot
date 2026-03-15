@@ -1,0 +1,12 @@
+{
+  "exchange": "coinbase",
+  "symbol": "BTC/USDT",
+  "reference_price": 100000,
+  "base_order_usd": 50,
+  "poll_interval_seconds": 60,
+  "dry_run": true,
+  "use_mock_exchange": true,
+  "mock_price": 87000,
+  "max_orders": null,
+  "_comment_zones": "Zone weights are defined in satstack_engine/zones.py. Deeper discounts from reference_price get heavier buy weights."
+}
