@@ -74,7 +74,9 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 
 **CRITICAL**: Use actual Kraken fee rates with NO artificial inflation.
 - The old 2x fee_weighting bug has been fixed in v0.1.0
-- Round-trip taker fees at tier 0: 0.52% (0.26% entry + 0.26% exit)
+- Tier 0 rates (< $10K 30-day volume): maker 0.25%, taker 0.40%
+- Round-trip taker fees at tier 0: 0.80% (0.40% entry + 0.40% exit)
+- See fee_calculator.py KRAKEN_FEE_TIERS for all 10 tiers
 - Never add buffer percentages on top of actual fees
 
 ## AI Decision Engine

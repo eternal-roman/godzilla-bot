@@ -99,17 +99,15 @@ class PairScanner:
             List of pair symbols (e.g., ['BTC/USD', 'ETH/USD', ...]).
         """
         try:
-            # NOTE: Tight coupling -- accesses internal ccxt exchange object.
-            # TODO: Add a public get_markets() method to KrakenExchangeAdapter.
             try:
-                exchange_obj = self._exchange._exchange
-            except AttributeError:
+                markets = self._exchange.get_markets()
+            except Exception:
                 logger.warning(
                     f"{Colors.WARNING}[Scanner]{Colors.RESET} "
-                    f"Exchange adapter missing internal _exchange attribute"
+                    f"Could not load exchange markets"
                 )
                 return self._discovered_pairs
-            if not exchange_obj or not exchange_obj.markets:
+            if not markets:
                 logger.warning(
                     f"{Colors.WARNING}[Scanner]{Colors.RESET} "
                     f"Exchange markets not loaded"
@@ -117,7 +115,7 @@ class PairScanner:
                 return self._discovered_pairs
 
             viable = []
-            for symbol, market in exchange_obj.markets.items():
+            for symbol, market in markets.items():
                 # Must be a spot market
                 if market.get('type') != 'spot':
                     continue

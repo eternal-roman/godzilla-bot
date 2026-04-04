@@ -186,6 +186,9 @@ class GridStrategy:
         levels = []
         for i in range(num_levels):
             level_price = donchian_lower + (i * grid_spacing)
+            # Skip levels at exact current price to avoid immediate fills
+            if abs(level_price - current_price) < grid_spacing * 0.01:
+                continue
             side = 'buy' if level_price < current_price else 'sell'
             levels.append(GridLevel(
                 level_index=i,

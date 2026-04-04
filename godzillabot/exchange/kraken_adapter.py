@@ -58,6 +58,9 @@ class KrakenExchangeAdapter:
         self._initialized = False
         self._closed = False
         self._timeout = timeout
+        # threading.Lock (not asyncio.Lock) is intentional: CCXT calls
+        # _generate_nonce synchronously, so we need a sync-compatible lock.
+        # The critical section is sub-microsecond so event-loop blocking is negligible.
         self._nonce_lock = threading.Lock()
         self._last_nonce = 0
 
@@ -74,7 +77,12 @@ class KrakenExchangeAdapter:
                 base64.b64decode(secret, validate=True)
                 return secret
             except Exception:
-                return secret.strip()
+                logger.error(
+                    "API secret is not valid base64. Check your KRAKEN_API_SECRET."
+                )
+                raise ValueError(
+                    "Invalid Kraken API secret: not valid base64 encoding"
+                )
 
     def _generate_nonce(self) -> int:
         with self._nonce_lock:
@@ -504,6 +512,15 @@ class KrakenExchangeAdapter:
             f"[Order] Batch placed {len(results or [])} orders"
         )
         return results or []
+
+    def get_markets(self) -> Dict[str, Any]:
+        """Return the exchange's loaded market structures.
+
+        Provides public access so callers (e.g. pair_scanner) don't need to
+        reach into the private ``_exchange`` attribute.
+        """
+        self._ensure_initialized()
+        return self._exchange.markets or {}
 
     async def fetch_tickers(self, symbols: Optional[List[str]] = None) -> Dict[str, Any]:
         """Fetch tickers for multiple symbols in a single API call.

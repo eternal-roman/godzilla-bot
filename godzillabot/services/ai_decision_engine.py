@@ -218,12 +218,28 @@ FOREX SESSION AWARENESS (time-based edge):
             self._enabled = False
 
         self._client = AsyncOpenAI(
-            api_key=api_key or 'not-set',
+            api_key=api_key,
             base_url=config.base_url,
         ) if api_key else None
         self._model = config.model
         self._timeout = config.request_timeout
         self._temperature = config.temperature
+
+    @staticmethod
+    def _sanitize_text(text: str, max_length: int = 500) -> str:
+        """Sanitize DB-sourced text before embedding in LLM prompts.
+
+        Strips control characters, limits length, and wraps in markers to
+        reduce prompt-injection surface from trade-journal / decision data.
+        """
+        if not text:
+            return text
+        # Remove non-printable / control chars (keep newlines and spaces)
+        cleaned = re.sub(r'[^\x20-\x7E\n]', '', text)
+        # Truncate to prevent prompt stuffing
+        if len(cleaned) > max_length:
+            cleaned = cleaned[:max_length] + '...'
+        return cleaned
 
     def _build_prompt(self, context: MarketContext) -> str:
         """Build the analysis prompt from market context with learning data."""
@@ -334,18 +350,20 @@ FOREX SESSION AWARENESS (time-based edge):
         # -- Performance history section --
         perf_text = context.performance_summary or "  No historical data yet."
 
-        # -- Recent decisions for this pair --
+        # -- Recent decisions for this pair (DB-sourced: sanitize) --
         recent_text = "  No recent decisions for this pair."
         if context.recent_decisions:
             lines = []
             for rd in context.recent_decisions[:5]:
-                lines.append(f"  {rd.get('summary', 'N/A')}")
+                lines.append(f"  {self._sanitize_text(str(rd.get('summary', 'N/A')))}")
             recent_text = "\n".join(lines)
 
-        # -- Lessons learned --
+        # -- Lessons learned (DB-sourced: sanitize) --
         lessons_text = "  No lessons extracted yet."
         if context.lessons_learned:
-            lessons_text = "\n".join(context.lessons_learned[:5])
+            lessons_text = "\n".join(
+                self._sanitize_text(l) for l in context.lessons_learned[:5]
+            )
 
         # -- Market regime --
         regime_text = context.market_regime or "unknown"

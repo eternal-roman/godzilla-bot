@@ -103,9 +103,11 @@ class MarketDataService:
             if age > timedelta(minutes=5):
                 logger.warning(
                     f"[MarketData] Cached data for {symbol} is stale "
-                    f"(age: {age.total_seconds():.0f}s)"
+                    f"(age: {age.total_seconds():.0f}s), forcing REST refresh"
                 )
-            return cached
+                # Fall through to REST API call instead of returning stale data
+            else:
+                return cached
 
         # Fallback to REST API call
         try:

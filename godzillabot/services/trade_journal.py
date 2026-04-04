@@ -381,9 +381,9 @@ class TradeJournal:
             avg_loss_pct = sum(r['outcome_pnl_pct'] or 0 for r in losses) / loss_count
             avg_loss_usd = sum(r['outcome_pnl_usd'] or 0 for r in losses) / loss_count
 
-        # Expectancy: (win_rate * avg_win) - (loss_rate * avg_loss)
+        # Expectancy: (win_rate * avg_win) - (loss_rate * |avg_loss|)
         loss_rate = 1.0 - win_rate
-        expectancy = (win_rate * avg_win_usd) + (loss_rate * avg_loss_usd)
+        expectancy = (win_rate * avg_win_usd) - (loss_rate * abs(avg_loss_usd))
 
         # Profit factor: gross_profit / abs(gross_loss)
         gross_profit = sum(r['outcome_pnl_usd'] or 0 for r in wins)

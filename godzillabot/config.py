@@ -165,8 +165,6 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.logging.file_enabled = log_cfg.get('file_enabled', settings.logging.file_enabled)
             settings.logging.log_file = log_cfg.get('log_file', settings.logging.log_file)
 
-        except FileNotFoundError:
-            logger.info(f"Config file not found at {config_path}, using defaults")
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
             logger.error(f"Error parsing config file {config_path}: {e} — using defaults for unparsed fields")
         except Exception as e:
