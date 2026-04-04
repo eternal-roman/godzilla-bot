@@ -46,9 +46,12 @@ class PositionMonitor:
         # Trailing stop tracking: asset -> highest_price_since_entry
         self._high_watermarks: Dict[str, float] = {}
 
+        # Price cache: asset -> latest price (populated by _check_single_position,
+        # reused by the circuit breaker calculation to avoid double fetches).
+        self._last_prices: Dict[str, float] = {}
+
         # Circuit breaker state
         self._portfolio_peak: float = 0.0
-        self._circuit_breaker_active: bool = False
         self._halted: bool = False
 
     @property
@@ -87,21 +90,14 @@ class PositionMonitor:
                     if result:
                         actions.append(result)
 
-                    # Track position value for circuit breaker (WS-first)
-                    symbol = f"{pos.asset}/USD"
+                    # Track position value for circuit breaker.
+                    # Reuse the price cached by _check_single_position
+                    # to avoid a redundant API call.
                     try:
-                        price = None
-                        if self._ws_feed and self._ws_feed.connected:
-                            tick = await self._ws_feed.get_price(symbol)
-                            if tick and tick.get("last"):
-                                price = float(tick["last"])
-                        if price is None:
-                            ticker = await self._exchange.get_market_data(
-                                TradingPair.from_symbol(symbol)
-                            )
-                            price = float(ticker.last.value)
-                        qty = float(pos.quantity.value)
-                        total_position_value += price * qty
+                        cb_price = self._last_prices.get(pos.asset)
+                        if cb_price is not None:
+                            qty = float(pos.quantity.value)
+                            total_position_value += cb_price * qty
                     except Exception:
                         pass
 
@@ -149,6 +145,10 @@ class PositionMonitor:
                 logger.debug(f"Cannot fetch price for {symbol}: {e}")
                 return None
 
+        # Cache the fetched price so the circuit breaker loop can reuse it
+        # instead of making a redundant second API call.
+        self._last_prices[asset] = current_price
+
         entry_price = float(position.entry_price.value)
         qty = float(position.quantity.value)
 
@@ -191,9 +191,7 @@ class PositionMonitor:
             trail_mult = getattr(
                 self._risk_config, 'trailing_stop_atr_multiplier', 1.5
             )
-            trail_base_pct = getattr(
-                self._risk_config, 'trailing_stop_base_pct', 0.03
-            )
+            trail_base_pct = self._risk_config.trailing_stop_base_pct
             trail_distance = high_watermark * trail_base_pct * trail_mult
             trailing_sl = high_watermark - trail_distance
 
@@ -380,7 +378,6 @@ class PositionMonitor:
     def reset_circuit_breaker(self) -> None:
         """Manually reset the circuit breaker after review."""
         self._halted = False
-        self._circuit_breaker_active = False
         self._portfolio_peak = 0.0
         logger.info(
             f"{Colors.SUCCESS}[Monitor]{Colors.RESET} "

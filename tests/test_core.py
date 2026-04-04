@@ -27,7 +27,7 @@ class TestPrice:
         a = Price(10)
         b = Price(5)
         assert (a + b).value == Decimal('15')
-        assert (a - b).value == Decimal('5')
+        assert (a - b) == Decimal('5')  # __sub__ returns Decimal (not Price) to allow negative deltas
         assert (a * 2).value == Decimal('20')
         assert (a / 2).value == Decimal('5')
 

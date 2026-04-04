@@ -239,8 +239,9 @@ class TestRiskManager:
         low_vol = self.rm.assess_trade(d, 0.65, 0.01, 60000, 20000, {})
         high_vol = self.rm.assess_trade(d, 0.65, 0.05, 60000, 20000, {})
         # Higher ATR should result in smaller position
-        if low_vol.approved and high_vol.approved:
-            assert high_vol.position_size_usd <= low_vol.position_size_usd
+        assert low_vol.approved
+        assert high_vol.approved
+        assert high_vol.position_size_usd <= low_vol.position_size_usd
 
     def test_daily_loss_limit(self):
         d = self._make_decision()
@@ -346,8 +347,9 @@ class TestRiskManager:
         rm2.update_win_rate(0.70, 20)
         high_wr = rm2.assess_trade(d, 0.65, 0.02, 60000, 20000, {})
 
-        if low_wr.approved and high_wr.approved:
-            assert low_wr.position_size_usd < high_wr.position_size_usd
+        assert low_wr.approved
+        assert high_wr.approved
+        assert low_wr.position_size_usd < high_wr.position_size_usd
 
     def test_sell_always_approved(self):
         """SELL decisions should always pass risk gates (position exits)."""
@@ -757,7 +759,7 @@ class TestGridStrategyMath:
         result = self.grid.calculate_grid(
             pair='ADA/USD', current_price=100,
             donchian_upper=110, donchian_lower=90,
-            atr=2.0, investable_cash=1000,
+            atr=2.0, investable_cash=5000,
         )
         assert result is not None
         assert result.upper_bound == 110

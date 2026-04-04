@@ -11,7 +11,7 @@ from godzillabot.services.technical_analysis import compute_session_context
 def test_all_sessions():
     """Test session identification across all time windows."""
     test_cases = [
-        # (label, utc_hour, expected_primary, expected_overlap, expected_vol_bias)
+        # (label, utc_hour, minute, expected_session, expected_overlap, expected_vol_bias)
         ("Asian open", 0, 30, "asian", None, "low"),
         ("Asian mid", 4, 0, "asian", None, "low"),
         ("Asian close", 8, 0, "london", "asian_london", "high"),
@@ -25,9 +25,6 @@ def test_all_sessions():
         ("Off hours", 22, 0, "off_hours", None, "low"),
     ]
 
-    print("\nFOREX Session Context Test Results:")
-    print("=" * 90)
-
     all_passed = True
     for label, hour, minute, exp_session, exp_overlap, exp_vol in test_cases:
         t = datetime(2026, 2, 10, hour, minute, tzinfo=timezone.utc)  # Tuesday
@@ -38,24 +35,8 @@ def test_all_sessions():
         vol_ok = ctx.volatility_bias == exp_vol
         passed = session_ok and overlap_ok and vol_ok
 
-        status = "PASS" if passed else "FAIL"
         if not passed:
             all_passed = False
-
-        print(
-            f"  [{status}] {label:30s} ({hour:02d}:{minute:02d} UTC) "
-            f"-> session={ctx.primary_session:28s} "
-            f"overlap={str(ctx.overlap):20s} "
-            f"vol={ctx.volatility_bias:6s}"
-        )
-        if not session_ok:
-            print(f"         Expected session={exp_session}, got={ctx.primary_session}")
-        if not overlap_ok:
-            print(f"         Expected overlap={exp_overlap}, got={ctx.overlap}")
-        if not vol_ok:
-            print(f"         Expected vol_bias={exp_vol}, got={ctx.volatility_bias}")
-
-    print("=" * 90)
     assert all_passed, "One or more session context tests failed (see output above)"
 
 
@@ -76,8 +57,6 @@ def test_weekend():
     wed = datetime(2026, 2, 11, 12, 0, tzinfo=timezone.utc)
     ctx = compute_session_context(wed)
     assert not ctx.is_weekend, "Wednesday should not be weekend"
-
-    print("\n  [PASS] Weekend detection: Saturday, Sunday=True; Wednesday=False")
 
 
 def test_session_phases():
@@ -102,8 +81,6 @@ def test_session_phases():
     t = datetime(2026, 2, 10, 0, 30, tzinfo=timezone.utc)
     ctx = compute_session_context(t)
     assert ctx.session_phase == "open", f"Asian 00:30 should be 'open', got '{ctx.session_phase}'"
-
-    print("  [PASS] Session phase detection: open/mid/close correctly assigned")
 
 
 def test_probabilistic_notes():
@@ -140,8 +117,6 @@ def test_probabilistic_notes():
     assert any("friday" in n.lower() for n in ctx.probabilistic_notes), \
         "Friday notes should be present"
 
-    print("  [PASS] Probabilistic notes generated correctly per session/day")
-
 
 def test_expected_behavior_text():
     """Test that expected behavior text is populated for all sessions."""
@@ -159,8 +134,6 @@ def test_expected_behavior_text():
         assert ctx.expected_behavior, \
             f"Expected behavior should be populated at {hour:02d}:{minute:02d} UTC " \
             f"(session={ctx.primary_session})"
-
-    print("  [PASS] Expected behavior text populated for all sessions")
 
 
 if __name__ == '__main__':

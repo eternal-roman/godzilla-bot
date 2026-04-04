@@ -17,10 +17,7 @@ class OrderSide(Enum):
     SELL = "SELL"
 
 
-class TradeSide(Enum):
-    """Trade side enumeration."""
-    BUY = "BUY"
-    SELL = "SELL"
+TradeSide = OrderSide
 
 
 class TradeStatus(Enum):

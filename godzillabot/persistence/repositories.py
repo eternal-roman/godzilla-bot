@@ -3,9 +3,7 @@
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
-from decimal import Decimal
-
-from godzillabot.core.value_objects import TradingPair, Price, Quantity, TradeId, Volume, Money
+from godzillabot.core.value_objects import TradingPair, Price, Quantity, TradeId, Money
 from godzillabot.core.entities import Trade, Position, MarketData
 from godzillabot.core.enums import TradeSide, TradeStatus, OrderType
 from .database import Database
@@ -57,13 +55,14 @@ class TradeRepository:
         )
         result = []
         for r in rows:
-            price = r['executed_price'] if r['executed_price'] else r['price']
+            price = r['executed_price'] if r['executed_price'] is not None else r['price']
             qty = r['quantity']
             result.append({
                 'id': r['id'], 'side': r['side'].lower(),
                 'amount': qty,
                 'price': price,
                 'cost': price * qty,
+                # TODO: trades table does not store fee data; extend schema to persist fee_cost
                 'fee': {'cost': 0}, 'timestamp': r['created_at'],
                 'pair': f"{r['pair_base']}/{r['pair_quote']}",
             })
@@ -161,6 +160,7 @@ class PositionRepository:
             entry_price=Price(row['entry_price']),
             is_closed=bool(row['is_closed']),
             exit_price=Price(row['exit_price']) if row['exit_price'] else None,
+            # TODO: positions table lacks quote_currency; default to USD until multi-currency support is added
             realized_pnl=Money(row['realized_pnl'], 'USD') if row['realized_pnl'] else None,
             stop_loss=stop_loss,
             take_profit=take_profit,
@@ -201,7 +201,7 @@ class MarketDataRepository:
         for candle in candles:
             try:
                 ts, o, h, l, c, v = candle[:6]
-                ts_dt = datetime.fromtimestamp(ts / 1000, tz=timezone.utc) if ts > 1e10 else datetime.fromtimestamp(ts, tz=timezone.utc)
+                ts_dt = datetime.fromtimestamp(ts / 1000, tz=timezone.utc) if ts > 1e12 else datetime.fromtimestamp(ts, tz=timezone.utc)
                 await self._db.execute("""
                     INSERT OR REPLACE INTO ohlcv_data
                     (pair_base, pair_quote, timeframe, timestamp, open, high, low, close, volume)

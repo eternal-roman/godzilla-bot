@@ -56,6 +56,18 @@ class RiskManager:
         self._recent_win_rate: Optional[float] = None
         self._total_trades_tracked: int = 0
 
+    def update_portfolio_peak(self, value: float) -> None:
+        """Synchronize the portfolio peak from external sources (e.g. orchestrator).
+
+        This keeps the risk manager's peak in sync with the position monitor's
+        peak so that drawdown calculations are consistent.
+
+        Args:
+            value: Current portfolio value in USD.
+        """
+        if value > self._portfolio_peak:
+            self._portfolio_peak = value
+
     def update_win_rate(self, win_rate: float, total_trades: int) -> None:
         """Update win rate from journal metrics for adaptive sizing.
 
@@ -90,7 +102,7 @@ class RiskManager:
         Returns:
             RiskAssessment with approved size and levels, or rejection.
         """
-        self._current_pair = getattr(decision, 'pair', '?')
+        pair = getattr(decision, 'pair', '?')
 
         # Update portfolio peak on EVERY call (not just approved BUYs).
         # Save previous peak for _adaptive_risk_pct profit lock-in detection.
@@ -113,13 +125,15 @@ class RiskManager:
                 return self._reject(
                     f"Off-hours session (21:00-00:00 UTC): "
                     f"confidence {decision.confidence:.0%} below 80% threshold "
-                    f"for low-liquidity periods"
+                    f"for low-liquidity periods",
+                    pair=pair,
                 )
             # Block new entries on weekends unless high confidence
             if session.is_weekend and decision.confidence < 0.80:
                 return self._reject(
                     f"Weekend trading: confidence {decision.confidence:.0%} below "
-                    f"80% threshold (reduced volume, wider spreads)"
+                    f"80% threshold (reduced volume, wider spreads)",
+                    pair=pair,
                 )
 
         # NOTE: Peak was already updated at the top of assess_trade.
@@ -127,20 +141,22 @@ class RiskManager:
 
         # -- Gate 1: Confidence threshold --
         if decision.confidence < 0.6:
-            return self._reject(f"Confidence too low: {decision.confidence:.0%} < 60%")
+            return self._reject(f"Confidence too low: {decision.confidence:.0%} < 60%", pair=pair)
 
         # -- Gate 2: Daily loss limit --
         if self._daily_pnl < -(portfolio_value * self._config.max_daily_loss_pct):
             return self._reject(
                 f"Daily loss limit reached: ${self._daily_pnl:,.2f} "
-                f"(limit: ${portfolio_value * self._config.max_daily_loss_pct:,.2f})"
+                f"(limit: ${portfolio_value * self._config.max_daily_loss_pct:,.2f})",
+                pair=pair,
             )
 
         # -- Gate 3: Max open positions --
         if decision.action == 'BUY' and len(current_positions) >= self._config.max_open_positions:
             return self._reject(
                 f"Max positions reached: {len(current_positions)}"
-                f"/{self._config.max_open_positions}"
+                f"/{self._config.max_open_positions}",
+                pair=pair,
             )
 
         # -- Gate 4: Cash reserve --
@@ -150,7 +166,8 @@ class RiskManager:
         if decision.action == 'BUY' and investable_cash <= 0:
             return self._reject(
                 f"Insufficient cash after reserve: ${cash_available:,.2f} "
-                f"(reserve: ${min_cash:,.2f})"
+                f"(reserve: ${min_cash:,.2f})",
+                pair=pair,
             )
 
         # -- Gate 5: Portfolio drawdown circuit breaker --
@@ -162,7 +179,8 @@ class RiskManager:
             if decision.action == 'BUY' and drawdown >= emergency_pct * 0.8:
                 return self._reject(
                     f"Near drawdown limit: {drawdown:.1%} "
-                    f"(threshold: {emergency_pct:.0%}). No new positions."
+                    f"(threshold: {emergency_pct:.0%}). No new positions.",
+                    pair=pair,
                 )
 
         # -- Position sizing --
@@ -191,7 +209,7 @@ class RiskManager:
         rr_ratio = (reward_usd / risk_usd) if risk_usd > 0 else 0
 
         if decision.action == 'BUY' and rr_ratio < 1.5:
-            return self._reject(f"R:R ratio too low: {rr_ratio:.1f} < 1.5")
+            return self._reject(f"R:R ratio too low: {rr_ratio:.1f} < 1.5", pair=pair)
 
         # -- Gate 7: Fee viability (maker entry, taker exit for SL/TP) --
         fees = calculate_fees(
@@ -201,7 +219,8 @@ class RiskManager:
         if float(fees.break_even_pct) > take_profit_pct * 100 * 0.3:
             return self._reject(
                 f"Fees eat too much of profit: break-even {float(fees.break_even_pct):.2f}% "
-                f"vs target {take_profit_pct * 100:.2f}%"
+                f"vs target {take_profit_pct * 100:.2f}%",
+                pair=pair,
             )
 
         # -- Gate 8: Win-rate adjusted sizing (reduce if losing) --
@@ -284,7 +303,8 @@ class RiskManager:
             size_usd = qty * current_price
         else:
             # Fallback: use AI's suggested size scaled by confidence
-            size_usd = investable_cash * decision.suggested_size_pct * decision.confidence
+            suggested = decision.suggested_size_pct if decision.suggested_size_pct is not None else 0.1
+            size_usd = investable_cash * suggested * decision.confidence
 
         # Cap by max position size
         max_size = portfolio_value * self._config.max_position_pct
@@ -420,8 +440,7 @@ class RiskManager:
         """Reset daily P&L counter (call at start of each trading day)."""
         self._daily_pnl = 0.0
 
-    def _reject(self, reason: str) -> RiskAssessment:
-        pair = getattr(self, '_current_pair', '?')
+    def _reject(self, reason: str, pair: str = '?') -> RiskAssessment:
         logger.info(f"{Colors.WARNING}[Risk]{Colors.RESET} REJECTED [{pair}]: {reason}")
         return RiskAssessment(
             approved=False, position_size_usd=0, position_size_qty=0,

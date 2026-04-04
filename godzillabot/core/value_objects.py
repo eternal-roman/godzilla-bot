@@ -53,8 +53,8 @@ class Price:
     def __add__(self, other: 'Price') -> 'Price':
         return Price(self.value + other.value)
 
-    def __sub__(self, other: 'Price') -> 'Price':
-        return Price(self.value - other.value)
+    def __sub__(self, other: 'Price') -> Decimal:
+        return self.value - other.value
 
     def __mul__(self, other: Union[int, float, Decimal]) -> 'Price':
         return Price(self.value * Decimal(str(other)))
@@ -108,8 +108,8 @@ class Quantity:
     def __add__(self, other: 'Quantity') -> 'Quantity':
         return Quantity(self.value + other.value)
 
-    def __sub__(self, other: 'Quantity') -> 'Quantity':
-        return Quantity(self.value - other.value)
+    def __sub__(self, other: 'Quantity') -> Decimal:
+        return self.value - other.value
 
     def __mul__(self, other: Union[int, float, Decimal]) -> 'Quantity':
         return Quantity(self.value * Decimal(str(other)))
@@ -158,7 +158,8 @@ class Money:
         object.__setattr__(self, 'currency', currency.upper())
 
     def __str__(self) -> str:
-        formatted = f"{self.amount:,.2f}"
+        quantized = self.amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        formatted = f"{quantized:,}"
         if self.currency == "USD":
             return f"${formatted}"
         return f"{formatted} {self.currency}"
@@ -227,6 +228,8 @@ class Percentage:
 
     value: Decimal
 
+    allow_extended_range: bool = False
+
     def __init__(self, value: Union[str, int, float, Decimal], allow_extended_range: bool = False) -> None:
         decimal_value = Decimal(str(value))
         if not allow_extended_range and not (0 <= decimal_value <= 100):
@@ -234,9 +237,14 @@ class Percentage:
         elif allow_extended_range and (decimal_value < -1000 or decimal_value > 10000):
             raise InvalidValueError("Percentage must be between -1000% and +10000%")
         object.__setattr__(self, 'value', decimal_value)
+        object.__setattr__(self, 'allow_extended_range', allow_extended_range)
 
     @classmethod
     def from_decimal(cls, decimal: Union[float, Decimal]) -> 'Percentage':
+        """Convert a fractional decimal to a Percentage.
+
+        The input is expected in fractional form, e.g. 0.05 becomes 5%.
+        """
         return cls(Decimal(str(decimal)) * 100)
 
     def to_decimal(self) -> Decimal:
@@ -310,7 +318,7 @@ class ConfidenceScore:
         return self.value * 100
 
     def __str__(self) -> str:
-        return f"{self.to_percentage():.1f}%"
+        return f"{str(self.to_percentage().quantize(Decimal('0.1'), rounding=ROUND_HALF_UP))}%"
 
     def __repr__(self) -> str:
         return f"ConfidenceScore({self.value})"

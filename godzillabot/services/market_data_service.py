@@ -68,26 +68,44 @@ class MarketDataService:
             tick = await self._ws_feed.get_price(symbol)
             if tick:
                 try:
-                    pair = TradingPair.from_symbol(symbol)
-                    md = MarketData(
-                        pair=pair,
-                        timestamp=datetime.now(timezone.utc),
-                        bid=Price(float(tick.get("bid", 0))),
-                        ask=Price(float(tick.get("ask", 0))),
-                        last=Price(float(tick.get("last", 0))),
-                        volume=Quantity(float(tick.get("volume", 0))),
-                        high_24h=Price(float(tick.get("high", 0))),
-                        low_24h=Price(float(tick.get("low", 0))),
-                        vwap_24h=Price(float(tick.get("vwap", 0))),
-                    )
-                    self._price_cache[symbol] = md
-                    return md
+                    bid = float(tick.get("bid", 0))
+                    ask = float(tick.get("ask", 0))
+                    last = float(tick.get("last", 0))
+                    # Validate that key prices are positive before using
+                    if bid <= 0 or ask <= 0 or last <= 0:
+                        logger.warning(
+                            f"[MarketData] Skipping WS tick for {symbol}: "
+                            f"invalid prices (bid={bid}, ask={ask}, last={last})"
+                        )
+                        # Fall through to REST cache / API below
+                    else:
+                        pair = TradingPair.from_symbol(symbol)
+                        md = MarketData(
+                            pair=pair,
+                            timestamp=datetime.now(timezone.utc),
+                            bid=Price(bid),
+                            ask=Price(ask),
+                            last=Price(last),
+                            volume=Quantity(float(tick.get("volume", 0))),
+                            high_24h=Price(float(tick.get("high", 0))),
+                            low_24h=Price(float(tick.get("low", 0))),
+                            vwap_24h=Price(float(tick.get("vwap", 0))),
+                        )
+                        self._price_cache[symbol] = md
+                        return md
                 except Exception as e:
                     logger.debug(f"WS price parse error for {symbol}: {e}")
 
-        # Fallback to REST cache
+        # Fallback to REST cache (with staleness check)
         if symbol in self._price_cache:
-            return self._price_cache[symbol]
+            cached = self._price_cache[symbol]
+            age = datetime.now(timezone.utc) - cached.timestamp
+            if age > timedelta(minutes=5):
+                logger.warning(
+                    f"[MarketData] Cached data for {symbol} is stale "
+                    f"(age: {age.total_seconds():.0f}s)"
+                )
+            return cached
 
         # Fallback to REST API call
         try:
@@ -185,9 +203,12 @@ class MarketDataService:
         try:
             candles = await self._exchange.fetch_ohlcv(pair, timeframe, limit=limit)
             if candles:
+                # Move to end on access (LRU behavior: delete and re-insert)
+                if cache_key in self._ohlcv_cache:
+                    del self._ohlcv_cache[cache_key]
                 self._ohlcv_cache[cache_key] = candles
-                # Evict oldest entries if cache is too large
-                if len(self._ohlcv_cache) > self._MAX_OHLCV_CACHE_ENTRIES:
+                # Evict least-recently-used entries if cache is too large
+                while len(self._ohlcv_cache) > self._MAX_OHLCV_CACHE_ENTRIES:
                     oldest_key = next(iter(self._ohlcv_cache))
                     del self._ohlcv_cache[oldest_key]
 
@@ -203,6 +224,9 @@ class MarketDataService:
             logger.warning(f"Failed to fetch OHLCV for {pair} ({timeframe}): {e}")
             cached = self._ohlcv_cache.get(cache_key, [])
             if cached:
+                # Move to end on access (LRU behavior)
+                del self._ohlcv_cache[cache_key]
+                self._ohlcv_cache[cache_key] = cached
                 logger.info(f"Using cached OHLCV for {pair} ({len(cached)} candles)")
             return cached
 

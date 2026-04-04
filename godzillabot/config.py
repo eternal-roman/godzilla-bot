@@ -43,6 +43,7 @@ class RiskConfig:
     risk_per_trade_pct: float = 0.02  # risk 2% per trade
     trailing_stop_enabled: bool = True
     trailing_stop_atr_multiplier: float = 1.5
+    trailing_stop_base_pct: float = 0.03  # base trailing stop distance as fraction of price
     emergency_drawdown_pct: float = 0.10  # 10% circuit breaker
 
 
@@ -173,6 +174,8 @@ def load_settings(config_path: str = "config.json") -> Settings:
 
     # -- Validate loaded settings --
     def _clamp(val, lo, hi, name):
+        if val is None:
+            return lo
         if val < lo or val > hi:
             logger.warning(f"Config '{name}' = {val} out of range [{lo}, {hi}], clamping")
             return max(lo, min(hi, val))

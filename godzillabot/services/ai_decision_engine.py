@@ -11,6 +11,7 @@ suggested position size, stop loss, and take profit levels.
 import json
 import logging
 import os
+import re
 import asyncio
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional
@@ -501,7 +502,8 @@ Based on ALL the above data -- especially the current FOREX session context, sen
                 timeout=self._timeout,
             )
 
-            raw = response.choices[0].message.content.strip()
+            content = response.choices[0].message.content or ''
+            raw = content.strip()
             data = self._parse_json_response(raw)
 
             decision = self._build_decision(data, context.pair)
@@ -607,7 +609,8 @@ Provide your final decision as JSON."""
                 timeout=self._timeout,
             )
 
-            raw = response.choices[0].message.content.strip()
+            content = response.choices[0].message.content or ''
+            raw = content.strip()
             data = self._parse_json_response(raw)
             decision = self._build_decision(data, context.pair)
 
@@ -651,12 +654,13 @@ Provide your final decision as JSON."""
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                temperature=self._temperature + 0.1,  # slightly higher for diverse opinions
+                temperature=min(self._temperature + 0.1, 2.0),  # slightly higher for diverse opinions, clamped to API max
                 max_tokens=max_tokens,
             ),
             timeout=self._timeout,
         )
-        return response.choices[0].message.content.strip()
+        content = response.choices[0].message.content or ''
+        return content.strip()
 
     def _parse_json_response(self, raw: str) -> dict:
         """Parse a JSON response, handling markdown code fences.
@@ -667,9 +671,9 @@ Provide your final decision as JSON."""
         Returns:
             Parsed dict from the JSON response.
         """
-        if raw.startswith('```'):
-            raw = raw.split('\n', 1)[1] if '\n' in raw else raw[3:]
-            raw = raw.rsplit('```', 1)[0]
+        # Strip code fences (handles ```json, ```JSON, trailing spaces, etc.)
+        raw = re.sub(r'^```\w*\s*\n?', '', raw)
+        raw = re.sub(r'\n?```\s*$', '', raw)
         raw = raw.strip()
         return json.loads(raw)
 
@@ -689,8 +693,8 @@ Provide your final decision as JSON."""
             reasoning=data.get('reasoning', 'No reasoning provided'),
             pair=pair,
             suggested_size_pct=max(0.0, min(1.0, float(data.get('suggested_size_pct', 0.0)))),
-            stop_loss_pct=max(0.01, min(0.20, float(data['stop_loss_pct']))) if data.get('stop_loss_pct') is not None else None,
-            take_profit_pct=max(0.02, min(0.50, float(data['take_profit_pct']))) if data.get('take_profit_pct') is not None else None,
+            stop_loss_pct=self._safe_float_clamp(data.get('stop_loss_pct'), 0.01, 0.20),
+            take_profit_pct=self._safe_float_clamp(data.get('take_profit_pct'), 0.02, 0.50),
             urgency=data.get('urgency', 'normal'),
             risk_score=max(0.0, min(1.0, float(data.get('risk_score', 0.5)))),
         )
@@ -702,6 +706,16 @@ Provide your final decision as JSON."""
             decision.reasoning = f"Invalid action '{data.get('action')}' returned by AI"
 
         return decision
+
+    @staticmethod
+    def _safe_float_clamp(value: Any, low: float, high: float) -> Optional[float]:
+        """Convert value to float and clamp, returning None on failure."""
+        if value is None:
+            return None
+        try:
+            return max(low, min(high, float(value)))
+        except (ValueError, TypeError):
+            return None
 
     def _safe_hold(self, pair: str, reason: str) -> AIDecision:
         """Return a safe HOLD decision when AI fails."""

@@ -89,8 +89,11 @@ class PortfolioTracker:
                 continue
 
             # Use actual exchange balance if available (more accurate than DB)
-            actual_qty = balances.get(asset, float(pos.quantity.value))
-            if actual_qty <= 0:
+            if asset in balances:
+                actual_qty = balances[asset]
+            else:
+                actual_qty = float(pos.quantity.value)
+            if actual_qty is None or actual_qty <= 0:
                 continue
 
             # Calculate cost basis from trade history (FIFO)
@@ -98,7 +101,10 @@ class PortfolioTracker:
 
             current_value = actual_qty * current_price
             pnl_usd = current_value - cost_basis['total_cost']
-            pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100) if cost_basis['total_cost'] > 0 else 0
+            if cost_basis['total_cost'] == 0:
+                pnl_pct = 0.0  # Avoid misleading PnL when cost basis is unknown
+            else:
+                pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100)
 
             positions_detail.append(PositionDetail(
                 asset=asset,
@@ -130,7 +136,10 @@ class PortfolioTracker:
             cost_basis = await self._calculate_fifo_cost_basis(asset, qty)
             current_value = qty * current_price
             pnl_usd = current_value - cost_basis['total_cost']
-            pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100) if cost_basis['total_cost'] > 0 else 0
+            if cost_basis['total_cost'] == 0:
+                pnl_pct = 0.0  # Avoid misleading PnL when cost basis is unknown
+            else:
+                pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100)
 
             positions_detail.append(PositionDetail(
                 asset=asset,

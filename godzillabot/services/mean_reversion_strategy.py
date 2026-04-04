@@ -30,8 +30,8 @@ class MeanReversionSignal:
     action: str           # 'BUY', 'SELL', 'HOLD'
     confidence: float     # 0.0 - 1.0
     entry_price: float    # suggested entry price
-    stop_loss_price: float
-    take_profit_price: float  # Bollinger middle band
+    stop_loss_price: Optional[float]
+    take_profit_price: Optional[float]  # Bollinger middle band
     reasoning: str
     position_size_multiplier: float = 0.5  # 50% of normal size
 
@@ -108,6 +108,26 @@ class MeanReversionStrategy:
         met_count = sum(conditions_met)
 
         if all_conditions:
+            # Validate that take profit is above entry (bb_middle > current_price)
+            if bb_middle <= current_price:
+                reasoning = (
+                    f"Mean reversion: all conditions met but BB middle "
+                    f"(${bb_middle:,.4f}) <= current price (${current_price:,.4f}), "
+                    f"no upside to capture. Skipping."
+                )
+                logger.info(
+                    f"{Colors.WARNING}[MeanReversion]{Colors.RESET} "
+                    f"Skipping BUY: BB middle <= current price"
+                )
+                return MeanReversionSignal(
+                    action='HOLD',
+                    confidence=0.0,
+                    entry_price=current_price,
+                    stop_loss_price=None,
+                    take_profit_price=None,
+                    reasoning=reasoning,
+                )
+
             # Calculate entry/exit levels
             stop_loss_price = current_price * (1 - self.STOP_LOSS_PCT)
             take_profit_price = bb_middle
@@ -154,8 +174,8 @@ class MeanReversionStrategy:
                 action='HOLD',
                 confidence=0.0,
                 entry_price=current_price,
-                stop_loss_price=0,
-                take_profit_price=0,
+                stop_loss_price=None,
+                take_profit_price=None,
                 reasoning=reasoning,
             )
 
@@ -195,8 +215,8 @@ class MeanReversionStrategy:
                     reasoning=reasoning,
                 )
 
-        # Take profit check
-        if current_price >= bb_middle:
+        # Take profit check (use > to avoid immediate exit when bb_middle == current_price)
+        if current_price > bb_middle:
             overshoot_pct = (current_price - bb_middle) / bb_middle * 100
             reasoning = (
                 f"MEAN REVERSION EXIT: Price ${current_price:,.4f} reached "
@@ -214,7 +234,7 @@ class MeanReversionStrategy:
                 action='SELL',
                 confidence=0.80,
                 entry_price=current_price,
-                stop_loss_price=0,
+                stop_loss_price=None,
                 take_profit_price=bb_middle,
                 reasoning=reasoning,
             )
@@ -223,7 +243,7 @@ class MeanReversionStrategy:
             action='HOLD',
             confidence=0.0,
             entry_price=current_price,
-            stop_loss_price=0,
+            stop_loss_price=None,
             take_profit_price=bb_middle,
             reasoning=f"Mean reversion: holding, price ${current_price:,.4f} "
                       f"below BB middle ${bb_middle:,.4f}",

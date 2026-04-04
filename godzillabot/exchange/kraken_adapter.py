@@ -12,9 +12,8 @@ from contextlib import asynccontextmanager
 
 import ccxt.async_support as ccxt
 
-from godzillabot.core.value_objects import TradingPair, Price, Quantity, Money, Volume
+from godzillabot.core.value_objects import TradingPair, Price, Quantity
 from godzillabot.core.entities import MarketData
-from godzillabot.constants import Colors
 
 logger = logging.getLogger(__name__)
 
@@ -107,18 +106,17 @@ class KrakenExchangeAdapter:
             # Verify auth with balance fetch
             try:
                 await asyncio.wait_for(self._exchange.fetch_balance(), timeout=self._timeout)
-                logger.info(f"{Colors.SUCCESS}[Exchange]{Colors.RESET} Kraken initialized (authenticated)")
+                logger.info("[Exchange] Kraken initialized (authenticated)")
             except Exception as auth_err:
                 if require_auth:
                     raise
                 logger.warning(
-                    f"{Colors.WARNING}[Exchange]{Colors.RESET} "
-                    f"Auth failed ({auth_err}). Public endpoints only."
+                    f"[Exchange] Auth failed ({auth_err}). Public endpoints only."
                 )
 
             self._initialized = True
         except Exception as e:
-            logger.error(f"{Colors.ERROR}[Exchange]{Colors.RESET} Failed to initialize: {e}")
+            logger.error(f"[Exchange] Failed to initialize: {e}")
             await self._cleanup()
             raise
 
@@ -156,11 +154,22 @@ class KrakenExchangeAdapter:
                     self._exchange.fetch_balance(), timeout=self._timeout
                 )
                 result = {}
+                # Kraken suffixes: '' = spot, 'S' = staked, 'M' = margin,
+                # 'F' = funding, 'B' = bonus.  We keep each category
+                # under a distinct key so balances are never silently merged.
+                _SUFFIX_KEY = {
+                    '': None,       # spot balance uses bare asset name
+                    'S': 'staked',
+                    'M': 'margin',
+                    'F': 'funding',
+                    'B': 'bonus',
+                }
                 for asset, amount in balances.get('total', {}).items():
                     if isinstance(amount, (int, float)) and amount > 0:
                         base, suffix = KrakenAssetMapper.parse_balance_asset(asset)
-                        if suffix in ('', 'F', 'M', 'B', 'S'):
-                            asset_key = f"{base}.STAKED" if suffix == 'S' else base
+                        if suffix in _SUFFIX_KEY:
+                            suffix_label = _SUFFIX_KEY[suffix]
+                            asset_key = f"{base}.{suffix_label}" if suffix_label else base
                             result[asset_key] = result.get(asset_key, 0.0) + float(amount)
                 if currency:
                     return {currency: result.get(currency, 0.0)}
@@ -190,10 +199,15 @@ class KrakenExchangeAdapter:
             except (TypeError, ValueError):
                 pass
         last = float(ticker['last'])
+        vol = ticker.get('baseVolume')
+        if vol is None:
+            vol = ticker.get('volume')
+        if vol is None:
+            vol = 0
         return MarketData(
             pair=pair, timestamp=ts,
             bid=Price(ticker['bid']), ask=Price(ticker['ask']), last=Price(last),
-            volume=Quantity(ticker.get('baseVolume') or ticker.get('volume') or 0),
+            volume=Quantity(vol),
             high_24h=Price(ticker.get('high') or last),
             low_24h=Price(ticker.get('low') or last),
             vwap_24h=Price(ticker.get('vwap') or last),
@@ -214,8 +228,7 @@ class KrakenExchangeAdapter:
             timeout=self._timeout,
         )
         logger.info(
-            f"{Colors.SUCCESS}[Order]{Colors.RESET} "
-            f"{type} {side} {amount} {symbol} | id={order.get('id')}"
+            f"[Order] {type} {side} {amount} {symbol} | id={order.get('id')}"
         )
         return order
 
@@ -279,8 +292,7 @@ class KrakenExchangeAdapter:
         if not order_id:
             # Order was rejected immediately (e.g., post-only crossed spread)
             logger.warning(
-                f"{Colors.WARNING}[Order]{Colors.RESET} "
-                f"Limit order rejected (no id), likely post-only cross"
+                "[Order] Limit order rejected (no id), likely post-only cross"
             )
             if fallback_to_market:
                 market_order = await self.create_order(
@@ -292,22 +304,22 @@ class KrakenExchangeAdapter:
             order['status'] = order.get('status', 'canceled')
             return order
 
-        elapsed = 0.0
-        while elapsed < timeout_sec:
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
             await asyncio.sleep(poll_interval)
-            elapsed += poll_interval
             try:
                 status = await self.fetch_order(order_id, symbol)
                 filled = status.get('filled', 0) or 0
-                remaining = status.get('remaining', amount) or 0
+                remaining = status.get('remaining')
+                if remaining is None:
+                    remaining = amount
                 order_status = status.get('status', 'open')
 
                 if order_status == 'closed':
                     # Fully filled
                     status['order_type'] = 'limit'
                     logger.info(
-                        f"{Colors.SUCCESS}[Order]{Colors.RESET} "
-                        f"Limit filled: {filled} {symbol} @ avg {status.get('average', price)}"
+                        f"[Order] Limit filled: {filled} {symbol} @ avg {status.get('average', price)}"
                     )
                     return status
 
@@ -328,8 +340,7 @@ class KrakenExchangeAdapter:
             if final_status.get('status') == 'open' and remaining > 0:
                 await self.cancel_order(order_id, symbol)
                 logger.info(
-                    f"{Colors.WARNING}[Order]{Colors.RESET} "
-                    f"Limit timeout: filled {filled}/{amount}, cancelled remainder"
+                    f"[Order] Limit timeout: filled {filled}/{amount}, cancelled remainder"
                 )
 
             result = {
@@ -370,15 +381,14 @@ class KrakenExchangeAdapter:
                     'market_filled': market_filled,
                 }
                 logger.info(
-                    f"{Colors.SUCCESS}[Order]{Colors.RESET} "
-                    f"Market fallback: {market_filled} {symbol} filled, "
+                    f"[Order] Market fallback: {market_filled} {symbol} filled, "
                     f"blended avg ${blended_avg:,.4f}"
                 )
 
             return result
 
         except Exception as e:
-            logger.error(f"{Colors.ERROR}[Order]{Colors.RESET} Timeout cleanup error: {e}")
+            logger.error(f"[Order] Timeout cleanup error: {e}")
             return {
                 'id': order_id, 'filled': 0, 'remaining': amount,
                 'average': price, 'status': 'error', 'order_type': 'limit',
@@ -420,8 +430,7 @@ class KrakenExchangeAdapter:
             timeout=self._timeout,
         )
         logger.info(
-            f"{Colors.WARNING}[Order]{Colors.RESET} "
-            f"Cancelled order {order_id}"
+            f"[Order] Cancelled order {order_id}"
         )
         return result
 
@@ -492,8 +501,7 @@ class KrakenExchangeAdapter:
             timeout=self._timeout * 2,
         )
         logger.info(
-            f"{Colors.SUCCESS}[Order]{Colors.RESET} "
-            f"Batch placed {len(results or [])} orders"
+            f"[Order] Batch placed {len(results or [])} orders"
         )
         return results or []
 
@@ -516,8 +524,7 @@ class KrakenExchangeAdapter:
             return tickers or {}
         except Exception as e:
             logger.error(
-                f"{Colors.ERROR}[Exchange]{Colors.RESET} "
-                f"fetch_tickers failed: {e}"
+                f"[Exchange] fetch_tickers failed: {e}"
             )
             return {}
 

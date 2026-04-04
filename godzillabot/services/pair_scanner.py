@@ -84,7 +84,6 @@ class PairScanner:
 
         # Cache discovered pairs (refreshed each scan)
         self._discovered_pairs: List[str] = []
-        self._last_discovery: Optional[datetime] = None
 
         # Ticker cache: populated by _pre_filter_by_volume(), consumed by
         # _evaluate_pair() to avoid redundant per-pair ticker API calls.
@@ -100,7 +99,16 @@ class PairScanner:
             List of pair symbols (e.g., ['BTC/USD', 'ETH/USD', ...]).
         """
         try:
-            exchange_obj = self._exchange._exchange
+            # NOTE: Tight coupling -- accesses internal ccxt exchange object.
+            # TODO: Add a public get_markets() method to KrakenExchangeAdapter.
+            try:
+                exchange_obj = self._exchange._exchange
+            except AttributeError:
+                logger.warning(
+                    f"{Colors.WARNING}[Scanner]{Colors.RESET} "
+                    f"Exchange adapter missing internal _exchange attribute"
+                )
+                return self._discovered_pairs
             if not exchange_obj or not exchange_obj.markets:
                 logger.warning(
                     f"{Colors.WARNING}[Scanner]{Colors.RESET} "
@@ -127,7 +135,7 @@ class PairScanner:
                 if base in EXCLUDED_BASES:
                     continue
                 # Skip if base looks like a stablecoin variant we missed
-                if base.endswith('USD') or 'USD' in base:
+                if 'USD' in base:
                     continue
 
                 # Use the unified symbol format
@@ -135,7 +143,6 @@ class PairScanner:
                 viable.append(unified)
 
             self._discovered_pairs = sorted(viable)
-            self._last_discovery = datetime.now(timezone.utc)
 
             logger.info(
                 f"{Colors.INFO}[Scanner]{Colors.RESET} "

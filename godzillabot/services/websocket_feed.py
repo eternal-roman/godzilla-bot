@@ -115,6 +115,7 @@ class KrakenWebSocketFeed:
         Silently ignores heartbeat and pong messages.
         """
         if not isinstance(message, dict):
+            logger.debug(f"Dropping non-dict WebSocket message: {type(message).__name__}")
             return
 
         # Ignore heartbeat/pong
@@ -171,19 +172,24 @@ class KrakenWebSocketFeed:
             updates = update.get(side, [])
             if not updates:
                 continue
-            levels = {lvl["price"]: lvl for lvl in existing.get(side, [])}
-            for lvl in updates:
-                price = lvl["price"]
-                if lvl.get("qty", 0) == 0:
-                    levels.pop(price, None)
-                else:
-                    levels[price] = lvl
-            # Sort: bids descending, asks ascending
-            reverse = (side == "bids")
-            sorted_levels = sorted(
-                levels.values(), key=lambda x: x["price"], reverse=reverse
-            )
-            existing[side] = sorted_levels[:self._book_depth]
+            try:
+                levels = {lvl["price"]: lvl for lvl in existing.get(side, [])}
+                for lvl in updates:
+                    price = lvl["price"]
+                    if lvl.get("qty", 0) == 0:
+                        levels.pop(price, None)
+                    else:
+                        levels[price] = lvl
+                # Sort: bids descending, asks ascending
+                reverse = (side == "bids")
+                sorted_levels = sorted(
+                    levels.values(), key=lambda x: x["price"], reverse=reverse
+                )
+                existing[side] = sorted_levels[:self._book_depth]
+            except KeyError as e:
+                logger.debug(
+                    f"Malformed book level on {side}, missing key {e} -- skipping update"
+                )
 
         # Update checksum and timestamp if provided
         if "checksum" in update:

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Optional
 
 from .value_objects import Price, Quantity, Volume, Money, TradingPair, TradeId, Percentage
 from .enums import TradeSide, TradeStatus, OrderType
@@ -115,6 +115,7 @@ class Position:
         return Money(current_value - cost, "USD")
 
     def calculate_pnl_percentage(self, current_price: Price) -> Decimal:
+        """Calculate PnL as percentage points (e.g., 5.0 means 5%)."""
         if self.is_closed or self.entry_price.value == 0:
             return Decimal('0')
         return ((current_price.value - self.entry_price.value) / self.entry_price.value) * 100
@@ -128,7 +129,8 @@ class Position:
         total_cost = self.quantity.value * self.entry_price.value + quantity.value * price.value
         total_quantity = self.quantity.value + quantity.value
         self.quantity = Quantity(total_quantity)
-        self.entry_price = Price(total_cost / total_quantity)
+        if total_quantity != 0:
+            self.entry_price = Price(total_cost / total_quantity)
 
     def close(self, exit_price: Price) -> None:
         if self.is_closed:

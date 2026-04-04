@@ -31,7 +31,6 @@ class SentimentService:
 
     def __init__(self):
         self._cached_data: Optional[Dict[str, Any]] = None
-        self._last_fetch_time: float = 0
 
     async def get_fear_greed(self) -> Dict[str, Any]:
         """Fetch the current Fear & Greed Index with fallback.
@@ -54,6 +53,12 @@ class SentimentService:
                 async with session.get(self.COINYBUBBLE_URL) as resp:
                     if resp.status == 200:
                         data = await resp.json()
+                        if 'actual_value' not in data:
+                            logger.warning(
+                                f"{Colors.WARNING}[Sentiment]{Colors.RESET} "
+                                f"CoinyBubble response missing 'actual_value', "
+                                f"using default 50"
+                            )
                         result = {
                             'value': float(data.get('actual_value', 50)),
                             'previous': float(data.get('previous_value', 50)),
@@ -77,6 +82,12 @@ class SentimentService:
                     if resp.status == 200:
                         data = await resp.json()
                         items = data.get('data', [])
+                        if not items:
+                            logger.warning(
+                                f"{Colors.WARNING}[Sentiment]{Colors.RESET} "
+                                f"Alternative.me response has no 'data' items, "
+                                f"skipping"
+                            )
                         if items:
                             val = int(items[0].get('value', 50))
                             result = {

@@ -30,6 +30,7 @@ class StrategyEngine:
         'consolidating': 'grid_trading',
         'downtrend': 'mean_reversion',
         'strong_downtrend': 'cash_preservation',
+        'unknown': 'trend_following',  # insufficient data — fall back to AI-driven analysis
     }
 
     def select_strategy(
@@ -56,13 +57,15 @@ class StrategyEngine:
             return 'grid_trading'
 
         # If grid is active but regime changed to strong trend, close grid
+        # TODO: This is a stub -- currently only logs. Implement actual grid
+        # recalibration or cancellation when regime shifts significantly.
         if has_open_grid and regime in ('strong_uptrend', 'strong_downtrend'):
             logger.info(
                 f"{Colors.WARNING}[Strategy]{Colors.RESET} "
                 f"Regime shifted to {regime} -- grid should be recalibrated"
             )
 
-        strategy = self.REGIME_STRATEGY_MAP.get(regime, 'trend_following')
+        strategy = self.REGIME_STRATEGY_MAP.get(regime, 'cash_preservation')
 
         # Confidence check: only do mean reversion if we see strong signals
         if strategy == 'mean_reversion':

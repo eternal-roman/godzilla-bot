@@ -249,6 +249,7 @@ class TradeJournal:
                 rsi_val = rsi_data
 
             if rsi_val is not None and r['action'] == 'BUY':
+                rsi_val = min(rsi_val, 99)  # Clamp to avoid bucket overflow at 100
                 bucket = f"{int(rsi_val // 10) * 10}-{int(rsi_val // 10) * 10 + 10}"
                 if r['outcome'] == 'LOSS':
                     false_buy_rsi_ranges[bucket] += 1
@@ -389,7 +390,9 @@ class TradeJournal:
         gross_loss = abs(sum(r['outcome_pnl_usd'] or 0 for r in losses))
         profit_factor = gross_profit / gross_loss if gross_loss > 0 else float('inf')
 
-        # Sharpe estimate from trade returns
+        # Return-to-risk ratio (mean return / std of returns).
+        # NOTE: This is NOT an annualized Sharpe ratio -- it is a simple
+        # per-trade mean/std ratio used as a rough risk-adjusted return estimate.
         all_pnl_pcts = [r['outcome_pnl_pct'] or 0 for r in rows]
         mean_ret = sum(all_pnl_pcts) / len(all_pnl_pcts)
         if len(all_pnl_pcts) > 1:

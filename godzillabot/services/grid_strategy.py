@@ -160,12 +160,25 @@ class GridStrategy:
         capital_per_level = investable_cash / num_levels
         qty_per_level = capital_per_level / current_price
 
-        # Minimum order size check (Kraken BTC minimum: 0.00005)
-        if qty_per_level < 0.00005 and 'BTC' in pair:
+        # Minimum order size checks per asset (Kraken minimums)
+        # Configurable via a lookup; defaults cover common pairs.
+        MIN_ORDER_SIZES = {
+            'BTC': 0.00005,
+            'ETH': 0.001,
+            'ADA': 1.0,
+            'SOL': 0.01,
+            'DOT': 0.1,
+            'DOGE': 10.0,
+            'XRP': 1.0,
+            'LINK': 0.1,
+        }
+        base_asset = pair.split('/')[0] if '/' in pair else pair.replace('USD', '').replace('EUR', '')
+        min_qty = MIN_ORDER_SIZES.get(base_asset)
+        if min_qty is not None and qty_per_level < min_qty:
             logger.warning(
                 f"{Colors.WARNING}[Grid]{Colors.RESET} "
-                f"Qty per level too small: {qty_per_level:.8f} BTC "
-                f"(min: 0.00005)"
+                f"Qty per level too small: {qty_per_level:.8f} {base_asset} "
+                f"(min: {min_qty})"
             )
             return None
 
@@ -310,7 +323,9 @@ class GridStrategy:
                     level.status = 'CANCELLED'
 
         await self._db.commit()
-        self._active_grids[pair] = grid
+
+        if placed_count > 0:
+            self._active_grids[pair] = grid
 
         logger.info(
             f"{Colors.SUCCESS}[Grid]{Colors.RESET} "
@@ -437,6 +452,12 @@ class GridStrategy:
 
             order_id = order.get('id')
             if order_id:
+                # Save original fill data before mutating the level
+                logger.debug(
+                    f"[Grid] Level {filled_level.level_index} mutated: "
+                    f"original_side={filled_level.side}, original_price={filled_level.price} "
+                    f"-> new_side={counter_side}, new_price={counter_price}"
+                )
                 # Update the level to track the new order
                 filled_level.order_id = order_id
                 filled_level.side = counter_side

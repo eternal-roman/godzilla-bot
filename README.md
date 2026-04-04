@@ -27,7 +27,7 @@ Fetch Market Data --> Technical Analysis --> AI Decision (Grok) --> Risk Gate --
 2. **Technical Analysis**: Computes RSI, MACD, ATR, and Donchian Channels from price data
 3. **AI Decision Engine**: Feeds indicators + portfolio context to xAI Grok, which returns a structured BUY/SELL/HOLD decision with confidence, reasoning, position size, stop loss, and take profit
 4. **Risk Management**: Validates every AI decision through 6 risk gates:
-   - Confidence threshold (>= 60%)
+   - Confidence threshold (>= 65%)
    - Daily loss limit (5% of portfolio)
    - Max open positions (5)
    - Cash reserve requirement (20%)
@@ -80,15 +80,25 @@ All settings in `config.json`:
 ```json
 {
   "trading": {
-    "mode": "dry_run",           // "dry_run" or "live"
-    "pairs": ["ADA/USD"],        // trading pairs to analyze
-    "excluded_pairs": ["BTC/USD"], // pairs to exclude
-    "query_interval": 3600,      // seconds between cycles
+    "mode": "dry_run",                  // "dry_run" or "live"
+    "pairs": ["BTC/USD", "ETH/USD", "ADA/USD"],
+    "excluded_pairs": [],
+    "intervals": ["1h", "4h"],
+    "confidence_threshold": 0.65,       // minimum AI confidence to act
+    "query_interval": 900,              // seconds between cycles
+    "position_check_interval": 60,
+    "scanner_enabled": true,
     "db_path": "data/godzillabot.db"
   },
+  "exchange": {
+    "name": "kraken",
+    "rate_limit_per_minute": 20,
+    "timeout": 30,
+    "retry_attempts": 3
+  },
   "risk": {
-    "max_position_size": 0.10,   // max 10% per position
-    "max_daily_loss": 0.05,      // 5% daily loss limit
+    "max_position_size": 0.10,          // max 10% per position
+    "max_daily_loss": 0.05,             // 5% daily loss limit
     "max_open_positions": 5,
     "stop_loss_atr_multiplier": 2.0
   },
