@@ -145,6 +145,18 @@ class TradingOrchestrator:
         except Exception:
             pass
 
+        # Restore daily P&L from journal (survives restarts)
+        try:
+            today_pnl = await self._journal.get_today_realized_pnl()
+            if today_pnl != 0:
+                self._risk.set_daily_pnl(today_pnl)
+                logger.info(
+                    f"{Colors.INFO}[System]{Colors.RESET} "
+                    f"Daily PnL restored from journal: ${today_pnl:+,.2f}"
+                )
+        except Exception:
+            pass
+
         # Initialize grid strategy DB table
         try:
             await self._grid_strategy.initialize_db()
@@ -183,8 +195,22 @@ class TradingOrchestrator:
             )
 
     async def stop(self) -> None:
-        """Stop the trading loop and WebSocket feed."""
+        """Stop the trading loop, cancel grid orders, and close WebSocket feed."""
         self._running = False
+        # Cancel all active grid orders on the exchange before shutting down
+        try:
+            dry_run = self._settings.trading.mode == 'dry_run'
+            if not dry_run:
+                await self._grid_strategy.cancel_all_grids()
+                logger.info(
+                    f"{Colors.SYSTEM}[System]{Colors.RESET} "
+                    f"All grid orders cancelled on exchange"
+                )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[System]{Colors.RESET} "
+                f"Failed to cancel grid orders on shutdown: {e}"
+            )
         try:
             await self._ws_feed.stop()
         except Exception:
@@ -333,7 +359,7 @@ class TradingOrchestrator:
 
     async def _run_cycle(self) -> None:
         """Execute one complete trading cycle."""
-        cycle_start = datetime.now()
+        cycle_start = datetime.now(timezone.utc)
         logger.info(
             f"\n{Colors.HEADER}"
             f"{'=' * 70}\n"
@@ -420,7 +446,7 @@ class TradingOrchestrator:
         except Exception:
             pass
 
-        elapsed = (datetime.now() - cycle_start).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - cycle_start).total_seconds()
         logger.info(
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
             f"Cycle #{self._cycle_count} completed in {elapsed:.1f}s"
@@ -824,16 +850,24 @@ class TradingOrchestrator:
 
                 # Check if order was actually filled
                 filled_qty = order.get('filled', 0) or 0
+                order_status = order.get('status', 'unknown')
                 if filled_qty <= 0:
                     logger.warning(
                         f"{Colors.WARNING}[Execution]{Colors.RESET} "
-                        f"BUY order for {symbol} got zero fill, skipping"
+                        f"BUY order for {symbol} got zero fill "
+                        f"(status={order_status}), skipping"
                     )
                     return
+                if filled_qty < assessment.position_size_qty * 0.99:
+                    logger.warning(
+                        f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                        f"BUY partial fill for {symbol}: "
+                        f"{filled_qty:.6f}/{assessment.position_size_qty:.6f} "
+                        f"({filled_qty/assessment.position_size_qty*100:.0f}%)"
+                    )
 
             elif decision.action == 'SELL' and existing_position:
                 sell_qty = float(existing_position.quantity.value)
-                # SELL exits use market orders for guaranteed execution
                 order = await self._exchange.create_order(
                     symbol=symbol, type='market', side='sell',
                     amount=sell_qty,
@@ -891,7 +925,7 @@ class TradingOrchestrator:
                         entry_price=Price(exec_price),
                         stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
                         take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
-                        created_at=datetime.now(),
+                        created_at=datetime.now(timezone.utc),
                     )
                     await self._position_repo.save(new_pos)
 

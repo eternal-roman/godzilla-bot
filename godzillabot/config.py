@@ -111,29 +111,40 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.trading.excluded_pairs = trading.get('excluded_pairs', settings.trading.excluded_pairs)
             settings.trading.intervals = trading.get('intervals', settings.trading.intervals)
             settings.trading.confidence_threshold = trading.get('confidence_threshold', settings.trading.confidence_threshold)
-            settings.trading.cycle_interval = trading.get('query_interval', settings.trading.cycle_interval)
+            settings.trading.cycle_interval = trading.get(
+                'cycle_interval', trading.get('query_interval', settings.trading.cycle_interval))
             settings.trading.position_check_interval = trading.get('position_check_interval', settings.trading.position_check_interval)
             settings.trading.min_trade_size_usd = trading.get('min_trade_size_usd', settings.trading.min_trade_size_usd)
             settings.trading.max_trade_size_usd = trading.get('max_trade_size_usd', settings.trading.max_trade_size_usd)
             settings.trading.db_path = trading.get('db_path', settings.trading.db_path)
             settings.trading.scanner_enabled = trading.get('scanner_enabled', settings.trading.scanner_enabled)
             settings.trading.scanner_top_n = trading.get('scanner_top_n', settings.trading.scanner_top_n)
+            settings.trading.position_check_interval_rest = trading.get('position_check_interval_rest', settings.trading.position_check_interval_rest)
+            settings.trading.ws_enabled = trading.get('ws_enabled', settings.trading.ws_enabled)
+            settings.trading.ws_book_depth = trading.get('ws_book_depth', settings.trading.ws_book_depth)
 
             # Risk
             risk = data.get('risk', {})
-            settings.risk.max_position_pct = risk.get('max_position_size', settings.risk.max_position_pct)
+            settings.risk.max_position_pct = risk.get(
+                'max_position_pct', risk.get('max_position_size', settings.risk.max_position_pct))
             settings.risk.stop_loss_atr_multiplier = risk.get('stop_loss_atr_multiplier', settings.risk.stop_loss_atr_multiplier)
-            settings.risk.max_daily_loss_pct = risk.get('max_daily_loss', settings.risk.max_daily_loss_pct)
+            settings.risk.max_daily_loss_pct = risk.get(
+                'max_daily_loss_pct', risk.get('max_daily_loss', settings.risk.max_daily_loss_pct))
             settings.risk.max_open_positions = risk.get('max_open_positions', settings.risk.max_open_positions)
             settings.risk.trailing_stop_enabled = risk.get('trailing_stop_enabled', settings.risk.trailing_stop_enabled)
             settings.risk.trailing_stop_atr_multiplier = risk.get('trailing_stop_atr_multiplier', settings.risk.trailing_stop_atr_multiplier)
             settings.risk.emergency_drawdown_pct = risk.get('emergency_drawdown_pct', settings.risk.emergency_drawdown_pct)
+            settings.risk.max_total_invested_pct = risk.get('max_total_invested_pct', settings.risk.max_total_invested_pct)
+            settings.risk.min_cash_reserve_pct = risk.get('min_cash_reserve_pct', settings.risk.min_cash_reserve_pct)
+            settings.risk.risk_per_trade_pct = risk.get('risk_per_trade_pct', settings.risk.risk_per_trade_pct)
 
             # Exchange
             exchange = data.get('exchange', {})
             settings.exchange.name = exchange.get('name', settings.exchange.name)
             settings.exchange.timeout = exchange.get('timeout', settings.exchange.timeout)
             settings.exchange.retry_attempts = exchange.get('retry_attempts', settings.exchange.retry_attempts)
+            settings.exchange.rate_limit_per_minute = exchange.get('rate_limit_per_minute', settings.exchange.rate_limit_per_minute)
+            settings.exchange.retry_delay = exchange.get('retry_delay', settings.exchange.retry_delay)
 
             # AI
             ai = data.get('ai', {})
@@ -141,12 +152,39 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.ai.provider = ai.get('provider', settings.ai.provider)
             settings.ai.model = ai.get('model', settings.ai.model)
             settings.ai.temperature = ai.get('temperature', settings.ai.temperature)
+            settings.ai.api_key_env = ai.get('api_key_env', settings.ai.api_key_env)
+            settings.ai.base_url = ai.get('base_url', settings.ai.base_url)
+            settings.ai.max_tokens = ai.get('max_tokens', settings.ai.max_tokens)
+            settings.ai.request_timeout = ai.get('request_timeout', settings.ai.request_timeout)
 
             # Logging
             log_cfg = data.get('logging', {})
             settings.logging.level = log_cfg.get('level', settings.logging.level)
+            settings.logging.console_enabled = log_cfg.get('console_enabled', settings.logging.console_enabled)
+            settings.logging.file_enabled = log_cfg.get('file_enabled', settings.logging.file_enabled)
+            settings.logging.log_file = log_cfg.get('log_file', settings.logging.log_file)
 
+        except FileNotFoundError:
+            logger.info(f"Config file not found at {config_path}, using defaults")
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+            logger.error(f"Error parsing config file {config_path}: {e} — using defaults for unparsed fields")
         except Exception as e:
-            logger.warning(f"Error loading config file: {e}, using defaults")
+            logger.error(f"Unexpected error loading config file {config_path}: {e}", exc_info=True)
+
+    # -- Validate loaded settings --
+    def _clamp(val, lo, hi, name):
+        if val < lo or val > hi:
+            logger.warning(f"Config '{name}' = {val} out of range [{lo}, {hi}], clamping")
+            return max(lo, min(hi, val))
+        return val
+
+    settings.risk.max_position_pct = _clamp(settings.risk.max_position_pct, 0.01, 1.0, 'max_position_pct')
+    settings.risk.risk_per_trade_pct = _clamp(settings.risk.risk_per_trade_pct, 0.001, 0.10, 'risk_per_trade_pct')
+    settings.risk.max_daily_loss_pct = _clamp(settings.risk.max_daily_loss_pct, 0.01, 0.50, 'max_daily_loss_pct')
+    settings.risk.min_cash_reserve_pct = _clamp(settings.risk.min_cash_reserve_pct, 0.0, 0.95, 'min_cash_reserve_pct')
+    settings.risk.max_total_invested_pct = _clamp(settings.risk.max_total_invested_pct, 0.05, 1.0, 'max_total_invested_pct')
+    settings.risk.max_open_positions = max(1, settings.risk.max_open_positions)
+    settings.risk.stop_loss_atr_multiplier = _clamp(settings.risk.stop_loss_atr_multiplier, 0.5, 10.0, 'stop_loss_atr_multiplier')
+    settings.trading.confidence_threshold = _clamp(settings.trading.confidence_threshold, 0.0, 1.0, 'confidence_threshold')
 
     return settings

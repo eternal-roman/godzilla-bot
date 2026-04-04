@@ -7,7 +7,7 @@ import threading
 import logging
 from typing import Dict, Any, Optional, List
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
 import ccxt.async_support as ccxt
@@ -183,10 +183,10 @@ class KrakenExchangeAdapter:
         for fld in ('bid', 'ask', 'last'):
             if ticker.get(fld) is None:
                 raise ValueError(f"Missing {fld} in ticker for {symbol}")
-        ts = datetime.now()
+        ts = datetime.now(timezone.utc)
         if ticker.get('timestamp'):
             try:
-                ts = datetime.fromtimestamp(ticker['timestamp'] / 1000)
+                ts = datetime.fromtimestamp(ticker['timestamp'] / 1000, tz=timezone.utc)
             except (TypeError, ValueError):
                 pass
         last = float(ticker['last'])

@@ -108,6 +108,17 @@ class TradeJournal:
         )
         return row['id'] if row else None
 
+    async def get_today_realized_pnl(self) -> float:
+        """Sum realized PnL from journal entries closed today (UTC)."""
+        today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+        row = await self._db.fetchone(
+            """SELECT COALESCE(SUM(outcome_pnl_usd), 0) as total
+               FROM decision_journal
+               WHERE closed_at >= ? AND outcome IN ('WIN', 'LOSS')""",
+            (today,),
+        )
+        return float(row['total']) if row else 0.0
+
     # ------------------------------------------------------------------
     # Performance queries
     # ------------------------------------------------------------------

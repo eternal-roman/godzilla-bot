@@ -317,6 +317,19 @@ FOREX SESSION AWARENESS (time-based edge):
         else:
             pos_text = "  No current position"
 
+        # -- Recent trade outcomes --
+        trades_text = "  No recent trades."
+        if context.recent_trades:
+            trade_lines = []
+            for t in context.recent_trades[:5]:
+                side = t.get('side', '?').upper()
+                pnl = t.get('pnl', 0)
+                price = t.get('price', 0)
+                trade_lines.append(
+                    f"  {side} @ ${price:,.4f} | PnL: ${pnl:+,.2f}"
+                )
+            trades_text = "\n".join(trade_lines)
+
         # -- Performance history section --
         perf_text = context.performance_summary or "  No historical data yet."
 
@@ -411,6 +424,9 @@ POSITION:
 
 FEES:
   Round-trip break-even: {context.fee_break_even_pct:.3f}%
+
+RECENT TRADE OUTCOMES:
+{trades_text}
 
 PERFORMANCE HISTORY:
 {perf_text}

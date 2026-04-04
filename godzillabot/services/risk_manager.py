@@ -88,6 +88,8 @@ class RiskManager:
         Returns:
             RiskAssessment with approved size and levels, or rejection.
         """
+        self._current_pair = getattr(decision, 'pair', '?')
+
         # Update portfolio peak on EVERY call (not just approved BUYs).
         # Save previous peak for _adaptive_risk_pct profit lock-in detection.
         previous_peak = self._portfolio_peak
@@ -408,12 +410,17 @@ class RiskManager:
         """Record realized P&L for daily tracking."""
         self._daily_pnl += pnl_usd
 
+    def set_daily_pnl(self, pnl_usd: float) -> None:
+        """Set daily P&L to a specific value (e.g., loaded from DB on restart)."""
+        self._daily_pnl = pnl_usd
+
     def reset_daily(self) -> None:
         """Reset daily P&L counter (call at start of each trading day)."""
         self._daily_pnl = 0.0
 
     def _reject(self, reason: str) -> RiskAssessment:
-        logger.info(f"{Colors.WARNING}[Risk]{Colors.RESET} REJECTED: {reason}")
+        pair = getattr(self, '_current_pair', '?')
+        logger.info(f"{Colors.WARNING}[Risk]{Colors.RESET} REJECTED [{pair}]: {reason}")
         return RiskAssessment(
             approved=False, position_size_usd=0, position_size_qty=0,
             stop_loss_price=0, take_profit_price=0,

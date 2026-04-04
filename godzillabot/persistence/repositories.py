@@ -1,7 +1,7 @@
 """Consolidated database repositories for trades, positions, and market data."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 from decimal import Decimal
 
@@ -115,7 +115,7 @@ class PositionRepository:
             float(position.realized_pnl.amount) if position.realized_pnl else None,
             float(position.stop_loss.value) if position.stop_loss else None,
             float(position.take_profit.value) if position.take_profit else None,
-            position.created_at.isoformat() if position.created_at else datetime.now().isoformat(),
+            position.created_at.isoformat() if position.created_at else datetime.now(timezone.utc).isoformat(),
             position.closed_at.isoformat() if position.closed_at else None,
         ))
         await self._db.commit()

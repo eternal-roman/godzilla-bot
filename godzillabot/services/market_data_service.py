@@ -11,7 +11,7 @@ service transparently falls back to REST polling.
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from decimal import Decimal
 
@@ -70,7 +70,7 @@ class MarketDataService:
                     pair = TradingPair.from_symbol(symbol)
                     md = MarketData(
                         pair=pair,
-                        timestamp=datetime.now(),
+                        timestamp=datetime.now(timezone.utc),
                         bid=Price(float(tick.get("bid", 0))),
                         ask=Price(float(tick.get("ask", 0))),
                         last=Price(float(tick.get("last", 0))),
