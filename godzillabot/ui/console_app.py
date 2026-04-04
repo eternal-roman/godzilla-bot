@@ -3,7 +3,6 @@
 import asyncio
 import os
 import sys
-import signal
 import logging
 from typing import Optional
 

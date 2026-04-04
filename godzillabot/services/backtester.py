@@ -362,7 +362,7 @@ class Backtester:
             )
 
         winners = [t for t in trades if t.pnl_usd > 0]
-        losers = [t for t in trades if t.pnl_usd <= 0]
+        losers = [t for t in trades if t.pnl_usd < 0]
         total_wins = sum(t.pnl_usd for t in winners)
         total_losses = abs(sum(t.pnl_usd for t in losers))
 
@@ -439,9 +439,13 @@ class Backtester:
     def _sharpe_ratio(
         equity_curve: List[float],
         risk_free_rate: float = 0.05,
-        periods_per_year: float = 365 * 24,  # hourly bars
+        periods_per_year: float = 365 * 24,  # hourly bars -- assumes 1h candles
     ) -> float:
         """Calculate annualized Sharpe ratio from equity curve.
+
+        Note: periods_per_year assumes hourly bars (365*24). If using a
+        different timeframe, pass the correct value or detect from candle
+        timestamps to avoid skewed annualization.
 
         Args:
             equity_curve: List of portfolio values over time.

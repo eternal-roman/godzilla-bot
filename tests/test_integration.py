@@ -12,7 +12,7 @@ from godzillabot.persistence.database import Database
 from godzillabot.persistence.repositories import (
     TradeRepository, PositionRepository, MarketDataRepository,
 )
-from godzillabot.core.value_objects import Price, Quantity, TradingPair, TradeId, Volume
+from godzillabot.core.value_objects import Price, Quantity, TradingPair, TradeId
 from godzillabot.core.entities import Trade, Position, MarketData
 from godzillabot.core.enums import TradeSide, TradeStatus, OrderType
 from godzillabot.services.portfolio_tracker import PortfolioTracker

@@ -124,6 +124,10 @@ def is_trade_viable(
     net_profit = gross_profit - fees.round_trip_fee_usd
     net_pct = (net_profit / trade_amount_usd * 100) if trade_amount_usd > 0 else Decimal('0')
 
+    # Note: Decimal values are converted to float for downstream consumers
+    # that expect native floats. This loses ~15 significant digits of Decimal
+    # precision, which is acceptable for display/logging but should not be
+    # used for further Decimal arithmetic.
     return {
         'viable': net_profit > 0,
         'gross_profit_usd': float(gross_profit),

@@ -40,11 +40,12 @@ def _parse_args() -> argparse.Namespace:
         '--optimize', action='store_true',
         help='Run walk-forward optimization instead of single backtest',
     )
-    parser.add_argument(
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
         '--dry-run', action='store_true', dest='dry_run',
         help='Force dry_run mode (no real orders placed)',
     )
-    parser.add_argument(
+    mode_group.add_argument(
         '--live', action='store_true',
         help='Force live trading mode (real orders)',
     )
@@ -62,6 +63,9 @@ async def run_backtest(args: argparse.Namespace) -> None:
     """
     from dotenv import load_dotenv
     load_dotenv()
+
+    from godzillabot.logging_setup import setup_logging
+    setup_logging()
 
     from godzillabot.config import load_settings
     from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
@@ -165,7 +169,7 @@ def main():
     if sys.platform == 'win32':
         def handler(signum, frame):
             print("\nShutdown signal received...")
-            os._exit(0)
+            sys.exit(0)
         signal.signal(signal.SIGINT, handler)
         signal.signal(signal.SIGTERM, handler)
 

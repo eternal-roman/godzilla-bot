@@ -110,7 +110,6 @@ class TradingOrchestrator:
     async def start(self) -> None:
         """Start the trading loop with concurrent monitoring."""
         self._running = True
-        dry_run = self._settings.trading.mode == 'dry_run'
 
         logger.info(
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
@@ -422,8 +421,9 @@ class TradingOrchestrator:
 
         self._log_portfolio(portfolio)
 
-        # Update circuit breaker with current portfolio value
+        # Update circuit breaker and risk manager with current portfolio value
         self._monitor.set_portfolio_peak(portfolio.total_value_usd)
+        self._risk.update_portfolio_peak(portfolio.total_value_usd)
 
         # Step 4: Analyze each tradeable pair
         excluded = set(getattr(self._settings.trading, 'excluded_pairs', []))
@@ -439,16 +439,6 @@ class TradingOrchestrator:
                 logger.error(
                     f"{Colors.ERROR}[Trade]{Colors.RESET} Error on {pair_symbol}: {e}"
                 )
-
-        # Update risk manager with latest performance metrics every cycle
-        try:
-            latest_metrics = await self._journal.get_latest_metrics()
-            if latest_metrics and latest_metrics.total_trades >= 5:
-                self._risk.update_win_rate(
-                    latest_metrics.win_rate, latest_metrics.total_trades,
-                )
-        except Exception:
-            pass
 
         elapsed = (datetime.now(timezone.utc) - cycle_start).total_seconds()
         logger.info(
@@ -610,7 +600,7 @@ class TradingOrchestrator:
             )
         except Exception:
             from types import SimpleNamespace
-            fees = SimpleNamespace(break_even_pct=Decimal('0.065'))
+            fees = SimpleNamespace(break_even_pct=Decimal('0.65'))
 
         # Get learning context from journal
         perf_summary = await self._journal.get_performance_summary()
@@ -896,6 +886,11 @@ class TradingOrchestrator:
                     )
                     return
             else:
+                logger.warning(
+                    f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                    f"Unrecognized decision action: '{decision.action}' "
+                    f"for {symbol}. Skipping execution."
+                )
                 return
 
             # Record trade

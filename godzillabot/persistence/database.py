@@ -2,10 +2,8 @@
 
 import aiosqlite
 import logging
-import time
 from pathlib import Path
 from typing import Optional
-from contextlib import asynccontextmanager
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +14,6 @@ class Database:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self._connection: Optional[aiosqlite.Connection] = None
-        self._last_health_check: Optional[float] = None
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
     async def initialize(self) -> None:
@@ -188,6 +185,9 @@ class Database:
         if self._connection:
             try:
                 await self._connection.commit()
+            except Exception as e:
+                logger.warning(f"Database commit error during close: {e}")
+            try:
                 await self._connection.close()
             except Exception as e:
                 logger.warning(f"Database close error: {e}")
