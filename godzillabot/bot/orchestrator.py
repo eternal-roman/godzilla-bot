@@ -178,7 +178,7 @@ class TradingOrchestrator:
         try:
             await self._ws_feed.start(
                 symbols=self._settings.trading.pairs,
-                book_depth=25,
+                book_depth=self._settings.trading.ws_book_depth,
             )
         except Exception as e:
             logger.warning(
@@ -463,7 +463,12 @@ class TradingOrchestrator:
                 positions = await self._position_repo.find_open_positions()
                 held_pairs = {f"{p.asset}/USD" for p in positions}
 
-                opportunities = await self._scanner.scan()
+                excluded_pairs = getattr(
+                    self._settings.trading, 'excluded_pairs', [],
+                )
+                opportunities = await self._scanner.scan(
+                    excluded_pairs=excluded_pairs,
+                )
                 scanned_pairs = [opp.pair for opp in opportunities]
 
                 # Always include pairs we currently hold positions in
