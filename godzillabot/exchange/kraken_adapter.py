@@ -78,7 +78,7 @@ class KrakenExchangeAdapter:
                 return secret
             except Exception:
                 logger.error(
-                    "API secret is not valid base64. Check your KRAKEN_API_SECRET."
+                    "API secret is not valid base64. Check your KRAKEN_SECRET_KEY."
                 )
                 raise ValueError(
                     "Invalid Kraken API secret: not valid base64 encoding"

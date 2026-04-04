@@ -135,11 +135,30 @@ class Position:
         """
         if self.is_closed:
             raise ValueError("Cannot add to a closed position")
+        if quantity.is_zero():
+            raise ValueError("Cannot add zero quantity to a position")
         total_cost = self.quantity.value * self.entry_price.value + quantity.value * price.value
         total_quantity = self.quantity.value + quantity.value
         self.quantity = Quantity(total_quantity)
         if total_quantity != 0:
             self.entry_price = Price(total_cost / total_quantity)
+
+    def reduce(self, quantity: Quantity) -> None:
+        """Reduce position quantity without closing it (partial exit).
+
+        Entry price is preserved (remaining lots keep their cost basis).
+        Raises if the reduction would be <= 0; callers should use
+        ``close()`` for full exits.
+        """
+        if self.is_closed:
+            raise ValueError("Cannot reduce a closed position")
+        if quantity.is_zero():
+            raise ValueError("Cannot reduce by zero quantity")
+        if quantity.value >= self.quantity.value:
+            raise ValueError(
+                "Reduction quantity >= position quantity; use close() instead"
+            )
+        self.quantity = Quantity(self.quantity.value - quantity.value)
 
     def close(self, exit_price: Price) -> None:
         if self.is_closed:

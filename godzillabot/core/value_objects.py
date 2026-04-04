@@ -54,6 +54,14 @@ class Price:
         return Price(self.value + other.value)
 
     def __sub__(self, other: 'Price') -> Decimal:
+        """Returns a ``Decimal`` delta, NOT a ``Price``.
+
+        Subtraction is asymmetric with the other arithmetic operators on
+        purpose: a price delta can be negative, but ``Price`` enforces a
+        non-negative invariant, so returning ``Price`` here would raise on
+        any delta where ``self < other``. Callers must treat the result
+        as a scalar; wrap in ``Price()`` only after verifying non-negative.
+        """
         return self.value - other.value
 
     def __mul__(self, other: Union[int, float, Decimal]) -> 'Price':

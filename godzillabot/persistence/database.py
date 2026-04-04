@@ -177,6 +177,20 @@ class Database:
         except Exception as e:
             logger.error(f"Migration error (trades): {e}")
 
+        # decision_journal: risk_assessment_json added in later schema; older
+        # DBs need an ALTER to avoid "no such column" on journal writes.
+        try:
+            info = await self.fetchall("PRAGMA table_info(decision_journal)")
+            cols = [row['name'].lower() for row in info]
+            if 'risk_assessment_json' not in cols:
+                await self._connection.execute(
+                    "ALTER TABLE decision_journal "
+                    "ADD COLUMN risk_assessment_json TEXT"
+                )
+                await self._connection.commit()
+        except Exception as e:
+            logger.error(f"Migration error (decision_journal): {e}")
+
     @property
     def connection(self) -> aiosqlite.Connection:
         if self._connection is None:

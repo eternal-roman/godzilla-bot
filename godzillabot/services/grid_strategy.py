@@ -27,7 +27,14 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class GridLevel:
-    """Represents a single grid level with its order."""
+    """Represents a single grid level with its order.
+
+    ``paired_buy_price`` records the actual buy fill price a counter-sell
+    is matched against. It is only populated on counter-sells created from
+    a real buy fill, so initial seeded sells (placed above entry with no
+    prior buy) correctly report profit_usd == 0 instead of a fabricated
+    "one level below" fiction.
+    """
     level_index: int
     price: float
     side: str          # 'buy' or 'sell'
@@ -36,6 +43,8 @@ class GridLevel:
     status: str = 'PENDING'  # PENDING, OPEN, FILLED, CANCELLED
     filled_at: Optional[datetime] = None
     profit_usd: float = 0.0
+    paired_buy_price: Optional[float] = None
+    is_counter: bool = False  # True if spawned by a fill (not initial grid)
 
 
 @dataclass
@@ -374,11 +383,13 @@ class GridStrategy:
                     fill_price = order_status.get('average') or level.price
                     fill_qty = order_status.get('filled') or level.quantity
 
-                    # Calculate profit for sell fills
-                    if level.side == 'sell':
-                        # Profit = (sell_price - buy_price_one_level_below) * qty
-                        buy_price = level.price - grid.grid_spacing
-                        profit = (fill_price - buy_price) * fill_qty
+                    # Calculate profit for sell fills only when this sell
+                    # was actually paired with a real prior buy fill.
+                    # Initial seeded sells (placed above entry on grid
+                    # deployment) have no matching buy and must not report
+                    # fabricated profit.
+                    if level.side == 'sell' and level.paired_buy_price is not None:
+                        profit = (fill_price - level.paired_buy_price) * fill_qty
                         level.profit_usd = profit
                         grid.total_profit_usd += profit
 
@@ -426,15 +437,22 @@ class GridStrategy:
     ) -> None:
         """Place the opposite order after a grid fill.
 
-        Buy fill -> sell one level up.
+        Buy fill -> sell one level up (paired_buy_price recorded for profit).
         Sell fill -> buy one level down.
+
+        The filled level is left intact (status='FILLED') and the counter
+        order is appended as a *new* GridLevel so the original fill record
+        remains auditable.
         """
+        fill_price = filled_level.price  # actual fill price of the source order
         if filled_level.side == 'buy':
             counter_price = filled_level.price + grid.grid_spacing
             counter_side = 'sell'
+            paired_buy = fill_price
         else:
             counter_price = filled_level.price - grid.grid_spacing
             counter_side = 'buy'
+            paired_buy = None
 
         # Ensure counter price is within grid bounds
         if counter_price > grid.upper_bound or counter_price < grid.lower_bound:
@@ -455,25 +473,26 @@ class GridStrategy:
 
             order_id = order.get('id')
             if order_id:
-                # Save original fill data before mutating the level
-                logger.debug(
-                    f"[Grid] Level {filled_level.level_index} mutated: "
-                    f"original_side={filled_level.side}, original_price={filled_level.price} "
-                    f"-> new_side={counter_side}, new_price={counter_price}"
+                # Append a new GridLevel so the original filled level is
+                # preserved (audit trail, F-05).
+                new_level = GridLevel(
+                    level_index=len(grid.levels),
+                    price=round(counter_price, 8),
+                    side=counter_side,
+                    quantity=filled_level.quantity,
+                    order_id=order_id,
+                    status='OPEN',
+                    paired_buy_price=paired_buy,
+                    is_counter=True,
                 )
-                # Update the level to track the new order
-                filled_level.order_id = order_id
-                filled_level.side = counter_side
-                filled_level.price = counter_price
-                filled_level.status = 'OPEN'
-                filled_level.filled_at = None
+                grid.levels.append(new_level)
 
                 await self._db.execute(
                     """INSERT INTO grid_orders
                        (pair, grid_level, side, price, quantity,
                         exchange_order_id, status)
                        VALUES (?, ?, ?, ?, ?, ?, 'OPEN')""",
-                    (grid.pair, filled_level.level_index, counter_side,
+                    (grid.pair, new_level.level_index, counter_side,
                      counter_price, filled_level.quantity, order_id),
                 )
 
@@ -481,6 +500,7 @@ class GridStrategy:
                     f"{Colors.SUCCESS}[Grid]{Colors.RESET} "
                     f"Counter: {counter_side.upper()} {grid.pair} "
                     f"@ ${counter_price:,.4f}"
+                    + (f" (paired buy @ ${paired_buy:,.4f})" if paired_buy else "")
                 )
 
         except Exception as e:

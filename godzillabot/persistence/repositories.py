@@ -49,11 +49,18 @@ class TradeRepository:
         )
         return [self._row_to_trade(r) for r in rows]
 
-    async def get_trade_history_for_asset(self, asset: str) -> List[Dict[str, Any]]:
-        """Get trade history for an asset for cost basis calculations."""
+    async def get_trade_history_for_asset(
+        self, asset: str, quote: str = 'USD',
+    ) -> List[Dict[str, Any]]:
+        """Get trade history for an asset/quote pair for cost basis.
+
+        Quote defaults to USD to avoid mixing currencies (e.g. BTC/USD vs
+        BTC/EUR), which would produce a garbage FIFO cost basis.
+        """
         rows = await self._db.fetchall(
-            "SELECT * FROM trades WHERE pair_base = ? AND status = 'EXECUTED' ORDER BY created_at ASC",
-            (asset,),
+            "SELECT * FROM trades WHERE pair_base = ? AND pair_quote = ? "
+            "AND status = 'EXECUTED' ORDER BY created_at ASC",
+            (asset, quote),
         )
         result = []
         for r in rows:
@@ -146,6 +153,16 @@ class PositionRepository:
             except (ValueError, TypeError):
                 created = None
 
+        closed = None
+        try:
+            if row['closed_at']:
+                closed = (
+                    datetime.fromisoformat(row['closed_at'])
+                    if isinstance(row['closed_at'], str) else row['closed_at']
+                )
+        except (ValueError, TypeError, IndexError, KeyError):
+            closed = None
+
         # sqlite3.Row doesn't have .get() -- use try/except for optional columns
         stop_loss = None
         take_profit = None
@@ -177,6 +194,7 @@ class PositionRepository:
             stop_loss=stop_loss,
             take_profit=take_profit,
             created_at=created,
+            closed_at=closed,
         )
 
 

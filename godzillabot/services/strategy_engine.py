@@ -66,6 +66,11 @@ class StrategyEngine:
             )
             return 'trend_following'
 
+        if regime not in self.REGIME_STRATEGY_MAP:
+            logger.warning(
+                f"{Colors.WARNING}[Strategy]{Colors.RESET} "
+                f"Unmapped regime '{regime}' -- defaulting to cash_preservation"
+            )
         strategy = self.REGIME_STRATEGY_MAP.get(regime, 'cash_preservation')
 
         # Confidence check: only do mean reversion if we see strong signals
@@ -130,7 +135,7 @@ class StrategyEngine:
                 'rsi': rsi.value if rsi else 50,
                 'bb_pct_b': bb.details.get('pct_b', 0.5) if bb else 0.5,
                 'bb_middle': bb.details.get('middle', None) if bb else None,
-                'volume_ratio': volume.details.get('ratio', 1.0) if volume else 1.0,
+                'volume_ratio': volume.details.get('volume_ratio', 1.0) if volume else 1.0,
                 'regime': analysis.get('regime', 'unknown'),
             }
 

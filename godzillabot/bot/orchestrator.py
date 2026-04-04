@@ -45,6 +45,10 @@ logger = logging.getLogger(__name__)
 class TradingOrchestrator:
     """Main trading loop orchestrator with dual-speed architecture."""
 
+    # Fallback round-trip fee percentage (tier-0 maker+taker) for when
+    # the fee calculator itself fails. Matches fee_calculator.get_fee_rates(0).
+    TIER0_ROUND_TRIP_FEE_PCT = Decimal('0.65')
+
     def __init__(
         self,
         settings: Settings,
@@ -217,6 +221,10 @@ class TradingOrchestrator:
             )
         try:
             await self._ws_feed.stop()
+        except Exception:
+            pass
+        try:
+            await self._sentiment.close()
         except Exception:
             pass
         logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Orchestrator stopping...")
@@ -600,7 +608,11 @@ class TradingOrchestrator:
                         suggested_size_pct=1.0,  # exit full position
                     )
                 else:
-                    # BUY but already in position -- skip
+                    # MR signalled BUY but a position already exists --
+                    # skip both MR BUY and the downstream AI fallback to
+                    # avoid pyramiding on a mean-reversion setup. An exit
+                    # will be handled by the next cycle's MR SELL signal
+                    # or by stop/take-profit in the position monitor.
                     return
             # If MR says HOLD, fall through to trend following AI
 
@@ -614,7 +626,9 @@ class TradingOrchestrator:
             )
         except Exception:
             from types import SimpleNamespace
-            fees = SimpleNamespace(break_even_pct=Decimal('0.65'))
+            # Tier-0 round-trip fee (0.25% maker + 0.40% taker) used as a
+            # fallback when the fee calculator fails -- see fee_calculator.py.
+            fees = SimpleNamespace(break_even_pct=self.TIER0_ROUND_TRIP_FEE_PCT)
 
         # Get learning context from journal
         perf_summary = await self._journal.get_performance_summary()
@@ -977,9 +991,10 @@ class TradingOrchestrator:
                 if is_full_exit:
                     existing_position.close(Price(exec_price))
                 else:
-                    # Partial fill -- reduce position, don't close
+                    # Partial fill -- reduce position through the entity
+                    # method (preserves invariants; F-16).
                     remaining = sell_qty - filled_qty
-                    existing_position.quantity = Quantity(remaining)
+                    existing_position.reduce(Quantity(filled_qty))
                     logger.warning(
                         f"{Colors.WARNING}[Execution]{Colors.RESET} "
                         f"Partial SELL fill for {symbol}: "
@@ -988,18 +1003,27 @@ class TradingOrchestrator:
                     )
                 await self._position_repo.save(existing_position)
 
-                # Record P&L
+                # Record P&L (net of realised round-trip fees; F-14)
                 realized_pnl = 0.0
                 pnl_pct = 0.0
                 hold_hours = 0.0
+                # Estimate fees for this exit slice: half of the stored
+                # round-trip fee scaled by the exit fraction of the lot.
+                try:
+                    entry_fee = float(existing_position.entry_price.value) * 0
+                    # trade.fee_cost was set earlier in the SELL path by
+                    # calculate_fees on the full-qty trade; use it directly.
+                    slice_fee = float(getattr(trade, 'fee_cost', 0.0) or 0.0)
+                except Exception:
+                    slice_fee = 0.0
+
                 if is_full_exit and existing_position.realized_pnl:
-                    realized_pnl = float(existing_position.realized_pnl.amount)
+                    realized_pnl = float(existing_position.realized_pnl.amount) - slice_fee
                     self._risk.record_pnl(realized_pnl)
                 elif not is_full_exit:
-                    # Compute partial P&L manually
                     entry = float(existing_position.entry_price.value)
                     if entry > 0:
-                        realized_pnl = filled_qty * (exec_price - entry)
+                        realized_pnl = filled_qty * (exec_price - entry) - slice_fee
                         self._risk.record_pnl(realized_pnl)
                 entry = float(existing_position.entry_price.value)
                 if entry > 0:
@@ -1072,7 +1096,7 @@ class TradingOrchestrator:
             logger.info("\nHOLDINGS BREAKDOWN:")
             for pos in portfolio.positions:
                 logger.info(
-                    f"{Colors.SUBTREE}{pos.asset}: {pos.quantity:.6f} "
+                    f"{Colors.SUBTREE}{pos.asset}: {float(pos.quantity):.6f} "
                     f"(${pos.current_value_usd:,.4f} USD @ ${pos.current_price:,.4f})"
                 )
                 logger.info(

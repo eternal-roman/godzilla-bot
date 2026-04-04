@@ -26,13 +26,17 @@ Fetch Market Data --> Technical Analysis --> AI Decision (Grok) --> Risk Gate --
 1. **Market Data**: Fetches real-time prices and OHLCV candlesticks from Kraken via CCXT
 2. **Technical Analysis**: Computes RSI, MACD, ATR, and Donchian Channels from price data
 3. **AI Decision Engine**: Feeds indicators + portfolio context to xAI Grok, which returns a structured BUY/SELL/HOLD decision with confidence, reasoning, position size, stop loss, and take profit
-4. **Risk Management**: Validates every AI decision through 6 risk gates:
-   - Confidence threshold (>= 65%)
-   - Daily loss limit (5% of portfolio)
-   - Max open positions (5)
-   - Cash reserve requirement (20%)
-   - Reward/risk ratio (>= 1.5:1)
-   - Fee viability check
+4. **Risk Management**: Validates every AI decision through 10 risk gates:
+   - Gate 0: Session-based entry restrictions (off-hours / weekend confidence floors)
+   - Gate 1: Confidence threshold (from `trading.confidence_threshold`)
+   - Gate 2: Daily loss limit (5% of portfolio)
+   - Gate 3: Max open positions
+   - Gate 4: Cash reserve requirement
+   - Gate 5: Portfolio drawdown circuit breaker
+   - Gate 6: Reward/risk ratio (>= 1.5:1)
+   - Gate 7: Fee viability (maker entry + taker exit at SL/TP)
+   - Gate 8: Win-rate adjusted sizing (reduce on losing streak)
+   - Gate 9: Session-based position size scaling
 5. **Execution**: Places market orders on Kraken, records trades, updates positions
 
 ## Architecture
