@@ -43,6 +43,8 @@ class RiskManager:
       - Profit lock-in (raise floor after meaningful growth)
     """
 
+    MIN_TRADE_SIZE_USD = 10.0  # Exchange minimum + fees viability floor
+
     def __init__(self, config: RiskConfig):
         self._config = config
         self._daily_pnl: float = 0.0
@@ -302,7 +304,7 @@ class RiskManager:
             )
 
         # Floor by minimum trade size
-        if size_usd < 10.0:
+        if size_usd < self.MIN_TRADE_SIZE_USD:
             size_usd = 0
 
         return round(size_usd, 2)

@@ -39,6 +39,7 @@ class MarketDataService:
         self._ws_feed = ws_feed
         self._price_cache: Dict[str, MarketData] = {}
         self._ohlcv_cache: Dict[str, List[List[float]]] = {}
+        self._MAX_OHLCV_CACHE_ENTRIES = 50
 
     @property
     def ws_feed(self) -> Optional[KrakenWebSocketFeed]:
@@ -185,6 +186,10 @@ class MarketDataService:
             candles = await self._exchange.fetch_ohlcv(pair, timeframe, limit=limit)
             if candles:
                 self._ohlcv_cache[cache_key] = candles
+                # Evict oldest entries if cache is too large
+                if len(self._ohlcv_cache) > self._MAX_OHLCV_CACHE_ENTRIES:
+                    oldest_key = next(iter(self._ohlcv_cache))
+                    del self._ohlcv_cache[oldest_key]
 
                 # Save to DB
                 try:
