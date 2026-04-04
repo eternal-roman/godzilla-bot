@@ -673,8 +673,8 @@ Provide your final decision as JSON."""
             reasoning=data.get('reasoning', 'No reasoning provided'),
             pair=pair,
             suggested_size_pct=max(0.0, min(1.0, float(data.get('suggested_size_pct', 0.0)))),
-            stop_loss_pct=data.get('stop_loss_pct'),
-            take_profit_pct=data.get('take_profit_pct'),
+            stop_loss_pct=max(0.01, min(0.20, float(data['stop_loss_pct']))) if data.get('stop_loss_pct') is not None else None,
+            take_profit_pct=max(0.02, min(0.50, float(data['take_profit_pct']))) if data.get('take_profit_pct') is not None else None,
             urgency=data.get('urgency', 'normal'),
             risk_score=max(0.0, min(1.0, float(data.get('risk_score', 0.5)))),
         )

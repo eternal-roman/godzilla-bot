@@ -106,7 +106,7 @@ class StrategyEngine:
         indicators = analysis.get('indicators', {})
 
         if strategy == 'grid_trading':
-            donchian = indicators.get('donchian', {})
+            donchian = indicators.get('donchian_20', {})
             atr_result = indicators.get('atr')
             atr_val = atr_result if isinstance(atr_result, (int, float)) else 0
 

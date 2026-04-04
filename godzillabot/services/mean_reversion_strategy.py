@@ -56,6 +56,7 @@ class MeanReversionStrategy:
         bb_middle: float,
         volume_ratio: float,
         has_position: bool = False,
+        entry_price: float = 0.0,
     ) -> MeanReversionSignal:
         """Evaluate mean reversion entry/exit conditions.
 
@@ -66,13 +67,14 @@ class MeanReversionStrategy:
             bb_middle: Bollinger middle band (SMA 20) -- take profit target.
             volume_ratio: Current volume / average volume ratio.
             has_position: Whether we already have a mean reversion position.
+            entry_price: Entry price of current position (for stop loss check).
 
         Returns:
             MeanReversionSignal with action and parameters.
         """
-        # Exit check: if already in a position, check take profit
+        # Exit check: if already in a position, check take profit and stop loss
         if has_position:
-            return self._check_exit(current_price, bb_middle, rsi)
+            return self._check_exit(current_price, bb_middle, rsi, entry_price)
 
         # Entry check: all conditions must be true
         conditions_met = []
@@ -162,11 +164,38 @@ class MeanReversionStrategy:
         current_price: float,
         bb_middle: float,
         rsi: float,
+        entry_price: float = 0.0,
     ) -> MeanReversionSignal:
         """Check if a mean reversion position should be closed.
 
-        Exit when price returns to Bollinger middle band (take profit).
+        Exit when price returns to Bollinger middle band (take profit)
+        or when stop loss is breached.
         """
+        # Stop loss check: exit if price dropped STOP_LOSS_PCT below entry
+        if entry_price > 0:
+            stop_loss_price = entry_price * (1 - self.STOP_LOSS_PCT)
+            if current_price <= stop_loss_price:
+                loss_pct = (current_price - entry_price) / entry_price * 100
+                reasoning = (
+                    f"MEAN REVERSION STOP LOSS: Price ${current_price:,.4f} "
+                    f"breached stop ${stop_loss_price:,.4f} "
+                    f"({loss_pct:+.2f}% from entry ${entry_price:,.4f}). RSI: {rsi:.1f}"
+                )
+                logger.warning(
+                    f"{Colors.WARNING}[MeanReversion]{Colors.RESET} "
+                    f"STOP LOSS triggered @ ${current_price:,.4f} "
+                    f"(entry: ${entry_price:,.4f}, stop: ${stop_loss_price:,.4f})"
+                )
+                return MeanReversionSignal(
+                    action='SELL',
+                    confidence=0.95,
+                    entry_price=current_price,
+                    stop_loss_price=stop_loss_price,
+                    take_profit_price=bb_middle,
+                    reasoning=reasoning,
+                )
+
+        # Take profit check
         if current_price >= bb_middle:
             overshoot_pct = (current_price - bb_middle) / bb_middle * 100
             reasoning = (

@@ -88,6 +88,12 @@ class RiskManager:
         Returns:
             RiskAssessment with approved size and levels, or rejection.
         """
+        # Update portfolio peak on EVERY call (not just approved BUYs).
+        # Save previous peak for _adaptive_risk_pct profit lock-in detection.
+        previous_peak = self._portfolio_peak
+        if portfolio_value > self._portfolio_peak:
+            self._portfolio_peak = portfolio_value
+
         if decision.action == 'HOLD':
             return RiskAssessment(
                 approved=False, position_size_usd=0, position_size_qty=0,
@@ -112,10 +118,8 @@ class RiskManager:
                     f"80% threshold (reduced volume, wider spreads)"
                 )
 
-        # NOTE: Peak update is deferred to AFTER _calculate_position_size
-        # so that _adaptive_risk_pct can compare portfolio_value against
-        # the PREVIOUS peak for profit lock-in detection. If we updated
-        # the peak here, portfolio_value could never exceed peak * 1.10.
+        # NOTE: Peak was already updated at the top of assess_trade.
+        # _adaptive_risk_pct uses previous_peak for profit lock-in detection.
 
         # -- Gate 1: Confidence threshold --
         if decision.confidence < 0.6:
@@ -146,9 +150,8 @@ class RiskManager:
             )
 
         # -- Gate 5: Portfolio drawdown circuit breaker --
-        # Use effective peak (includes current value) for accurate drawdown,
-        # even though we haven't persisted the peak update yet.
-        effective_peak = max(self._portfolio_peak, portfolio_value)
+        # Peak is already updated at the top of assess_trade, so use it directly.
+        effective_peak = self._portfolio_peak
         if effective_peak > 0:
             drawdown = (effective_peak - portfolio_value) / effective_peak
             emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
@@ -162,6 +165,7 @@ class RiskManager:
         if decision.action == 'BUY':
             position_size_usd = self._calculate_position_size(
                 decision, current_price, atr, portfolio_value, investable_cash,
+                previous_peak=previous_peak,
             )
         else:
             position_size_usd = 0
@@ -229,11 +233,6 @@ class RiskManager:
                 risk_usd = position_size_usd * stop_loss_pct
                 reward_usd = position_size_usd * take_profit_pct
 
-        # Now that _adaptive_risk_pct has had a chance to compare
-        # portfolio_value against the OLD peak, persist the peak update.
-        if portfolio_value > self._portfolio_peak:
-            self._portfolio_peak = portfolio_value
-
         position_size_qty = position_size_usd / current_price if current_price > 0 else 0
 
         logger.info(
@@ -260,6 +259,7 @@ class RiskManager:
         atr: Optional[float],
         portfolio_value: float,
         investable_cash: float,
+        previous_peak: float = 0.0,
     ) -> float:
         """Calculate position size using ATR-based volatility normalization.
 
@@ -269,7 +269,7 @@ class RiskManager:
         (compounding position sizer).
         """
         # Compounding-aware adaptive risk per trade
-        risk_pct = self._adaptive_risk_pct(portfolio_value)
+        risk_pct = self._adaptive_risk_pct(portfolio_value, previous_peak)
 
         risk_budget = portfolio_value * risk_pct
 
@@ -305,7 +305,7 @@ class RiskManager:
 
         return round(size_usd, 2)
 
-    def _adaptive_risk_pct(self, portfolio_value: float) -> float:
+    def _adaptive_risk_pct(self, portfolio_value: float, previous_peak: float = 0.0) -> float:
         """Scale risk per trade based on portfolio growth and win rate.
 
         Implements geometric compounding: always risk a % of CURRENT
@@ -314,6 +314,8 @@ class RiskManager:
 
         Args:
             portfolio_value: Current total portfolio value.
+            previous_peak: Portfolio peak BEFORE this cycle's update,
+                used for profit lock-in detection.
 
         Returns:
             Risk percentage as a decimal (e.g., 0.02 = 2%).
@@ -344,17 +346,19 @@ class RiskManager:
             base_risk = min(base_risk, 0.01)
 
         # Profit lock-in: tighten drawdown limit after meaningful growth
-        if (self._portfolio_peak > 0
-                and portfolio_value > self._portfolio_peak * 1.10):
+        # Use previous_peak (before this cycle's update) so detection works correctly
+        check_peak = previous_peak if previous_peak > 0 else self._portfolio_peak
+        if (check_peak > 0
+                and portfolio_value > check_peak * 1.10):
             # Portfolio grew 10%+ from peak -- raise floor to lock in 5% of gains
-            new_floor = self._portfolio_peak * 1.05
+            new_floor = check_peak * 1.05
             if new_floor > self._portfolio_floor:
                 self._portfolio_floor = new_floor
                 logger.info(
                     f"{Colors.SUCCESS}[Risk]{Colors.RESET} "
                     f"Profit lock-in: floor raised to "
                     f"${self._portfolio_floor:,.2f} "
-                    f"(peak: ${self._portfolio_peak:,.2f})"
+                    f"(peak: ${check_peak:,.2f})"
                 )
 
         return base_risk

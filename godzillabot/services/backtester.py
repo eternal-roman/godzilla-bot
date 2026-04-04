@@ -277,16 +277,17 @@ class Backtester:
 
                 elif strategy == 'grid_trading':
                     # Simplified grid simulation: profit from grid spacing
-                    donchian = indicators.get('donchian', {})
+                    donchian = indicators.get('donchian_20', {})
                     if donchian and atr_val > 0:
                         spacing = atr_val * 0.5
                         # Simulate one grid fill per bar if price moved > spacing
                         if len(window) > 1:
                             prev_close = window[-2][4]
                             if abs(current_price - prev_close) >= spacing:
-                                grid_profit = spacing * 0.3  # conservative grid capture
-                                grid_qty = (capital * 0.02) / current_price
+                                grid_profit = (current_price - prev_close) * 0.3  # conservative grid capture (can be negative)
+                                grid_qty = (capital * 0.02) / current_price if current_price > 0 else 0
                                 pnl = grid_profit * grid_qty
+                                pre_trade_capital = capital
                                 capital += pnl
                                 trade = BacktestTrade(
                                     entry_bar=i,
@@ -297,7 +298,7 @@ class Backtester:
                                     quantity=grid_qty,
                                     strategy='grid_trading',
                                     pnl_usd=pnl,
-                                    pnl_pct=(pnl / capital) * 100 if capital > 0 else 0,
+                                    pnl_pct=(pnl / pre_trade_capital) * 100 if pre_trade_capital > 0 else 0,
                                     reason='GRID_FILL',
                                 )
                                 trades.append(trade)

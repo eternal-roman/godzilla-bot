@@ -519,6 +519,7 @@ class TradingOrchestrator:
                 bb_middle=params.get('bb_middle') or current_price,
                 volume_ratio=params.get('volume_ratio', 1.0),
                 has_position=has_mr_position,
+                entry_price=pos_entry,
             )
             if signal.action != 'HOLD':
                 logger.info(
@@ -701,7 +702,7 @@ class TradingOrchestrator:
         indicators = analysis.get('indicators', {})
         atr_result = indicators.get('atr')
         atr_val = atr_result if isinstance(atr_result, (int, float)) else 0
-        donchian = indicators.get('donchian', {})
+        donchian = indicators.get('donchian_20', {})
         regime = analysis.get('regime', 'unknown')
 
         if self._grid_strategy.has_active_grid(pair_symbol):

@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Optional, List, Dict, Any
 from decimal import Decimal
 
-from godzillabot.core.value_objects import TradingPair, Price, Quantity, TradeId, Volume
+from godzillabot.core.value_objects import TradingPair, Price, Quantity, TradeId, Volume, Money
 from godzillabot.core.entities import Trade, Position, MarketData
 from godzillabot.core.enums import TradeSide, TradeStatus, OrderType
 from .database import Database
@@ -95,10 +95,19 @@ class PositionRepository:
 
     async def save(self, position: Position) -> None:
         await self._db.execute("""
-            INSERT OR REPLACE INTO positions
+            INSERT INTO positions
             (asset, quantity, entry_price, is_closed, exit_price, realized_pnl,
              stop_loss, take_profit, created_at, closed_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(asset) DO UPDATE SET
+                quantity = excluded.quantity,
+                entry_price = excluded.entry_price,
+                is_closed = excluded.is_closed,
+                exit_price = excluded.exit_price,
+                realized_pnl = excluded.realized_pnl,
+                stop_loss = excluded.stop_loss,
+                take_profit = excluded.take_profit,
+                closed_at = excluded.closed_at
         """, (
             position.asset, float(position.quantity.value),
             float(position.entry_price.value), position.is_closed,
@@ -152,7 +161,7 @@ class PositionRepository:
             entry_price=Price(row['entry_price']),
             is_closed=bool(row['is_closed']),
             exit_price=Price(row['exit_price']) if row['exit_price'] else None,
-            realized_pnl=None,
+            realized_pnl=Money(row['realized_pnl'], 'USD') if row['realized_pnl'] else None,
             stop_loss=stop_loss,
             take_profit=take_profit,
             created_at=created,
