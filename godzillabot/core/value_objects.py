@@ -118,32 +118,6 @@ class Quantity:
         return Quantity(self.value / Decimal(str(other)))
 
 
-@dataclass(frozen=True)
-class Volume:
-    """Represents a trading volume."""
-
-    value: Decimal
-
-    def __init__(self, value: Union[str, int, float, Decimal]) -> None:
-        decimal_value = Decimal(str(value))
-        if decimal_value < 0:
-            raise InvalidValueError("Volume cannot be negative")
-        object.__setattr__(self, 'value', decimal_value)
-
-    def __str__(self) -> str:
-        return str(self.value.quantize(Decimal('0.000000001'), rounding=ROUND_HALF_UP))
-
-    def __repr__(self) -> str:
-        return f"Volume('{self.value}')"
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Volume):
-            return NotImplemented
-        return self.value == other.value
-
-    def __hash__(self) -> int:
-        return hash(self.value)
-
 
 @dataclass(frozen=True)
 class Money:

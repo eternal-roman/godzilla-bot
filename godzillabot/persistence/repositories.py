@@ -62,7 +62,9 @@ class TradeRepository:
                 'amount': qty,
                 'price': price,
                 'cost': price * qty,
-                # TODO: trades table does not store fee data; extend schema to persist fee_cost
+                # FIXME(audit-F08): trades table has no fee_cost column.  All cost-basis
+                # calculations exclude fees, overstating profitability.  Add fee_cost
+                # to the trades schema and populate it during trade execution.
                 'fee': {'cost': 0}, 'timestamp': r['created_at'],
                 'pair': f"{r['pair_base']}/{r['pair_quote']}",
             })

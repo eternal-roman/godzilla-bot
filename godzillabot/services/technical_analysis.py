@@ -959,10 +959,8 @@ def analyze_pair(
     current_price = closes[-1] if closes else 0
     price_info = {
         'current': current_price,
-        # NOTE: These are based on the last 6 candles, not necessarily 24h.
-        # Actual time span depends on the candle timeframe used.
-        'high_24h': max(highs[-6:]) if len(highs) >= 6 else current_price,
-        'low_24h': min(lows[-6:]) if len(lows) >= 6 else current_price,
+        'high_recent': max(highs[-6:]) if len(highs) >= 6 else current_price,
+        'low_recent': min(lows[-6:]) if len(lows) >= 6 else current_price,
     }
 
     # Volatility info

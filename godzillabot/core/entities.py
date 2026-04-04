@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from .value_objects import Price, Quantity, Volume, Money, TradingPair, TradeId, Percentage
+from .value_objects import Price, Quantity, Money, TradingPair, TradeId, Percentage
 from .enums import TradeSide, TradeStatus, OrderType
 
 
@@ -124,6 +124,14 @@ class Position:
         return Money(self.quantity.value * current_price.value, "USD")
 
     def add_to_position(self, quantity: Quantity, price: Price) -> None:
+        """Add to position using weighted-average entry price.
+
+        NOTE: This uses weighted-average cost, NOT FIFO.  The FIFO cost-basis
+        calculation lives in portfolio_tracker.py (``_compute_fifo_cost_basis``)
+        and is used for P&L reporting.  This method is intentionally simpler
+        because it only tracks the blended entry for stop-loss / take-profit
+        placement, not for tax-lot accounting.
+        """
         if self.is_closed:
             raise ValueError("Cannot add to a closed position")
         total_cost = self.quantity.value * self.entry_price.value + quantity.value * price.value

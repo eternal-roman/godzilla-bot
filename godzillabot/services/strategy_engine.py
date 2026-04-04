@@ -56,14 +56,16 @@ class StrategyEngine:
         if has_open_grid and regime in ('ranging', 'consolidating', 'unknown'):
             return 'grid_trading'
 
-        # If grid is active but regime changed to strong trend, close grid
-        # TODO: This is a stub -- currently only logs. Implement actual grid
-        # recalibration or cancellation when regime shifts significantly.
+        # If grid is active but regime changed to strong trend, signal that the
+        # grid is stale.  Return 'trend_following' so the orchestrator stops
+        # placing new grid orders and switches to trend mode.
+        # TODO: Implement full grid cancellation / recalibration here.
         if has_open_grid and regime in ('strong_uptrend', 'strong_downtrend'):
-            logger.info(
+            logger.warning(
                 f"{Colors.WARNING}[Strategy]{Colors.RESET} "
-                f"Regime shifted to {regime} -- grid should be recalibrated"
+                f"Regime shifted to {regime} -- grid is stale, switching to trend_following"
             )
+            return 'trend_following'
 
         strategy = self.REGIME_STRATEGY_MAP.get(regime, 'cash_preservation')
 

@@ -29,29 +29,6 @@ class TradeStatus(Enum):
     FAILED = "FAILED"
 
 
-class ExecutionStatus(Enum):
-    """Trade execution status."""
-    SUCCESS = "SUCCESS"
-    FAILED = "FAILED"
-    PENDING = "PENDING"
-    PARTIAL = "PARTIAL"
-
-
-class MarketCondition(Enum):
-    """Market condition enumeration."""
-    BULLISH = "BULLISH"
-    BEARISH = "BEARISH"
-    NEUTRAL = "NEUTRAL"
-    VOLATILE = "VOLATILE"
-
-
-class TechnicalSignal(Enum):
-    """Technical analysis signal."""
-    BUY = "BUY"
-    SELL = "SELL"
-    HOLD = "HOLD"
-
-
 class TradingMode(Enum):
     """Trading mode enumeration."""
     LIVE = "live"
