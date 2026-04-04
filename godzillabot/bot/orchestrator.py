@@ -142,8 +142,12 @@ class TradingOrchestrator:
                 f"{Colors.INFO}[System]{Colors.RESET} "
                 f"Portfolio peak initialized: ${total_value:,.2f}"
             )
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[System]{Colors.RESET} "
+                f"Could not initialize portfolio peak: {e}. "
+                f"Circuit breaker may not activate until peak is set."
+            )
 
         # Restore daily P&L from journal (survives restarts)
         try:
@@ -494,11 +498,19 @@ class TradingOrchestrator:
         ohlcv_4h = await self._market_data.fetch_ohlcv(pair_symbol, '4h', limit=250)
         ohlcv_1h = await self._market_data.fetch_ohlcv(pair_symbol, '1h', limit=250)
 
-        # Run analysis
-        if ohlcv_4h and ohlcv_1h and len(ohlcv_1h) >= 30:
+        # Run analysis (need sufficient candles for indicator accuracy)
+        if ohlcv_4h and ohlcv_1h and len(ohlcv_4h) >= 30 and len(ohlcv_1h) >= 30:
             analysis = multi_timeframe_analysis(ohlcv_4h, ohlcv_1h)
+        elif ohlcv_4h and len(ohlcv_4h) >= 30:
+            analysis = analyze_pair(ohlcv_4h, timeframe='4h')
         else:
-            analysis = analyze_pair(ohlcv_4h or [], timeframe='4h')
+            logger.warning(
+                f"{Colors.WARNING}[Analysis]{Colors.RESET} "
+                f"{pair_symbol}: Insufficient OHLCV data "
+                f"(4h={len(ohlcv_4h) if ohlcv_4h else 0}, "
+                f"1h={len(ohlcv_1h) if ohlcv_1h else 0})"
+            )
+            analysis = analyze_pair(ohlcv_4h or ohlcv_1h or [], timeframe='4h')
 
         # Get current position info
         position = await self._position_repo.find_by_asset(pair.base)
@@ -590,11 +602,15 @@ class TradingOrchestrator:
 
         # -- Trend Following / AI Decision --
         # Calculate fee break-even (maker entry, taker exit)
-        trade_size_est = portfolio.cash_usd * 0.1 if portfolio.cash_usd > 0 else 1000
-        fees = calculate_fees(
-            Decimal(str(trade_size_est)),
-            entry_type='maker', exit_type='taker',
-        )
+        try:
+            trade_size_est = portfolio.cash_usd * 0.1 if portfolio.cash_usd > 0 else 1000
+            fees = calculate_fees(
+                Decimal(str(max(1, trade_size_est))),
+                entry_type='maker', exit_type='taker',
+            )
+        except Exception:
+            from types import SimpleNamespace
+            fees = SimpleNamespace(break_even_pct=Decimal('0.065'))
 
         # Get learning context from journal
         perf_summary = await self._journal.get_performance_summary()

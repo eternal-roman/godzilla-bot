@@ -196,7 +196,10 @@ class MarketDataService:
             return candles or []
         except Exception as e:
             logger.warning(f"Failed to fetch OHLCV for {pair} ({timeframe}): {e}")
-            return self._ohlcv_cache.get(cache_key, [])
+            cached = self._ohlcv_cache.get(cache_key, [])
+            if cached:
+                logger.info(f"Using cached OHLCV for {pair} ({len(cached)} candles)")
+            return cached
 
     def get_cached_price(self, pair: str) -> Optional[Price]:
         """Get last cached price for a pair."""

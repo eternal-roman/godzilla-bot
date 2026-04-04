@@ -201,7 +201,7 @@ class MarketDataRepository:
         for candle in candles:
             try:
                 ts, o, h, l, c, v = candle[:6]
-                ts_dt = datetime.fromtimestamp(ts / 1000) if ts > 1e10 else datetime.fromtimestamp(ts)
+                ts_dt = datetime.fromtimestamp(ts / 1000, tz=timezone.utc) if ts > 1e10 else datetime.fromtimestamp(ts, tz=timezone.utc)
                 await self._db.execute("""
                     INSERT OR REPLACE INTO ohlcv_data
                     (pair_base, pair_quote, timeframe, timestamp, open, high, low, close, volume)

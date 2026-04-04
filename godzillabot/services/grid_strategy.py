@@ -144,10 +144,14 @@ class GridStrategy:
         if grid_spacing <= 0:
             return None
 
-        # Number of grid levels from range
+        # Number of grid levels from range (clamped to safe bounds)
         grid_range = donchian_upper - donchian_lower
+        if grid_range <= 0:
+            return None
         num_levels = int(grid_range / grid_spacing)
         num_levels = max(self._min_levels, min(self._max_levels, num_levels))
+        if num_levels <= 0:
+            return None
 
         # Recalculate spacing to fit exactly within bounds
         grid_spacing = grid_range / num_levels

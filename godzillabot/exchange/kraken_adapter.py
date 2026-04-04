@@ -271,6 +271,8 @@ class KrakenExchangeAdapter:
             'average', 'status', 'order_type' ('limit' or 'market_fallback').
         """
         self._ensure_initialized()
+        if amount <= 0 or price <= 0:
+            raise ValueError(f"Invalid order params: amount={amount}, price={price}")
         order = await self.create_limit_order(symbol, side, amount, price, post_only=True)
         order_id = order.get('id')
 

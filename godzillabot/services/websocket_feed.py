@@ -285,8 +285,11 @@ class KrakenWebSocketFeed:
         """Attempt to reconnect with exponential backoff."""
         delay = initial_delay
         max_delay = 300.0  # 5 minutes max
+        max_attempts = 50  # give up after ~50 attempts
+        attempt = 0
 
-        while not self._connected:
+        while not self._connected and attempt < max_attempts:
+            attempt += 1
             logger.info(
                 f"{Colors.WARNING}[WebSocket]{Colors.RESET} "
                 f"Reconnecting in {delay:.0f}s..."
@@ -302,3 +305,10 @@ class KrakenWebSocketFeed:
                     f"Reconnect failed: {e}"
                 )
             delay = min(delay * 2, max_delay)
+
+        if not self._connected:
+            logger.error(
+                f"{Colors.ERROR}[WebSocket]{Colors.RESET} "
+                f"Gave up reconnecting after {max_attempts} attempts. "
+                f"Falling back to REST-only mode."
+            )
