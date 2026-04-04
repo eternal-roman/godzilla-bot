@@ -109,12 +109,17 @@ class TradeJournal:
         return row['id'] if row else None
 
     async def get_today_realized_pnl(self) -> float:
-        """Sum realized PnL from journal entries closed today (UTC)."""
+        """Sum realized PnL from journal entries closed today (UTC).
+
+        Uses SQLite's ``DATE()`` function on the stored ISO-8601 timestamp
+        so the comparison is robust to timezone suffix drift (``Z`` vs
+        ``+00:00``) instead of relying on lexicographic string ordering.
+        """
         today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
         row = await self._db.fetchone(
             """SELECT COALESCE(SUM(outcome_pnl_usd), 0) as total
                FROM decision_journal
-               WHERE closed_at >= ? AND outcome IN ('WIN', 'LOSS')""",
+               WHERE DATE(closed_at) = ? AND outcome IN ('WIN', 'LOSS')""",
             (today,),
         )
         return float(row['total']) if row else 0.0

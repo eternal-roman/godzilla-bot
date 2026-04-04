@@ -97,8 +97,10 @@ class ConsoleApplication:
             # Initialize AI engine
             ai_engine = AIDecisionEngine(self._settings.ai)
 
-            # Initialize risk manager
-            risk_manager = RiskManager(self._settings.risk)
+            # Initialize risk manager (passes TradingConfig for confidence_threshold)
+            risk_manager = RiskManager(
+                self._settings.risk, trading_config=self._settings.trading,
+            )
 
             # Create orchestrator
             self._orchestrator = TradingOrchestrator(
@@ -142,12 +144,12 @@ class ConsoleApplication:
             try:
                 await self._exchange.close()
             except Exception as e:
-                logger.debug(f"Exchange close error during shutdown: {e}")
+                logger.warning(f"Exchange close error during shutdown: {e}")
 
         if self._database:
             try:
                 await self._database.close()
             except Exception as e:
-                logger.debug(f"Database close error during shutdown: {e}")
+                logger.warning(f"Database close error during shutdown: {e}")
 
         logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot stopped.")

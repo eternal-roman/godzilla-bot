@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 from decimal import Decimal
 
-from godzillabot.config import RiskConfig
+from godzillabot.config import RiskConfig, TradingConfig
 from godzillabot.services.ai_decision_engine import AIDecision
 from godzillabot.services.fee_calculator import calculate_fees
 from godzillabot.services.technical_analysis import SessionContext
@@ -44,9 +44,23 @@ class RiskManager:
     """
 
     MIN_TRADE_SIZE_USD = 10.0  # Exchange minimum + fees viability floor
+    # Session gates require higher confidence than the base threshold to
+    # compensate for lower liquidity / wider spreads.
+    OFF_HOURS_CONFIDENCE_FLOOR = 0.80
+    WEEKEND_CONFIDENCE_FLOOR = 0.80
 
-    def __init__(self, config: RiskConfig):
+    def __init__(
+        self,
+        config: RiskConfig,
+        trading_config: Optional[TradingConfig] = None,
+    ):
         self._config = config
+        # Pull the user-configurable confidence threshold from TradingConfig
+        # so config.json changes actually take effect. Fall back to 0.6 when
+        # the orchestrator does not inject a TradingConfig (unit tests).
+        self._confidence_threshold: float = (
+            trading_config.confidence_threshold if trading_config is not None else 0.6
+        )
         self._daily_pnl: float = 0.0
         self._portfolio_peak: float = 0.0
         self._portfolio_floor: float = 0.0  # profit lock-in floor
@@ -121,27 +135,34 @@ class RiskManager:
         # -- Gate 0: Session-based entry restrictions --
         if session and decision.action == 'BUY':
             # Block new entries during off-hours unless high confidence
-            if session.primary_session == 'off_hours' and decision.confidence < 0.80:
+            if (session.primary_session == 'off_hours'
+                    and decision.confidence < self.OFF_HOURS_CONFIDENCE_FLOOR):
                 return self._reject(
                     f"Off-hours session (21:00-00:00 UTC): "
-                    f"confidence {decision.confidence:.0%} below 80% threshold "
+                    f"confidence {decision.confidence:.0%} below "
+                    f"{self.OFF_HOURS_CONFIDENCE_FLOOR:.0%} threshold "
                     f"for low-liquidity periods",
                     pair=pair,
                 )
             # Block new entries on weekends unless high confidence
-            if session.is_weekend and decision.confidence < 0.80:
+            if session.is_weekend and decision.confidence < self.WEEKEND_CONFIDENCE_FLOOR:
                 return self._reject(
                     f"Weekend trading: confidence {decision.confidence:.0%} below "
-                    f"80% threshold (reduced volume, wider spreads)",
+                    f"{self.WEEKEND_CONFIDENCE_FLOOR:.0%} threshold "
+                    f"(reduced volume, wider spreads)",
                     pair=pair,
                 )
 
         # NOTE: Peak was already updated at the top of assess_trade.
         # _adaptive_risk_pct uses previous_peak for profit lock-in detection.
 
-        # -- Gate 1: Confidence threshold --
-        if decision.confidence < 0.6:
-            return self._reject(f"Confidence too low: {decision.confidence:.0%} < 60%", pair=pair)
+        # -- Gate 1: Confidence threshold (from trading.confidence_threshold) --
+        if decision.confidence < self._confidence_threshold:
+            return self._reject(
+                f"Confidence too low: {decision.confidence:.0%} "
+                f"< {self._confidence_threshold:.0%}",
+                pair=pair,
+            )
 
         # -- Gate 2: Daily loss limit --
         if self._daily_pnl < -(portfolio_value * self._config.max_daily_loss_pct):

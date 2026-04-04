@@ -2,6 +2,7 @@
 
 import logging
 import sys
+from logging.handlers import RotatingFileHandler
 from typing import Optional
 
 
@@ -36,11 +37,16 @@ def setup_logging(level: str = "INFO", log_file: Optional[str] = None) -> None:
     console_handler.setFormatter(ConsoleFormatter())
     root_logger.addHandler(console_handler)
 
-    # File handler if specified
+    # File handler if specified (rotates at 10 MB, keeps 5 backups)
     if log_file:
         from pathlib import Path
         Path(log_file).parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(log_file, encoding='utf-8')
+        file_handler = RotatingFileHandler(
+            log_file,
+            maxBytes=10 * 1024 * 1024,
+            backupCount=5,
+            encoding='utf-8',
+        )
         file_handler.setFormatter(logging.Formatter(
             '%(asctime)s [%(levelname)s] %(name)s: %(message)s'
         ))

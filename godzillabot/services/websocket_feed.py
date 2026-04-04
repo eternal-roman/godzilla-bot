@@ -89,8 +89,12 @@ class KrakenWebSocketFeed:
                 f"{Colors.ERROR}[WebSocket]{Colors.RESET} "
                 f"Failed to connect: {e}"
             )
-            # Schedule reconnect
-            self._schedule_reconnect()
+            # Schedule reconnect only if we are NOT already inside the
+            # reconnect loop. The reconnect loop calls start() directly,
+            # so a naive schedule here would spawn nested reconnect
+            # tasks on every failed attempt (F-18).
+            if self._reconnect_task is None or self._reconnect_task.done():
+                self._schedule_reconnect()
 
     async def stop(self) -> None:
         """Disconnect from the WebSocket."""
