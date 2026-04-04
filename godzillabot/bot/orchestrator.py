@@ -137,6 +137,7 @@ class TradingOrchestrator:
                     pass
 
             self._monitor.set_portfolio_peak(total_value)
+            self._risk.update_portfolio_peak(total_value)
             logger.info(
                 f"{Colors.INFO}[System]{Colors.RESET} "
                 f"Portfolio peak initialized: ${total_value:,.2f}"
@@ -535,6 +536,19 @@ class TradingOrchestrator:
             )
             return
 
+        # Cancel stale grid when regime has shifted away from ranging.
+        # strategy_engine returns 'trend_following' when has_open_grid and the
+        # regime became 'strong_uptrend' or 'strong_downtrend'.  The grid orders
+        # on the exchange must be cancelled before we proceed with trend-following
+        # logic; otherwise they fill at stale levels while the bot trades the
+        # opposite direction.
+        if has_grid and strategy in ('trend_following', 'mean_reversion'):
+            logger.info(
+                f"{Colors.WARNING}[Strategy]{Colors.RESET} "
+                f"{pair_symbol}: Cancelling stale grid (regime shifted to {regime})"
+            )
+            await self._grid_strategy.cancel_grid(pair_symbol)
+
         # Route to mean reversion strategy
         decision = None  # will be set by MR or AI below
         if strategy == 'mean_reversion':
@@ -921,6 +935,22 @@ class TradingOrchestrator:
                     price=Price(exec_price),
                 )
             trade.execute(Price(exec_price))
+
+            # Calculate and record the actual round-trip fee paid.
+            # Entry type: limit for BUY (maker), market for SELL (taker).
+            # Exit type: taker for BUY (assumed market exit at SL/TP).
+            try:
+                trade_size_usd = Decimal(str(filled_qty * exec_price))
+                entry_type = 'limit' if order_type_used != 'market_fallback' else 'taker'
+                fee_result = calculate_fees(
+                    trade_amount_usd=trade_size_usd,
+                    entry_type='maker' if entry_type == 'limit' else 'taker',
+                    exit_type='taker',
+                )
+                trade.fee_cost = float(fee_result.round_trip_fee_usd)
+            except Exception:
+                trade.fee_cost = 0.0
+
             await self._trade_repo.save(trade)
 
             # Update position
