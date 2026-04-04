@@ -317,6 +317,19 @@ FOREX SESSION AWARENESS (time-based edge):
         else:
             pos_text = "  No current position"
 
+        # -- Recent trade outcomes --
+        trades_text = "  No recent trades."
+        if context.recent_trades:
+            trade_lines = []
+            for t in context.recent_trades[:5]:
+                side = t.get('side', '?').upper()
+                pnl = t.get('pnl', 0)
+                price = t.get('price', 0)
+                trade_lines.append(
+                    f"  {side} @ ${price:,.4f} | PnL: ${pnl:+,.2f}"
+                )
+            trades_text = "\n".join(trade_lines)
+
         # -- Performance history section --
         perf_text = context.performance_summary or "  No historical data yet."
 
@@ -411,6 +424,9 @@ POSITION:
 
 FEES:
   Round-trip break-even: {context.fee_break_even_pct:.3f}%
+
+RECENT TRADE OUTCOMES:
+{trades_text}
 
 PERFORMANCE HISTORY:
 {perf_text}
@@ -673,8 +689,8 @@ Provide your final decision as JSON."""
             reasoning=data.get('reasoning', 'No reasoning provided'),
             pair=pair,
             suggested_size_pct=max(0.0, min(1.0, float(data.get('suggested_size_pct', 0.0)))),
-            stop_loss_pct=data.get('stop_loss_pct'),
-            take_profit_pct=data.get('take_profit_pct'),
+            stop_loss_pct=max(0.01, min(0.20, float(data['stop_loss_pct']))) if data.get('stop_loss_pct') is not None else None,
+            take_profit_pct=max(0.02, min(0.50, float(data['take_profit_pct']))) if data.get('take_profit_pct') is not None else None,
             urgency=data.get('urgency', 'normal'),
             risk_score=max(0.0, min(1.0, float(data.get('risk_score', 0.5)))),
         )

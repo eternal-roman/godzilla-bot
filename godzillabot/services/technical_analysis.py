@@ -349,7 +349,9 @@ def compute_rsi(closes: List[float], period: int = 14) -> Optional[IndicatorResu
         signal = 'bearish'
     elif rsi <= 30:
         signal = 'bullish'
-    elif rsi >= 50:
+    elif 40 <= rsi <= 60:
+        signal = 'neutral'
+    elif rsi > 60:
         signal = 'bullish'
     else:
         signal = 'bearish'
@@ -590,17 +592,17 @@ def compute_bollinger_bands(
     band_width_val = upper - lower
     pct_b = (current_price - lower) / band_width_val if band_width_val > 0 else 0.5
 
-    # Signal: price position relative to bands
+    # Signal: price position relative to bands (mean reversion interpretation)
     if pct_b <= 0.2:
         signal = 'bullish'  # near lower band -- potential bounce
     elif pct_b >= 0.8:
         signal = 'bearish'  # near upper band -- potential pullback
-    elif pct_b < 0.5:
-        signal = 'bullish'  # below middle
-    elif pct_b > 0.5:
-        signal = 'bearish'  # above middle
+    elif 0.35 <= pct_b <= 0.65:
+        signal = 'neutral'  # mid-band -- no clear signal
+    elif pct_b < 0.35:
+        signal = 'bullish'  # below middle, leaning toward lower band
     else:
-        signal = 'neutral'
+        signal = 'bearish'  # above middle, leaning toward upper band
 
     return IndicatorResult(
         name='Bollinger', value=round(pct_b, 4), signal=signal,

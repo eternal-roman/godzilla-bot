@@ -191,8 +191,10 @@ class PositionMonitor:
             trail_mult = getattr(
                 self._risk_config, 'trailing_stop_atr_multiplier', 1.5
             )
-            # Use a percentage-based trail as fallback (3% of high watermark)
-            trail_distance = high_watermark * 0.03 * trail_mult
+            trail_base_pct = getattr(
+                self._risk_config, 'trailing_stop_base_pct', 0.03
+            )
+            trail_distance = high_watermark * trail_base_pct * trail_mult
             trailing_sl = high_watermark - trail_distance
 
             # Only use trailing stop if it's higher than the original stop loss
@@ -357,11 +359,17 @@ class PositionMonitor:
                             f"Circuit breaker exit failed for {pos.asset}: {e}"
                         )
 
-            self._halted = True
-            logger.error(
-                f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
-                f"Trading HALTED. Manual intervention required."
-            )
+            if not dry_run:
+                self._halted = True
+                logger.error(
+                    f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
+                    f"Trading HALTED. Manual intervention required."
+                )
+            else:
+                logger.error(
+                    f"{Colors.ERROR}[CIRCUIT BREAKER][DRY RUN]{Colors.RESET} "
+                    f"Would HALT trading. Manual review recommended."
+                )
         elif drawdown_pct >= emergency_threshold * 0.7:
             logger.warning(
                 f"{Colors.WARNING}[Monitor]{Colors.RESET} "
@@ -380,8 +388,13 @@ class PositionMonitor:
         )
 
     def set_portfolio_peak(self, value: float) -> None:
-        """Set the portfolio peak value (call on startup)."""
-        self._portfolio_peak = value
+        """Ratchet the portfolio peak upward (never decreases).
+
+        Called each cycle and on startup to track the all-time high
+        for circuit-breaker drawdown detection.
+        """
+        if value > self._portfolio_peak:
+            self._portfolio_peak = value
 
     @staticmethod
     def _elapsed_hours(dt: datetime) -> float:

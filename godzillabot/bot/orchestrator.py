@@ -142,6 +142,22 @@ class TradingOrchestrator:
                 f"{Colors.INFO}[System]{Colors.RESET} "
                 f"Portfolio peak initialized: ${total_value:,.2f}"
             )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[System]{Colors.RESET} "
+                f"Could not initialize portfolio peak: {e}. "
+                f"Circuit breaker may not activate until peak is set."
+            )
+
+        # Restore daily P&L from journal (survives restarts)
+        try:
+            today_pnl = await self._journal.get_today_realized_pnl()
+            if today_pnl != 0:
+                self._risk.set_daily_pnl(today_pnl)
+                logger.info(
+                    f"{Colors.INFO}[System]{Colors.RESET} "
+                    f"Daily PnL restored from journal: ${today_pnl:+,.2f}"
+                )
         except Exception:
             pass
 
@@ -183,8 +199,22 @@ class TradingOrchestrator:
             )
 
     async def stop(self) -> None:
-        """Stop the trading loop and WebSocket feed."""
+        """Stop the trading loop, cancel grid orders, and close WebSocket feed."""
         self._running = False
+        # Cancel all active grid orders on the exchange before shutting down
+        try:
+            dry_run = self._settings.trading.mode == 'dry_run'
+            if not dry_run:
+                await self._grid_strategy.cancel_all_grids()
+                logger.info(
+                    f"{Colors.SYSTEM}[System]{Colors.RESET} "
+                    f"All grid orders cancelled on exchange"
+                )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[System]{Colors.RESET} "
+                f"Failed to cancel grid orders on shutdown: {e}"
+            )
         try:
             await self._ws_feed.stop()
         except Exception:
@@ -333,7 +363,7 @@ class TradingOrchestrator:
 
     async def _run_cycle(self) -> None:
         """Execute one complete trading cycle."""
-        cycle_start = datetime.now()
+        cycle_start = datetime.now(timezone.utc)
         logger.info(
             f"\n{Colors.HEADER}"
             f"{'=' * 70}\n"
@@ -420,7 +450,7 @@ class TradingOrchestrator:
         except Exception:
             pass
 
-        elapsed = (datetime.now() - cycle_start).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - cycle_start).total_seconds()
         logger.info(
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
             f"Cycle #{self._cycle_count} completed in {elapsed:.1f}s"
@@ -468,11 +498,19 @@ class TradingOrchestrator:
         ohlcv_4h = await self._market_data.fetch_ohlcv(pair_symbol, '4h', limit=250)
         ohlcv_1h = await self._market_data.fetch_ohlcv(pair_symbol, '1h', limit=250)
 
-        # Run analysis
-        if ohlcv_4h and ohlcv_1h and len(ohlcv_1h) >= 30:
+        # Run analysis (need sufficient candles for indicator accuracy)
+        if ohlcv_4h and ohlcv_1h and len(ohlcv_4h) >= 30 and len(ohlcv_1h) >= 30:
             analysis = multi_timeframe_analysis(ohlcv_4h, ohlcv_1h)
+        elif ohlcv_4h and len(ohlcv_4h) >= 30:
+            analysis = analyze_pair(ohlcv_4h, timeframe='4h')
         else:
-            analysis = analyze_pair(ohlcv_4h or [], timeframe='4h')
+            logger.warning(
+                f"{Colors.WARNING}[Analysis]{Colors.RESET} "
+                f"{pair_symbol}: Insufficient OHLCV data "
+                f"(4h={len(ohlcv_4h) if ohlcv_4h else 0}, "
+                f"1h={len(ohlcv_1h) if ohlcv_1h else 0})"
+            )
+            analysis = analyze_pair(ohlcv_4h or ohlcv_1h or [], timeframe='4h')
 
         # Get current position info
         position = await self._position_repo.find_by_asset(pair.base)
@@ -519,6 +557,7 @@ class TradingOrchestrator:
                 bb_middle=params.get('bb_middle') or current_price,
                 volume_ratio=params.get('volume_ratio', 1.0),
                 has_position=has_mr_position,
+                entry_price=pos_entry,
             )
             if signal.action != 'HOLD':
                 logger.info(
@@ -563,11 +602,15 @@ class TradingOrchestrator:
 
         # -- Trend Following / AI Decision --
         # Calculate fee break-even (maker entry, taker exit)
-        trade_size_est = portfolio.cash_usd * 0.1 if portfolio.cash_usd > 0 else 1000
-        fees = calculate_fees(
-            Decimal(str(trade_size_est)),
-            entry_type='maker', exit_type='taker',
-        )
+        try:
+            trade_size_est = portfolio.cash_usd * 0.1 if portfolio.cash_usd > 0 else 1000
+            fees = calculate_fees(
+                Decimal(str(max(1, trade_size_est))),
+                entry_type='maker', exit_type='taker',
+            )
+        except Exception:
+            from types import SimpleNamespace
+            fees = SimpleNamespace(break_even_pct=Decimal('0.065'))
 
         # Get learning context from journal
         perf_summary = await self._journal.get_performance_summary()
@@ -701,7 +744,7 @@ class TradingOrchestrator:
         indicators = analysis.get('indicators', {})
         atr_result = indicators.get('atr')
         atr_val = atr_result if isinstance(atr_result, (int, float)) else 0
-        donchian = indicators.get('donchian', {})
+        donchian = indicators.get('donchian_20', {})
         regime = analysis.get('regime', 'unknown')
 
         if self._grid_strategy.has_active_grid(pair_symbol):
@@ -823,16 +866,24 @@ class TradingOrchestrator:
 
                 # Check if order was actually filled
                 filled_qty = order.get('filled', 0) or 0
+                order_status = order.get('status', 'unknown')
                 if filled_qty <= 0:
                     logger.warning(
                         f"{Colors.WARNING}[Execution]{Colors.RESET} "
-                        f"BUY order for {symbol} got zero fill, skipping"
+                        f"BUY order for {symbol} got zero fill "
+                        f"(status={order_status}), skipping"
                     )
                     return
+                if filled_qty < assessment.position_size_qty * 0.99:
+                    logger.warning(
+                        f"{Colors.WARNING}[Execution]{Colors.RESET} "
+                        f"BUY partial fill for {symbol}: "
+                        f"{filled_qty:.6f}/{assessment.position_size_qty:.6f} "
+                        f"({filled_qty/assessment.position_size_qty*100:.0f}%)"
+                    )
 
             elif decision.action == 'SELL' and existing_position:
                 sell_qty = float(existing_position.quantity.value)
-                # SELL exits use market orders for guaranteed execution
                 order = await self._exchange.create_order(
                     symbol=symbol, type='market', side='sell',
                     amount=sell_qty,
@@ -890,7 +941,7 @@ class TradingOrchestrator:
                         entry_price=Price(exec_price),
                         stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
                         take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
-                        created_at=datetime.now(),
+                        created_at=datetime.now(timezone.utc),
                     )
                     await self._position_repo.save(new_pos)
 

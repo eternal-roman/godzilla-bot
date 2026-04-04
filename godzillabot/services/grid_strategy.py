@@ -15,7 +15,7 @@ Grid is recalibrated when:
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
 from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
@@ -50,7 +50,7 @@ class GridState:
     capital_allocated: float
     creation_atr: float
     levels: List[GridLevel] = field(default_factory=list)
-    created_at: datetime = field(default_factory=datetime.now)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     is_active: bool = True
     total_profit_usd: float = 0.0
     fills_count: int = 0
@@ -144,10 +144,14 @@ class GridStrategy:
         if grid_spacing <= 0:
             return None
 
-        # Number of grid levels from range
+        # Number of grid levels from range (clamped to safe bounds)
         grid_range = donchian_upper - donchian_lower
+        if grid_range <= 0:
+            return None
         num_levels = int(grid_range / grid_spacing)
         num_levels = max(self._min_levels, min(self._max_levels, num_levels))
+        if num_levels <= 0:
+            return None
 
         # Recalculate spacing to fit exactly within bounds
         grid_spacing = grid_range / num_levels
@@ -346,7 +350,7 @@ class GridStrategy:
                 if status == 'closed':
                     # Order filled
                     level.status = 'FILLED'
-                    level.filled_at = datetime.now()
+                    level.filled_at = datetime.now(timezone.utc)
                     grid.fills_count += 1
 
                     fill_price = order_status.get('average') or level.price
@@ -365,7 +369,7 @@ class GridStrategy:
                         """UPDATE grid_orders
                            SET status = 'FILLED', filled_at = ?, profit_usd = ?
                            WHERE exchange_order_id = ?""",
-                        (datetime.now().isoformat(), level.profit_usd,
+                        (datetime.now(timezone.utc).isoformat(), level.profit_usd,
                          level.order_id),
                     )
 

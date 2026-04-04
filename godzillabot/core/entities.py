@@ -1,7 +1,7 @@
 """Core domain entities for the trading system."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Optional
 
@@ -20,7 +20,7 @@ class Trade:
     price: Price
     order_type: OrderType
     status: TradeStatus
-    created_at: datetime = field(default_factory=datetime.now)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     executed_at: Optional[datetime] = None
     executed_price: Optional[Price] = None
     stop_loss: Optional[Price] = None
@@ -75,7 +75,7 @@ class Trade:
         if self.status != TradeStatus.PENDING:
             raise ValueError(f"Cannot execute trade in status {self.status}")
         self.status = TradeStatus.EXECUTED
-        self.executed_at = datetime.now()
+        self.executed_at = datetime.now(timezone.utc)
         self.executed_price = executed_price
 
     def cancel(self, reason: str) -> None:
@@ -135,7 +135,7 @@ class Position:
             raise ValueError("Position is already closed")
         self.is_closed = True
         self.exit_price = exit_price
-        self.closed_at = datetime.now()
+        self.closed_at = datetime.now(timezone.utc)
         exit_value = self.quantity.value * exit_price.value
         entry_value = self.quantity.value * self.entry_price.value
         self.realized_pnl = Money(exit_value - entry_value, "USD")

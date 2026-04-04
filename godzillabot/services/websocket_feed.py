@@ -22,6 +22,9 @@ class KrakenWebSocketFeed:
     updated by the WebSocket stream and read by trading components.
     """
 
+    MAX_RECONNECT_DELAY = 300.0  # 5 minutes ceiling for backoff
+    MAX_RECONNECT_ATTEMPTS = 50  # give up after this many tries
+
     def __init__(self):
         self._ws_client = None
         self._price_cache: Dict[str, dict] = {}   # symbol -> ticker data
@@ -98,8 +101,8 @@ class KrakenWebSocketFeed:
             try:
                 # stop() is synchronous in python-kraken-sdk v3.x
                 self._ws_client.stop()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"WebSocket close error (non-critical): {e}")
             self._ws_client = None
         logger.info(
             f"{Colors.SYSTEM}[WebSocket]{Colors.RESET} Disconnected"
@@ -284,9 +287,12 @@ class KrakenWebSocketFeed:
     async def _reconnect_loop(self, initial_delay: float = 5.0) -> None:
         """Attempt to reconnect with exponential backoff."""
         delay = initial_delay
-        max_delay = 300.0  # 5 minutes max
+        max_delay = self.MAX_RECONNECT_DELAY
+        max_attempts = self.MAX_RECONNECT_ATTEMPTS
+        attempt = 0
 
-        while not self._connected:
+        while not self._connected and attempt < max_attempts:
+            attempt += 1
             logger.info(
                 f"{Colors.WARNING}[WebSocket]{Colors.RESET} "
                 f"Reconnecting in {delay:.0f}s..."
@@ -302,3 +308,10 @@ class KrakenWebSocketFeed:
                     f"Reconnect failed: {e}"
                 )
             delay = min(delay * 2, max_delay)
+
+        if not self._connected:
+            logger.error(
+                f"{Colors.ERROR}[WebSocket]{Colors.RESET} "
+                f"Gave up reconnecting after {max_attempts} attempts. "
+                f"Falling back to REST-only mode."
+            )

@@ -142,13 +142,13 @@ class ConsoleApplication:
         if self._exchange:
             try:
                 await self._exchange.close()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Exchange close error during shutdown: {e}")
 
         if self._database:
             try:
                 await self._database.close()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Database close error during shutdown: {e}")
 
         logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot stopped.")

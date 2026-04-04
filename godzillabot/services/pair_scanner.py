@@ -203,7 +203,7 @@ class PairScanner:
 
             for pair, result in zip(batch, results):
                 if isinstance(result, Exception):
-                    logger.debug(f"Scanner: skip {pair}: {result}")
+                    logger.debug(f"Scanner: skip {pair}: {result}", exc_info=result)
                 elif result is not None:
                     opportunities.append(result)
 

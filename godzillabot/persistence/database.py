@@ -21,7 +21,7 @@ class Database:
 
     async def initialize(self) -> None:
         """Initialize connection and create tables."""
-        self._connection = await aiosqlite.connect(self.db_path, isolation_level=None)
+        self._connection = await aiosqlite.connect(self.db_path)
         self._connection.row_factory = aiosqlite.Row
         await self._connection.execute("PRAGMA foreign_keys = ON")
         await self._connection.execute("PRAGMA journal_mode = WAL")

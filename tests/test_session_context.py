@@ -56,6 +56,7 @@ def test_all_sessions():
             print(f"         Expected vol_bias={exp_vol}, got={ctx.volatility_bias}")
 
     print("=" * 90)
+    assert all_passed, "One or more session context tests failed (see output above)"
 
 
 def test_weekend():
