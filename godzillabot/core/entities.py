@@ -26,6 +26,7 @@ class Trade:
     stop_loss: Optional[Price] = None
     take_profit: Optional[Price] = None
     cancel_reason: Optional[str] = None
+    fee_cost: float = 0.0  # round-trip fee paid in quote currency
 
     @classmethod
     def create_market_buy(

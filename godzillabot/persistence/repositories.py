@@ -21,8 +21,9 @@ class TradeRepository:
         await self._db.execute("""
             INSERT OR REPLACE INTO trades
             (id, pair_base, pair_quote, side, order_type, quantity, price,
-             status, created_at, executed_at, executed_price, stop_loss, take_profit, cancel_reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             status, created_at, executed_at, executed_price, stop_loss, take_profit,
+             cancel_reason, fee_cost)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             str(trade.id), trade.pair.base, trade.pair.quote,
             trade.side.value, trade.order_type.value,
@@ -33,6 +34,7 @@ class TradeRepository:
             float(trade.stop_loss.value) if trade.stop_loss else None,
             float(trade.take_profit.value) if trade.take_profit else None,
             trade.cancel_reason,
+            float(trade.fee_cost),
         ))
         await self._db.commit()
 
@@ -62,10 +64,8 @@ class TradeRepository:
                 'amount': qty,
                 'price': price,
                 'cost': price * qty,
-                # FIXME(audit-F08): trades table has no fee_cost column.  All cost-basis
-                # calculations exclude fees, overstating profitability.  Add fee_cost
-                # to the trades schema and populate it during trade execution.
-                'fee': {'cost': 0}, 'timestamp': r['created_at'],
+                'fee': {'cost': r['fee_cost'] if r['fee_cost'] is not None else 0},
+                'timestamp': r['created_at'],
                 'pair': f"{r['pair_base']}/{r['pair_quote']}",
             })
         return result
@@ -85,6 +85,7 @@ class TradeRepository:
             stop_loss=Price(row['stop_loss']) if row['stop_loss'] else None,
             take_profit=Price(row['take_profit']) if row['take_profit'] else None,
             cancel_reason=row['cancel_reason'],
+            fee_cost=float(row['fee_cost']) if row['fee_cost'] is not None else 0.0,
         )
 
 
@@ -95,11 +96,12 @@ class PositionRepository:
         self._db = db
 
     async def save(self, position: Position) -> None:
+        quote_currency = position.realized_pnl.currency if position.realized_pnl else 'USD'
         await self._db.execute("""
             INSERT INTO positions
             (asset, quantity, entry_price, is_closed, exit_price, realized_pnl,
-             stop_loss, take_profit, created_at, closed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             stop_loss, take_profit, created_at, closed_at, quote_currency)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(asset) DO UPDATE SET
                 quantity = excluded.quantity,
                 entry_price = excluded.entry_price,
@@ -108,7 +110,8 @@ class PositionRepository:
                 realized_pnl = excluded.realized_pnl,
                 stop_loss = excluded.stop_loss,
                 take_profit = excluded.take_profit,
-                closed_at = excluded.closed_at
+                closed_at = excluded.closed_at,
+                quote_currency = excluded.quote_currency
         """, (
             position.asset, float(position.quantity.value),
             float(position.entry_price.value), position.is_closed,
@@ -118,6 +121,7 @@ class PositionRepository:
             float(position.take_profit.value) if position.take_profit else None,
             position.created_at.isoformat() if position.created_at else datetime.now(timezone.utc).isoformat(),
             position.closed_at.isoformat() if position.closed_at else None,
+            quote_currency,
         ))
         await self._db.commit()
 
@@ -156,14 +160,20 @@ class PositionRepository:
         except (IndexError, KeyError):
             pass
 
+        quote_currency = 'USD'
+        try:
+            if row['quote_currency']:
+                quote_currency = row['quote_currency']
+        except (IndexError, KeyError):
+            pass
+
         return Position(
             asset=row['asset'],
             quantity=Quantity(row['quantity']),
             entry_price=Price(row['entry_price']),
             is_closed=bool(row['is_closed']),
             exit_price=Price(row['exit_price']) if row['exit_price'] else None,
-            # TODO: positions table lacks quote_currency; default to USD until multi-currency support is added
-            realized_pnl=Money(row['realized_pnl'], 'USD') if row['realized_pnl'] else None,
+            realized_pnl=Money(row['realized_pnl'], quote_currency) if row['realized_pnl'] else None,
             stop_loss=stop_loss,
             take_profit=take_profit,
             created_at=created,

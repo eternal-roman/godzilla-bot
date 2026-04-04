@@ -35,7 +35,8 @@ class Database:
                 quantity REAL NOT NULL, price REAL NOT NULL,
                 status TEXT NOT NULL, created_at TIMESTAMP NOT NULL,
                 executed_at TIMESTAMP, executed_price REAL,
-                stop_loss REAL, take_profit REAL, cancel_reason TEXT
+                stop_loss REAL, take_profit REAL, cancel_reason TEXT,
+                fee_cost REAL NOT NULL DEFAULT 0
             )
         """)
         await self._connection.execute(
@@ -50,7 +51,8 @@ class Database:
                 entry_price REAL NOT NULL, is_closed BOOLEAN NOT NULL DEFAULT 0,
                 exit_price REAL, realized_pnl REAL,
                 stop_loss REAL, take_profit REAL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, closed_at TIMESTAMP
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, closed_at TIMESTAMP,
+                quote_currency TEXT NOT NULL DEFAULT 'USD'
             )
         """)
         await self._connection.execute(
@@ -158,8 +160,22 @@ class Database:
                     await self._connection.execute(
                         f"ALTER TABLE positions ADD COLUMN {col} REAL")
                     await self._connection.commit()
+            if 'quote_currency' not in cols:
+                await self._connection.execute(
+                    "ALTER TABLE positions ADD COLUMN quote_currency TEXT NOT NULL DEFAULT 'USD'")
+                await self._connection.commit()
         except Exception as e:
-            logger.error(f"Migration error: {e}")
+            logger.error(f"Migration error (positions): {e}")
+
+        try:
+            info = await self.fetchall("PRAGMA table_info(trades)")
+            cols = [row['name'].lower() for row in info]
+            if 'fee_cost' not in cols:
+                await self._connection.execute(
+                    "ALTER TABLE trades ADD COLUMN fee_cost REAL NOT NULL DEFAULT 0")
+                await self._connection.commit()
+        except Exception as e:
+            logger.error(f"Migration error (trades): {e}")
 
     @property
     def connection(self) -> aiosqlite.Connection:

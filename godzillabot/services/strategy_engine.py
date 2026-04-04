@@ -57,9 +57,8 @@ class StrategyEngine:
             return 'grid_trading'
 
         # If grid is active but regime changed to strong trend, signal that the
-        # grid is stale.  Return 'trend_following' so the orchestrator stops
-        # placing new grid orders and switches to trend mode.
-        # TODO: Implement full grid cancellation / recalibration here.
+        # grid is stale.  Return 'trend_following' so the orchestrator cancels
+        # the open grid orders and switches to trend mode.
         if has_open_grid and regime in ('strong_uptrend', 'strong_downtrend'):
             logger.warning(
                 f"{Colors.WARNING}[Strategy]{Colors.RESET} "
