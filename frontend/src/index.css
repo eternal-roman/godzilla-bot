@@ -55,8 +55,8 @@ body::after {
 }
 
 .sidebar {
-  width: 160px;
-  min-width: 160px;
+  width: 200px;
+  min-width: 200px;
   background: var(--bg-card);
   border-right: 1px solid var(--border);
   display: flex;
@@ -82,6 +82,13 @@ body::after {
   font-weight: 700;
   color: var(--text-secondary);
   letter-spacing: 4px;
+}
+.brand-ver {
+  display: block;
+  font-size: 9px;
+  color: var(--text-dim);
+  letter-spacing: 1px;
+  margin-top: 4px;
 }
 
 .sidebar-links {
@@ -299,50 +306,63 @@ body::after {
 }
 .data-table.full-width { width: 100%; }
 
-/* ---- Dino ---- */
-.dino-container {
-  text-align: center;
-  padding: 16px;
+/* ---- Sidebar Dino ---- */
+.sidebar-dino {
+  margin-top: auto;
+  padding: 12px 8px 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+}
+.dino-widget {
+  position: relative;
 }
 .dino-art {
-  font-size: 11px;
-  line-height: 1.2;
+  font-size: 10px;
+  line-height: 1.15;
+  letter-spacing: 0.5px;
 }
 .dino-body {
   color: var(--text-primary);
-  text-shadow: var(--glow-strong);
-  animation: dinoGlow 3s ease-in-out infinite;
+  text-shadow:
+    0 0 6px rgba(51, 255, 51, 0.25),
+    0 0 18px rgba(51, 255, 51, 0.08);
+  animation: dinoGlow 4s ease-in-out infinite;
 }
 .dino-fire {
-  background: linear-gradient(90deg, #4488ff, #88bbff, #ffffff);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  text-shadow: none;
-  animation: fireFlicker 0.8s ease-in-out infinite alternate;
-}
-@keyframes fireFlicker {
-  0% { opacity: 0.8; filter: brightness(0.9); }
-  50% { opacity: 1; filter: brightness(1.2); }
-  100% { opacity: 0.9; filter: brightness(1.0); }
-}
-.dino-label {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 4px;
-  color: var(--text-primary);
-  text-shadow: var(--glow-strong);
-  margin-top: 8px;
-}
-.dino-sublabel {
-  font-size: 11px;
-  color: var(--text-dim);
-  font-style: italic;
+  color: #6ab4ff;
+  text-shadow:
+    0 0 8px rgba(100, 180, 255, 0.6),
+    0 0 20px rgba(100, 180, 255, 0.3),
+    0 0 40px rgba(200, 230, 255, 0.15);
+  animation: fireBreath 1.2s ease-in-out infinite alternate;
 }
 
 @keyframes dinoGlow {
-  0%, 100% { text-shadow: 0 0 8px rgba(51, 255, 51, 0.2); }
-  50% { text-shadow: 0 0 20px rgba(51, 255, 51, 0.5); }
+  0%, 100% { text-shadow: 0 0 6px rgba(51, 255, 51, 0.2), 0 0 18px rgba(51, 255, 51, 0.06); }
+  50% { text-shadow: 0 0 10px rgba(51, 255, 51, 0.35), 0 0 25px rgba(51, 255, 51, 0.12); }
+}
+@keyframes fireBreath {
+  0% {
+    color: #5599dd;
+    text-shadow:
+      0 0 6px rgba(80, 150, 220, 0.5),
+      0 0 16px rgba(80, 150, 220, 0.2);
+  }
+  50% {
+    color: #88ccff;
+    text-shadow:
+      0 0 10px rgba(130, 200, 255, 0.7),
+      0 0 25px rgba(130, 200, 255, 0.35),
+      0 0 50px rgba(200, 235, 255, 0.15);
+  }
+  100% {
+    color: #cceeFF;
+    text-shadow:
+      0 0 12px rgba(200, 235, 255, 0.8),
+      0 0 30px rgba(200, 235, 255, 0.4),
+      0 0 60px rgba(255, 255, 255, 0.12);
+  }
 }
 
 /* ---- Colors ---- */

@@ -1,12 +1,13 @@
 import { NavLink } from 'react-router-dom';
+import { DinoAscii } from '../Dashboard/DinoAscii';
 
 const links = [
-  { to: '/', label: 'Dashboard', icon: '>' },
-  { to: '/positions', label: 'Positions', icon: '>' },
-  { to: '/journal', label: 'Journal', icon: '>' },
-  { to: '/backtest', label: 'Backtest', icon: '>' },
-  { to: '/config', label: 'Config', icon: '>' },
-  { to: '/logs', label: 'Logs', icon: '>' },
+  { to: '/', label: 'Dashboard', key: 'dash' },
+  { to: '/positions', label: 'Positions', key: 'pos' },
+  { to: '/journal', label: 'Journal', key: 'jour' },
+  { to: '/backtest', label: 'Backtest', key: 'back' },
+  { to: '/config', label: 'Config', key: 'conf' },
+  { to: '/logs', label: 'Logs', key: 'logs' },
 ];
 
 export function Sidebar() {
@@ -15,19 +16,22 @@ export function Sidebar() {
       <div className="sidebar-brand">
         <span className="brand-text">GODZILLA</span>
         <span className="brand-sub">BOT</span>
+        <span className="brand-ver">v0.2.0</span>
       </div>
       <div className="sidebar-links">
         {links.map((link) => (
           <NavLink
-            key={link.to}
+            key={link.key}
             to={link.to}
             className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
             end={link.to === '/'}
           >
-            <span className="link-icon">{link.icon}</span>
             {link.label}
           </NavLink>
         ))}
+      </div>
+      <div className="sidebar-dino">
+        <DinoAscii />
       </div>
     </nav>
   );

@@ -1,31 +1,28 @@
-// Right-facing blocky T-Rex breathing blue/white fire
-// Rendered with CSS classes for green body + blue/white fire coloring
+// Right-facing 🦖 T-Rex with blue/white fire breath
+// Designed to match the emoji proportions: upright stance, round back,
+// tiny arms, thick tail, open mouth. Placed in sidebar as brand anchor.
 
 export function DinoAscii() {
   return (
-    <div className="dino-container">
-      <pre className="dino-art">
-        <span className="dino-body">{`
-                ████████
-               ██      ██
-               █  ██    █
-               █  ██    ██████
-               ██           ██`}</span>
-        <span className="dino-fire">{`  ░░▒▒▓▓██`}</span>
-        {`
-`}<span className="dino-body">{`    ██          █████████`}</span><span className="dino-fire">{`░░▒▒▓██`}</span>
-        {`
-`}<span className="dino-body">{`     ████████████████████`}</span><span className="dino-fire">{`░▒▓█`}</span>
-        {`
-`}<span className="dino-body">{`       ██████████████████
-         ██    ██     ██
-         ██    ██      ██
-        ██ █   ██ █   ██ █
-        █  █   █  █   █  █
-        ████   ████   ████`}</span>
+    <div className="dino-widget">
+      <pre className="dino-art" aria-hidden="true">
+        <span className="dino-fire">{`         ░▒▓██████`}</span>{`
+`}<span className="dino-fire">{`        ░▒▓████`}</span>{`
+`}<span className="dino-body">{`  ████████`}</span><span className="dino-fire">{`░▒▓██`}</span>{`
+`}<span className="dino-body">{` ██ ▓▓  ████`}</span>{`
+`}<span className="dino-body">{` ██ ▓▓   ███`}</span>{`
+`}<span className="dino-body">{` ████████████`}</span>{`
+`}<span className="dino-body">{`  ███████████`}</span>{`
+`}<span className="dino-body">{`  ██`}</span>{`
+`}<span className="dino-body">{`  ████████`}</span>{`
+`}<span className="dino-body">{`  █████████`}</span>{`
+`}<span className="dino-body">{` ███████████`}</span>{`
+`}<span className="dino-body">{` ████████████`}</span>{`
+`}<span className="dino-body">{` ██ ████  ███`}</span>{`
+`}<span className="dino-body">{` █   ██    ██`}</span>{`
+`}<span className="dino-body">{` ██  ██    ██`}</span>{`
+`}<span className="dino-body">{` ███ ███  ███`}</span>
       </pre>
-      <div className="dino-label">GODZILLABOT</div>
-      <div className="dino-sublabel">Hunting for alpha...</div>
     </div>
   );
 }
