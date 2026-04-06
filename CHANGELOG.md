@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-04-06
+
+### Added
+
+- orchestrator: adaptive cycle interval — adjusts trading loop speed based on market volatility (5min fast / 15min normal / 30min slow), configurable thresholds via `volatility_fast_threshold` and `volatility_slow_threshold`
+- orchestrator: per-pair cooldown after HOLD (1 cycle), risk rejection (2 cycles), and stop-loss exit (4 cycles) to prevent churn and whipsaw re-entry
+- orchestrator: scanner frequency decoupling — full pair scanner runs every N cycles (default 4, ~1hr), cached pair list reused between scans
+- orchestrator: Kraken trade history sync on startup — fetches all historical trades from exchange and imports missing records into local DB, populating FIFO cost basis for all positions (fixes "Cost Basis: UNKNOWN" for externally-acquired holdings)
+- orchestrator: position-first analysis ordering — pairs with existing positions are analyzed before new opportunities (exit timing is more urgent than entry discovery)
+- orchestrator: rolling win-rate updates every 3 completed trades instead of only at midnight UTC
+- strategy_engine: regime stability filter — requires 2+ consecutive regime observations before switching strategy, preventing grid deploy/cancel oscillation on regime boundaries
+- config: 14 new TradingConfig fields for adaptive cycle, scanner caching, cooldowns, regime stability, limit order timeout, and trade history sync
+
+### Changed
+
+- orchestrator: limit order fill timeout increased from 30s to 120s (configurable via `limit_order_timeout`) to improve maker fee capture rate (0.25% vs 0.40%)
+- strategy_engine: `StrategyEngine` now accepts `regime_stability_required` constructor parameter and tracks regime history per pair
+
 ## [0.2.2] - 2026-04-06
 
 ### Added
@@ -140,6 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
+[0.3.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.1.0...v0.2.0

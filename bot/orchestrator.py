@@ -13,9 +13,9 @@ from typing import Callable, Dict, List, Optional
 from decimal import Decimal
 
 from config import Settings
-from core.value_objects import TradingPair, Price, Quantity
+from core.value_objects import TradingPair, Price, Quantity, TradeId
 from core.entities import Trade, Position
-from core.enums import OrderType
+from core.enums import OrderType, TradeSide, TradeStatus
 from exchange.kraken_adapter import KrakenExchangeAdapter
 from persistence.repositories import (
     TradeRepository, PositionRepository, MarketDataRepository,
@@ -93,7 +93,9 @@ class TradingOrchestrator:
         self._sentiment = SentimentService()
 
         # Strategy engine -- routes to the right strategy per regime
-        self._strategy_engine = StrategyEngine()
+        self._strategy_engine = StrategyEngine(
+            regime_stability_required=settings.trading.regime_stability_required,
+        )
         self._grid_strategy = GridStrategy(
             exchange=exchange,
             db=db,
@@ -112,6 +114,21 @@ class TradingOrchestrator:
         self._running = False
         self._cycle_count = 0
         self._last_daily_reset: Optional[datetime] = None
+
+        # -- Adaptive cycle state --
+        self._last_volatility_pct: float = 0.0  # most recent avg ATR% across pairs
+
+        # -- Scanner caching --
+        self._cached_scanner_pairs: List[str] = []
+        self._last_scanner_cycle: int = 0  # cycle count when scanner last ran
+
+        # -- Per-pair cooldown tracking --
+        # Maps pair_symbol -> cycle number when cooldown expires
+        self._pair_cooldowns: Dict[str, int] = {}
+
+        # -- Rolling win-rate tracking --
+        self._trades_since_last_wr_update: int = 0
+        self._last_pair_volatility: float = 0.0
 
     async def _emit(self, event_type: str, data: dict) -> None:
         """Publish an event to the dashboard if a callback is configured."""
@@ -184,6 +201,16 @@ class TradingOrchestrator:
                 f"Grid DB init failed: {e}"
             )
 
+        # Sync trade history from Kraken (populates cost basis for all positions)
+        if getattr(self._settings.trading, 'sync_trade_history', True):
+            try:
+                await self._sync_exchange_trade_history()
+            except Exception as e:
+                logger.warning(
+                    f"{Colors.WARNING}[System]{Colors.RESET} "
+                    f"Trade history sync failed: {e}. Cost basis may be incomplete."
+                )
+
         # Start WebSocket feed for real-time data
         try:
             await self._ws_feed.start(
@@ -243,6 +270,25 @@ class TradingOrchestrator:
     # Trading loop (slow cycle)
     # ------------------------------------------------------------------
 
+    def _compute_adaptive_interval(self) -> int:
+        """Compute the next cycle interval based on market volatility.
+
+        Returns the base interval when adaptive mode is disabled.
+        When enabled, scales between fast (5min) and slow (30min) based
+        on the average ATR% observed across pairs in the last cycle.
+        """
+        cfg = self._settings.trading
+        if not cfg.adaptive_cycle_enabled:
+            return cfg.cycle_interval
+
+        vol = self._last_volatility_pct
+        if vol >= cfg.volatility_fast_threshold:
+            return cfg.cycle_interval_fast
+        elif vol <= cfg.volatility_slow_threshold:
+            return cfg.cycle_interval_slow
+        else:
+            return cfg.cycle_interval  # normal interval
+
     async def _trading_loop(self) -> None:
         """Main trading analysis loop."""
         while self._running:
@@ -250,10 +296,14 @@ class TradingOrchestrator:
                 self._cycle_count += 1
                 await self._run_cycle()
 
-                interval = self._settings.trading.cycle_interval
+                interval = self._compute_adaptive_interval()
+                interval_label = f"{interval}s"
+                if self._settings.trading.adaptive_cycle_enabled:
+                    vol_label = f"vol={self._last_volatility_pct:.1f}%"
+                    interval_label = f"{interval}s ({vol_label})"
                 logger.info(
                     f"{Colors.SYSTEM}[System]{Colors.RESET} "
-                    f"Cycle {self._cycle_count} complete. Next in {interval}s..."
+                    f"Cycle {self._cycle_count} complete. Next in {interval_label}..."
                 )
                 await asyncio.sleep(interval)
 
@@ -309,6 +359,31 @@ class TradingOrchestrator:
                                 pnl_pct=action.get('pnl_pct', 0),
                                 hold_duration_hours=action.get('hold_duration_hours', 0),
                             )
+
+                        # Set cooldown after stop-loss to prevent whipsaw re-entry
+                        if action.get('reason') == 'STOP_LOSS':
+                            self._pair_cooldowns[pair] = (
+                                self._cycle_count
+                                + self._settings.trading.cooldown_stop_loss
+                            )
+
+                        # Rolling win-rate update (every 3 completed trades)
+                        self._trades_since_last_wr_update += 1
+                        if self._trades_since_last_wr_update >= 3:
+                            try:
+                                perf = await self._journal.get_performance_summary()
+                                total = perf.get('total_trades', 0) if perf else 0
+                                if perf and total >= 10:
+                                    wr = perf.get('win_rate', 0.5)
+                                    self._risk.update_win_rate(wr, total)
+                                    logger.info(
+                                        f"{Colors.INFO}[Risk]{Colors.RESET} "
+                                        f"Rolling win rate updated: {wr:.1%} "
+                                        f"({total} trades)"
+                                    )
+                                self._trades_since_last_wr_update = 0
+                            except Exception:
+                                pass
 
                 await asyncio.sleep(interval)
 
@@ -515,19 +590,40 @@ class TradingOrchestrator:
         self._risk.update_portfolio_peak(portfolio.total_value_usd)
 
         # Step 4: Analyze each tradeable pair
+        # Prioritize pairs with existing positions (exit decisions are urgent)
         excluded = set(getattr(self._settings.trading, 'excluded_pairs', []))
-        for pair_symbol in tradeable_pairs:
-            if pair_symbol in excluded or pair_symbol not in prices:
+        held_assets = {p.asset for p in portfolio.positions}
+        held_first = sorted(
+            [p for p in tradeable_pairs if p not in excluded and p in prices],
+            key=lambda s: (s.split('/')[0] not in held_assets, s),
+        )
+
+        volatilities = []
+        for pair_symbol in held_first:
+            # Check per-pair cooldown
+            cooldown_expiry = self._pair_cooldowns.get(pair_symbol, 0)
+            if self._cycle_count < cooldown_expiry:
+                remaining = cooldown_expiry - self._cycle_count
+                logger.debug(
+                    f"[Cooldown] {pair_symbol}: skipping ({remaining} cycles left)"
+                )
                 continue
 
             try:
+                self._last_pair_volatility = 0.0
                 await self._analyze_and_trade(
                     pair_symbol, prices[pair_symbol], portfolio, balances, price_map,
                 )
+                if self._last_pair_volatility > 0:
+                    volatilities.append(self._last_pair_volatility)
             except Exception as e:
                 logger.error(
                     f"{Colors.ERROR}[Trade]{Colors.RESET} Error on {pair_symbol}: {e}"
                 )
+
+        # Update average volatility for adaptive cycle interval
+        if volatilities:
+            self._last_volatility_pct = sum(volatilities) / len(volatilities)
 
         elapsed = (datetime.now(timezone.utc) - cycle_start).total_seconds()
         logger.info(
@@ -540,23 +636,44 @@ class TradingOrchestrator:
         })
 
     async def _get_tradeable_pairs(self) -> List[str]:
-        """Get pairs to analyze this cycle, optionally using scanner."""
+        """Get pairs to analyze this cycle, optionally using scanner.
+
+        The full scanner is expensive (fetches OHLCV for ~30 candidates).
+        To reduce API load, it only runs every N cycles (scanner_cycle_frequency).
+        Between full scans, the cached pair list is reused with held
+        positions always included.
+        """
         if self._scanner:
             try:
                 # Get currently held assets to avoid excluding them
                 positions = await self._position_repo.find_open_positions()
                 held_pairs = {f"{p.asset}/USD" for p in positions}
 
-                excluded_pairs = getattr(
-                    self._settings.trading, 'excluded_pairs', [],
-                )
-                opportunities = await self._scanner.scan(
-                    excluded_pairs=excluded_pairs,
-                )
-                scanned_pairs = [opp.pair for opp in opportunities]
+                freq = self._settings.trading.scanner_cycle_frequency
+                cycles_since = self._cycle_count - self._last_scanner_cycle
+
+                if not self._cached_scanner_pairs or cycles_since >= freq:
+                    # Time for a full scanner run
+                    excluded_pairs = getattr(
+                        self._settings.trading, 'excluded_pairs', [],
+                    )
+                    opportunities = await self._scanner.scan(
+                        excluded_pairs=excluded_pairs,
+                    )
+                    self._cached_scanner_pairs = [opp.pair for opp in opportunities]
+                    self._last_scanner_cycle = self._cycle_count
+                    logger.info(
+                        f"{Colors.INFO}[Scanner]{Colors.RESET} "
+                        f"Full scan: {len(self._cached_scanner_pairs)} pairs "
+                        f"(next scan in {freq} cycles)"
+                    )
+                else:
+                    logger.debug(
+                        f"[Scanner] Using cached pairs ({cycles_since}/{freq} cycles)"
+                    )
 
                 # Always include pairs we currently hold positions in
-                result = list(set(scanned_pairs) | held_pairs)
+                result = list(set(self._cached_scanner_pairs) | held_pairs)
                 return result
 
             except Exception as e:
@@ -606,14 +723,20 @@ class TradingOrchestrator:
         pos_entry = float(position.entry_price.value) if position and not position.is_closed else 0
         pos_pnl_pct = float(position.calculate_pnl_percentage(Price(current_price))) if pos_qty > 0 else 0
 
-        # -- Strategy Selection --
-        regime = analysis.get('regime', 'unknown')
+        # -- Strategy Selection with regime stability --
+        raw_regime = analysis.get('regime', 'unknown')
+        regime = self._strategy_engine.get_stable_regime(pair_symbol, raw_regime)
         has_grid = self._grid_strategy.has_active_grid(pair_symbol)
         strategy = self._strategy_engine.select_strategy(regime, analysis, has_grid)
+
+        # Track volatility for adaptive cycle interval
+        vol_pct = analysis.get('volatility_pct', 0.0)
+        self._last_pair_volatility = vol_pct  # will be collected by _run_cycle
 
         logger.info(
             f"{Colors.INFO}[Strategy]{Colors.RESET} "
             f"{pair_symbol}: regime={regime} -> strategy={strategy}"
+            f"{f' (raw={raw_regime}, stabilizing)' if raw_regime != regime else ''}"
         )
 
         # Route to grid strategy
@@ -786,6 +909,10 @@ class TradingOrchestrator:
                 price=current_price,
                 portfolio_value_usd=portfolio.total_value_usd,
             )
+            # Set cooldown to avoid re-analyzing unchanged pair
+            self._pair_cooldowns[pair_symbol] = (
+                self._cycle_count + self._settings.trading.cooldown_hold
+            )
             return
 
         # Risk check
@@ -837,6 +964,10 @@ class TradingOrchestrator:
         )
 
         if not assessment.approved:
+            # Set cooldown to avoid re-analyzing a rejected pair
+            self._pair_cooldowns[pair_symbol] = (
+                self._cycle_count + self._settings.trading.cooldown_rejected
+            )
             return
 
         # Execute trade (dry run vs live)
@@ -988,7 +1119,7 @@ class TradingOrchestrator:
                     side='buy',
                     amount=assessment.position_size_qty,
                     price=limit_price,
-                    timeout_sec=30.0,
+                    timeout_sec=self._settings.trading.limit_order_timeout,
                     fallback_to_market=True,
                 )
 
@@ -1193,6 +1324,116 @@ class TradingOrchestrator:
 
         except Exception as e:
             logger.error(f"{Colors.ERROR}[Execution]{Colors.RESET} Failed: {e}")
+
+    # ------------------------------------------------------------------
+    # Trade history sync (Kraken -> local DB for cost basis)
+    # ------------------------------------------------------------------
+
+    async def _sync_exchange_trade_history(self) -> None:
+        """Import trade history from Kraken to populate cost basis.
+
+        Fetches all historical trades from the exchange and inserts any
+        that are missing from the local trades table. This ensures FIFO
+        cost basis works for positions acquired outside the bot (manual
+        trades, transfers, etc.).
+
+        Uses the Kraken trade ID as the primary key to avoid duplicates.
+        Only imports USD-quoted trades (consistent with FIFO calculation).
+        """
+        logger.info(
+            f"{Colors.INFO}[System]{Colors.RESET} "
+            f"Syncing trade history from Kraken..."
+        )
+
+        # Fetch all trades from exchange (paginated via CCXT)
+        all_trades = []
+        since = None  # start from the beginning
+        while True:
+            batch = await self._exchange.get_trade_history(
+                symbol=None, since=since, limit=500,
+            )
+            if not batch:
+                break
+            all_trades.extend(batch)
+            # Advance past the last trade's timestamp
+            last_ts = batch[-1].get('timestamp')
+            if last_ts:
+                since = last_ts + 1
+            else:
+                break
+            if len(batch) < 500:
+                break
+            await asyncio.sleep(1.0)  # rate limit courtesy
+
+        if not all_trades:
+            logger.info(
+                f"{Colors.INFO}[System]{Colors.RESET} "
+                f"No trade history found on exchange."
+            )
+            return
+
+        # Filter to USD-quoted trades only
+        usd_trades = [
+            t for t in all_trades
+            if t.get('symbol', '').endswith('/USD')
+        ]
+
+        imported = 0
+        skipped = 0
+        for t in usd_trades:
+            trade_id = f"kraken_{t['id']}"
+            # Check if already in DB
+            existing = await self._trade_repo.get(trade_id)
+            if existing:
+                skipped += 1
+                continue
+
+            # Parse the trade into our Trade entity
+            symbol = t['symbol']
+            base, quote = symbol.split('/')
+            side = t['side'].upper()
+            amount = float(t.get('amount', 0))
+            price = float(t.get('price', 0))
+            fee_cost = 0.0
+            fee_info = t.get('fee', {})
+            if isinstance(fee_info, dict):
+                fee_cost = float(fee_info.get('cost', 0) or 0)
+
+            ts = t.get('timestamp')
+            if ts:
+                created_at = datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
+            else:
+                created_at = datetime.now(timezone.utc)
+
+            if amount <= 0 or price <= 0:
+                continue
+
+            trade = Trade(
+                id=TradeId(trade_id),
+                pair=TradingPair(base, quote),
+                side=TradeSide(side) if side in ('BUY', 'SELL') else TradeSide.BUY,
+                quantity=Quantity(amount),
+                price=Price(price),
+                order_type=OrderType(t.get('type', 'market').upper()) if t.get('type', '').upper() in ('MARKET', 'LIMIT') else OrderType.MARKET,
+                status=TradeStatus.EXECUTED,
+                created_at=created_at,
+                executed_at=created_at,
+                executed_price=Price(price),
+                fee_cost=fee_cost,
+            )
+            try:
+                await self._trade_repo.save(trade)
+                imported += 1
+            except Exception as e:
+                logger.debug(f"[Sync] Skip trade {trade_id}: {e}")
+
+        logger.info(
+            f"{Colors.SUCCESS}[System]{Colors.RESET} "
+            f"Trade history sync complete: "
+            f"{imported} imported, {skipped} already in DB, "
+            f"{len(all_trades)} total from exchange "
+            f"({len(usd_trades)} USD-quoted)"
+        )
 
     # ------------------------------------------------------------------
     # Logging helpers

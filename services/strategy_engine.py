@@ -33,6 +33,48 @@ class StrategyEngine:
         'unknown': 'trend_following',  # insufficient data — fall back to AI-driven analysis
     }
 
+    def __init__(self, regime_stability_required: int = 2):
+        self._regime_stability_required = regime_stability_required
+        # Track consecutive regime observations per pair: {pair: (regime, count)}
+        self._regime_history: Dict[str, tuple] = {}
+
+    def get_stable_regime(self, pair: str, regime: str) -> str:
+        """Return regime only if it has been observed consecutively N times.
+
+        If the new regime hasn't stabilized yet, returns the previous stable
+        regime to prevent oscillation between strategies.
+        """
+        prev = self._regime_history.get(pair)
+        if prev is None:
+            # First observation — accept immediately
+            self._regime_history[pair] = (regime, 1)
+            return regime
+
+        prev_regime, count = prev
+        if regime == prev_regime:
+            self._regime_history[pair] = (regime, count + 1)
+            return regime
+        else:
+            # Regime changed — start counting the new one
+            self._regime_history[pair] = (regime, 1)
+            if self._regime_stability_required <= 1:
+                return regime
+            # Not yet stable — return previous regime
+            logger.info(
+                f"{Colors.INFO}[Strategy]{Colors.RESET} "
+                f"{pair}: regime shift {prev_regime}->{regime} "
+                f"(need {self._regime_stability_required} consecutive, have 1)"
+            )
+            return prev_regime
+
+    def is_regime_stable(self, pair: str) -> bool:
+        """Check if the current regime has met the stability threshold."""
+        prev = self._regime_history.get(pair)
+        if prev is None:
+            return False
+        _, count = prev
+        return count >= self._regime_stability_required
+
     def select_strategy(
         self,
         regime: str,

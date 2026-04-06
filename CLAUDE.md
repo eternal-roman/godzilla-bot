@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-GodzillaBot v0.2.2 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
+GodzillaBot v0.3.0 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
 
 ## Repository Structure
 
@@ -11,7 +11,7 @@ core/           -- entities.py, value_objects.py, enums.py (domain layer, immuta
 services/       -- 16 modules: AI, TA, risk, portfolio, fees, strategies, WebSocket, etc.
 exchange/       -- kraken_adapter.py (CCXT-based, nonce management)
 persistence/    -- database.py (SQLite/WAL), repositories.py (Trade, Position, MarketData)
-bot/            -- orchestrator.py (dual-speed trading loop: 15min analysis + 60s monitoring)
+bot/            -- orchestrator.py (adaptive dual-speed trading loop: 5-30min analysis + 10-60s monitoring)
 ui/             -- console_app.py (headless console initialization, banner, shutdown)
 dashboard/      -- FastAPI backend: app.py, event_bus.py, ws_manager.py, routers/ (9 REST endpoints)
 frontend/       -- React + TypeScript + Vite SPA (retro terminal theme, 6 pages)
@@ -29,11 +29,12 @@ start_dev.bat   -- Development mode with Vite hot-reload (Windows)
 - **DDD architecture**: Core domain (entities, value objects) has no external dependencies
 - **CCXT for exchange**: Standard symbols (BTC/USD not XXBTZUSD), handles Kraken quirks
 - **Async throughout**: All I/O is async (aiosqlite, aiohttp, ccxt async)
-- **Dual-speed loop**: Fast position monitoring (60s) + slow trading analysis (15min)
+- **Adaptive dual-speed loop**: Fast position monitoring (10-60s) + adaptive trading analysis (5-30min based on volatility)
 - **WebSocket + REST**: Kraken WS v2 for real-time data, REST fallback
 - **Web dashboard**: FastAPI backend + React SPA, real-time WebSocket updates
 - **Headless fallback**: Console mode still works via `--dry-run` / `--live` without dashboard
-- **FIFO cost basis**: Sells applied to oldest purchases first
+- **FIFO cost basis**: Sells applied to oldest purchases first; Kraken trade history auto-imported on startup
+- **Anti-churn**: Per-pair cooldowns, regime stability filter, scanner caching reduce unnecessary analysis
 - **No Unicode emoji**: Console output avoids emoji (Windows charmap issues)
 
 ## Build & Run
@@ -190,8 +191,12 @@ All read via `os.getenv()` after `load_dotenv()`. Never hardcode keys.
 - Tests use `python -m pytest` (not pytest directly) to ensure correct path resolution
 - `TradingPair.from_symbol()` is the only factory method — `from_string()` was removed as dead code
 - Strategy engine routes downtrend -> mean_reversion unconditionally; MR strategy enforces its own RSI<25 gate
+- Regime stability filter requires 2+ consecutive observations before switching strategies (configurable `regime_stability_required`)
 - Circuit breaker halt is permanent by design — requires bot restart (no auto-recovery)
-- Holdings without trade history show P&L as $0/0% (not phantom profit). Console shows "Cost Basis: UNKNOWN"
+- Holdings without trade history show P&L as $0/0% (not phantom profit). Console shows "Cost Basis: UNKNOWN". Enable `sync_trade_history` (default true) to import Kraken history on startup.
+- Per-pair cooldowns: HOLD=1 cycle, risk-rejected=2, stop-loss=4. Prevents whipsaw re-entry and churn.
+- Scanner only runs full scan every N cycles (default 4, ~1hr at normal interval). Cached pair list used between scans.
+- Limit order timeout is 120s (configurable) before market fallback, up from 30s.
 - Windows shutdown: use Ctrl+Break (not Ctrl+C, which is reserved for copy/paste)
 
 ## Platform Notes
@@ -273,7 +278,7 @@ A full functional and product audit identified and addressed these items:
 - **AI Role**: Strategy routing is 100% deterministic (regime-based). AI (Grok) generates signals for trend-following entries only (~30% of decisions). The system prompt is static. Learning data is informational context injection, not adaptive behavior.
 - **Agentic Tier**: Tier 1 (Scripted Automation). The bot reacts to signals but does not plan multi-step actions, adapt its own strategy, or reason about portfolio-level tradeoffs.
 - **Stop-Losses**: Application-level only (position_monitor polls every 60s). No exchange-side stop orders. Fast markets can gap through SL levels.
-- **Exchange Reconciliation**: No startup reconciliation with Kraken. Crash between order submission and DB write can leave orphaned exchange positions invisible to the bot.
+- **Exchange Reconciliation**: Trade history is synced from Kraken on startup (cost basis populated). However, crash between order submission and DB write can still leave orphaned exchange positions invisible to the bot.
 - **Non-Atomic Trade Path**: Order submission → trade record → position update → journal entry are separate DB writes, not wrapped in a single transaction.
 - **Backtest ≠ Live**: Backtester uses simplified strategy logic and does not exercise the AI path. Cannot evaluate AI decision quality on historical data.
 - **Dashboard**: No mobile-responsive CSS. Config page is JSON textarea (validated server-side). No config change audit log.

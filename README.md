@@ -1,4 +1,4 @@
-# GodzillaBot v0.2.2 - AI-Enhanced Cryptocurrency Trading Bot
+# GodzillaBot v0.3.0 - AI-Enhanced Cryptocurrency Trading Bot
 
 Algorithmic cryptocurrency trading bot on **Kraken** with **xAI Grok** AI signal generation, multi-strategy regime routing, and 10-gate risk management.
 
