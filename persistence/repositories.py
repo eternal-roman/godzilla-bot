@@ -50,17 +50,22 @@ class TradeRepository:
         return [self._row_to_trade(r) for r in rows]
 
     async def get_trade_history_for_asset(
-        self, asset: str, quote: str = 'USD',
+        self, asset: str, quotes: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        """Get trade history for an asset/quote pair for cost basis.
+        """Get trade history for an asset across USD-equivalent quotes.
 
-        Quote defaults to USD to avoid mixing currencies (e.g. BTC/USD vs
-        BTC/EUR), which would produce a garbage FIFO cost basis.
+        Queries both USD and USDC by default. USDC is treated as
+        USD-equivalent for FIFO cost basis (1 USDC ~= 1 USD).
+        Only USD-family quotes are included to avoid mixing unrelated
+        currencies (e.g. BTC/EUR).
         """
+        if quotes is None:
+            quotes = ['USD', 'USDC']
+        placeholders = ','.join('?' * len(quotes))
         rows = await self._db.fetchall(
-            "SELECT * FROM trades WHERE pair_base = ? AND pair_quote = ? "
+            f"SELECT * FROM trades WHERE pair_base = ? AND pair_quote IN ({placeholders}) "
             "AND status = 'EXECUTED' ORDER BY created_at ASC",
-            (asset, quote),
+            (asset, *quotes),
         )
         result = []
         for r in rows:
@@ -74,6 +79,42 @@ class TradeRepository:
                 'fee': {'cost': r['fee_cost'] if r['fee_cost'] is not None else 0},
                 'timestamp': r['created_at'],
                 'pair': f"{r['pair_base']}/{r['pair_quote']}",
+            })
+        return result
+
+    async def get_implicit_quote_trades(
+        self, quote_asset: str,
+    ) -> List[Dict[str, Any]]:
+        """Get implicit trades of a quote currency from cross-pair trades.
+
+        When someone BUYs BTC/USDC, they implicitly SELL USDC.
+        When someone SELLs BTC/USDC, they implicitly BUY USDC.
+        This method returns those implicit trades so FIFO cost basis
+        for the quote currency (e.g. USDC) accounts for spending.
+        """
+        rows = await self._db.fetchall(
+            "SELECT * FROM trades WHERE pair_quote = ? "
+            "AND status = 'EXECUTED' ORDER BY created_at ASC",
+            (quote_asset,),
+        )
+        result = []
+        for r in rows:
+            price = r['executed_price'] if r['executed_price'] is not None else r['price']
+            qty = r['quantity']
+            # Amount of quote currency involved = base qty * price
+            quote_amount = qty * price
+            # Flip the side: BUY base = SELL quote, SELL base = BUY quote
+            original_side = r['side'].lower()
+            implicit_side = 'sell' if original_side == 'buy' else 'buy'
+            result.append({
+                'id': r['id'] + '_quote',
+                'side': implicit_side,
+                'amount': quote_amount,
+                'price': 1.0,  # 1 USDC = 1 USD equivalent
+                'cost': quote_amount,
+                'fee': {'cost': 0},  # fee already counted on the base side
+                'timestamp': r['created_at'],
+                'pair': f"{quote_asset}/USD",
             })
         return result
 
