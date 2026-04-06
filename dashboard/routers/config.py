@@ -25,21 +25,23 @@ async def get_config(request: Request):
 async def update_config(request: Request, body: dict):
     config_path = Path(request.app.state.config_path)
 
-    # Validate by attempting to load with the existing loader
     from config import load_settings
     try:
         # Write the new config
         with open(config_path, 'w') as f:
             json.dump(body, f, indent=2)
 
-        # Reload to validate (will clamp values)
+        # Reload to validate (will clamp values and attach warnings)
         settings = load_settings(str(config_path))
         request.app.state.settings = settings
+
+        # Collect clamping warnings
+        warnings = getattr(settings, '_clamped_warnings', [])
 
         # Re-read the (potentially clamped) file
         with open(config_path) as f:
             validated = json.load(f)
 
-        return ConfigResponse(config=validated)
+        return ConfigResponse(config=validated, warnings=warnings)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid config: {e}")

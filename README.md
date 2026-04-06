@@ -1,6 +1,6 @@
-# GodzillaBot v0.2.1 - AI-Powered Cryptocurrency Trading Bot
+# GodzillaBot v0.2.2 - AI-Enhanced Cryptocurrency Trading Bot
 
-AI-driven cryptocurrency trading bot using **xAI Grok** for intelligent trading decisions on the **Kraken** exchange.
+Algorithmic cryptocurrency trading bot on **Kraken** with **xAI Grok** AI signal generation, multi-strategy regime routing, and 10-gate risk management.
 
 ## Quick Start
 
@@ -24,14 +24,18 @@ python main.py --dry-run
 ## How It Works
 
 ```
-Fetch Market Data --> Technical Analysis --> AI Decision (Grok) --> Risk Gate --> Execute
+Fetch Market Data --> Technical Analysis --> Regime Detection --> Strategy Routing --> Risk Gate --> Execute
+                                                                      |
+                                                          AI Signal (Grok) for trend-following
+                                                          Hard rules for grid/MR/cash preservation
 ```
 
-1. **Market Data**: Fetches real-time prices and OHLCV candlesticks from Kraken via CCXT
-2. **Technical Analysis**: Computes RSI, MACD, ATR, Bollinger Bands, EMA (9/21/55), Donchian Channels (20, 55), OBV, and trend strength from price data
-3. **AI Decision Engine**: Feeds indicators + portfolio context to xAI Grok, which returns a structured BUY/SELL/HOLD decision with confidence, reasoning, position size, stop loss, and take profit
-4. **Risk Management**: Validates every AI decision through 10 risk gates (Gate 0-9): session restrictions, confidence threshold, daily loss limit, max positions, cash reserve, drawdown circuit breaker, reward/risk ratio, fee viability, win-rate sizing, and session scaling
-5. **Execution**: Places market orders on Kraken, records trades, updates positions
+1. **Market Data**: Fetches real-time prices and OHLCV candlesticks from Kraken via CCXT, with WebSocket v2 for live ticker and L2 order book
+2. **Technical Analysis**: Computes RSI, MACD, ATR, Bollinger Bands, EMA (9/21/55), Donchian Channels (20, 55), OBV, and trend strength from price data. Multi-timeframe aggregation (1h + 4h)
+3. **Regime Detection & Strategy Routing**: Market regime (uptrend/ranging/downtrend) deterministically routes to strategy — trend following, grid trading, mean reversion, or cash preservation
+4. **AI Signal Generation**: For trend-following entries, xAI Grok evaluates indicators + portfolio context via multi-agent debate (Bull/Bear/Sentiment analysts + Risk Reviewer). Returns structured BUY/SELL/HOLD with confidence, reasoning, and targets. Fallback: safe HOLD on AI failure
+5. **Risk Management**: All trade decisions pass through 10 pre-trade risk gates (Gate 0-9): session restrictions, confidence threshold, daily loss limit, max positions, cash reserve, drawdown circuit breaker, reward/risk ratio, fee viability, win-rate sizing, and session scaling
+6. **Execution**: Places limit orders (maker fee) with market fallback on timeout. Records trades, updates positions, tracks P&L with FIFO cost basis
 
 ## Architecture
 
@@ -77,7 +81,7 @@ dashboard/                     # Web dashboard backend
   ws_manager.py                # WebSocket connection manager (broadcast)
   log_handler.py               # Bridges Python logging to dashboard
   schemas.py                   # Pydantic response models
-  routers/                     # 9 REST endpoints (portfolio, trades, decisions, etc.)
+  routers/                     # 10 REST endpoints (portfolio, trades, decisions, emergency-stop, etc.)
 
 frontend/                      # Web dashboard frontend (React + TypeScript + Vite)
   src/components/              # Dashboard, Positions, Journal, Backtest, Config, Logs pages
@@ -262,11 +266,27 @@ When you **transfer funds into this Kraken account** from another (e.g. Gemini),
 
 **Confirmation:** After insert, run `SELECT * FROM trades WHERE id = 'transfer-{ASSET}-{suffix}';` and verify: `quantity` = amount transferred, `price` = `executed_price` = cost basis per unit, and value = price × quantity.
 
+## Known Limitations
+
+**AI Role**: Strategy selection (regime routing) is fully deterministic. AI (xAI Grok) generates signals for trend-following entries only (~30% of decisions). The system prompt is static — "learning" injects past performance into context but does not adapt AI behavior or trading parameters.
+
+**Stop-Losses**: SL/TP are application-level (position monitor polls every 60s and submits market exits). No exchange-side stop orders are placed. In fast-moving markets, execution price can gap through the intended SL level.
+
+**Exchange Reconciliation**: On crash/restart, the bot validates its database but does NOT fetch open orders or recent fills from Kraken. A crash between order submission and DB write can leave an orphaned position on the exchange.
+
+**Backtest vs Live**: The backtester uses simplified strategy logic and does not exercise the AI decision path. Backtest results cannot predict AI-driven live performance. Fee accounting is included in backtests (maker entry + taker exit at tier-0 rates).
+
+**Dashboard**: No mobile-responsive CSS. Config page is a raw JSON textarea (values are validated and clamped server-side with warnings shown to the user).
+
+**Single Exchange**: Designed for Kraken only. No cross-exchange arbitrage or price comparison.
+
 ## Security
 
 - API keys loaded from `.env` (never committed to git)
 - `.env` is in `.gitignore`
 - Database stored locally in `data/godzillabot.db`
 - No external data sharing beyond Kraken API and xAI API
+- Emergency stop (kill switch) available via dashboard button and `POST /api/emergency-stop` endpoint
 - Circuit breaker halts trading at 10% portfolio drawdown (requires restart to resume)
+- Config changes return clamping warnings when values are adjusted to safe ranges
 - See [SECURITY.md](SECURITY.md) for vulnerability reporting policy

@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-04-06
+
+### Added
+
+- dashboard: emergency stop (kill switch) endpoint `POST /api/emergency-stop` with optional position liquidation, confirmation dialogs, and red STOP button in status bar
+- config: validation feedback — PUT `/api/config` now returns `warnings[]` listing any values that were clamped to safe ranges (previously silent)
+- backtester: round-trip fee accounting — all P&L calculations now deduct maker entry + taker exit fees via `fee_calculator` (previously zero-fee, inflating results by 0.4-0.8%)
+- backtester: automatic Sharpe ratio timeframe detection — derives `periods_per_year` from OHLCV candle intervals instead of hardcoding hourly (fixes incorrect annualization for 4h/1d backtests)
+- frontend: config warnings panel showing clamped field names, original values, safe ranges, and applied values
+- frontend: emergency stop button CSS with hover glow and disabled state for halted bots
+
+### Fixed
+
+- dashboard positions: shows current market price and value instead of zero cost basis (was displaying `@ $0.0000` and `$0.00` for positions without trade history)
+- dashboard positions: P&L displays "N/A" and entry price shows "Unknown" when cost basis is indeterminate (previously showed misleading `+0.0%` and `$0.0000`)
+- backtester: walk-forward test set now includes lookback overlap — 720 bars yields ~216 test bars instead of ~6 (was `ohlcv[split:]` without indicator warm-up history)
+- backtester: grid trading uses optimization parameters (`risk_per_trade_pct`, `stop_loss_atr_mult`) instead of hardcoded values; only counts upward fills; skips trades unprofitable after fees
+- backtester: mean reversion uses ATR-based stop loss via `stop_loss_atr_mult` parameter instead of hardcoded 2% stop (walk-forward optimization now meaningfully affects MR trades)
+- backtester: mean reversion logging suppressed during walk-forward parameter search (`_quiet` flag) — eliminates 27 identical BUY signal log lines per optimization run
+
+### Changed
+
+- README: updated AI description from "AI-Powered" to "AI-Enhanced" to accurately reflect that strategy routing is deterministic and AI generates signals for ~30% of decisions (trend-following only)
+- README: added Known Limitations section covering: AI role, application-level stop-losses, exchange reconciliation gap, backtest vs live divergence, dashboard limitations
+- README: updated architecture to show 10 REST endpoints (was 9) and regime-based strategy routing in pipeline diagram
+- CLAUDE.md: added Known Limitations & Audit Findings section documenting functional audit results
+- CLAUDE.md: updated dashboard description to include emergency stop and config warnings
+- .cursorrules: updated architecture overview and added known limitations reference
+
 ## [0.2.1] - 2026-04-06
 
 ### Fixed
@@ -111,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
+[0.2.2]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/eternal-roman/GodzillaBot/releases/tag/v0.1.0

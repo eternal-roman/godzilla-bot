@@ -156,7 +156,7 @@ def create_app(
 
     app = FastAPI(
         title="GodzillaBot Dashboard",
-        version="0.2.0",
+        version="0.2.2",
         lifespan=lifespan,
     )
 
@@ -172,7 +172,7 @@ def create_app(
     # Register REST routers
     from dashboard.routers import (
         portfolio, trades, decisions, config,
-        backtest, performance, market, status, logs,
+        backtest, performance, market, status, logs, emergency,
     )
     app.include_router(status.router, prefix="/api", tags=["status"])
     app.include_router(portfolio.router, prefix="/api", tags=["portfolio"])
@@ -183,6 +183,7 @@ def create_app(
     app.include_router(performance.router, prefix="/api", tags=["performance"])
     app.include_router(market.router, prefix="/api", tags=["market"])
     app.include_router(logs.router, prefix="/api", tags=["logs"])
+    app.include_router(emergency.router, prefix="/api", tags=["emergency"])
 
     # WebSocket endpoint
     @app.websocket("/ws")
