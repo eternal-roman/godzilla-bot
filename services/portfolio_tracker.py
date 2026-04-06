@@ -188,6 +188,14 @@ class PortfolioTracker:
         """
         try:
             trades = await self._trade_repo.get_trade_history_for_asset(asset)
+
+            # For stablecoins used as quote currency (e.g. USDC), include
+            # implicit sells/buys from cross-pair trades (BUY BTC/USDC = SELL USDC)
+            if asset in ('USDC', 'USDT', 'DAI'):
+                implicit = await self._trade_repo.get_implicit_quote_trades(asset)
+                trades.extend(implicit)
+                trades.sort(key=lambda t: t.get('timestamp') or '')
+
             if not trades:
                 return {'avg_price': 0.0, 'total_cost': 0.0}
 

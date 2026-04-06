@@ -326,6 +326,127 @@ async def test_fifo_sells_exceed_buys(trade_repo, position_repo):
     assert result['total_cost'] == pytest.approx(0.0, abs=0.01)
 
 
+# ── USDC Pair Cost Basis Tests ────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_fifo_usdc_pair_trades(trade_repo, position_repo):
+    """BTC bought via BTC/USDC should have correct cost basis."""
+    # Buy 0.01 BTC @ 69000 USDC (USDC pair)
+    t1 = Trade(
+        id=TradeId.generate(), pair=TradingPair('BTC', 'USDC'),
+        side=TradeSide.BUY, quantity=Quantity(0.01), price=Price(69000),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 1, 1),
+        executed_at=datetime(2025, 1, 1), executed_price=Price(69000),
+    )
+    await trade_repo.save(t1)
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    result = await tracker._calculate_fifo_cost_basis('BTC', 0.01)
+    # 0.01 * 69000 = $690
+    assert result['total_cost'] == pytest.approx(690.0, rel=0.02)
+    assert result['avg_price'] == pytest.approx(69000.0, rel=0.02)
+
+
+@pytest.mark.asyncio
+async def test_fifo_mixed_usd_usdc_pairs(trade_repo, position_repo):
+    """Trades across both USD and USDC pairs merge correctly in FIFO."""
+    # Buy 0.005 BTC @ 65000 USD
+    t1 = Trade(
+        id=TradeId.generate(), pair=TradingPair('BTC', 'USD'),
+        side=TradeSide.BUY, quantity=Quantity(0.005), price=Price(65000),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 1, 1),
+        executed_at=datetime(2025, 1, 1), executed_price=Price(65000),
+    )
+    # Buy 0.005 BTC @ 70000 USDC
+    t2 = Trade(
+        id=TradeId.generate(), pair=TradingPair('BTC', 'USDC'),
+        side=TradeSide.BUY, quantity=Quantity(0.005), price=Price(70000),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 2, 1),
+        executed_at=datetime(2025, 2, 1), executed_price=Price(70000),
+    )
+    await trade_repo.save(t1)
+    await trade_repo.save(t2)
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    result = await tracker._calculate_fifo_cost_basis('BTC', 0.01)
+    # 0.005*65000 + 0.005*70000 = 325 + 350 = $675
+    assert result['total_cost'] == pytest.approx(675.0, rel=0.02)
+    assert result['avg_price'] == pytest.approx(67500.0, rel=0.02)
+
+
+@pytest.mark.asyncio
+async def test_fifo_usdc_implicit_sells(trade_repo, position_repo):
+    """USDC cost basis accounts for USDC spent buying other crypto."""
+    # Buy 500 USDC @ $1.00 (USDC/USD trade)
+    t1 = Trade(
+        id=TradeId.generate(), pair=TradingPair('USDC', 'USD'),
+        side=TradeSide.BUY, quantity=Quantity(500), price=Price(1.00),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 1, 1),
+        executed_at=datetime(2025, 1, 1), executed_price=Price(1.00),
+    )
+    # Buy 0.005 BTC/USDC @ 69000 = spend 345 USDC (implicit USDC sell)
+    t2 = Trade(
+        id=TradeId.generate(), pair=TradingPair('BTC', 'USDC'),
+        side=TradeSide.BUY, quantity=Quantity(0.005), price=Price(69000),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 2, 1),
+        executed_at=datetime(2025, 2, 1), executed_price=Price(69000),
+    )
+    # Buy 1.0 SOL/USDC @ 80 = spend 80 USDC (implicit USDC sell)
+    t3 = Trade(
+        id=TradeId.generate(), pair=TradingPair('SOL', 'USDC'),
+        side=TradeSide.BUY, quantity=Quantity(1.0), price=Price(80),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 3, 1),
+        executed_at=datetime(2025, 3, 1), executed_price=Price(80),
+    )
+    await trade_repo.save(t1)
+    await trade_repo.save(t2)
+    await trade_repo.save(t3)
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    # USDC: bought 500, sold 345 + 80 = 425 implicitly. Remaining: 75 USDC
+    # FIFO: all from the $1.00 lot, so cost = 75 * $1.00 = $75
+    result = await tracker._calculate_fifo_cost_basis('USDC', 75)
+    assert result['total_cost'] == pytest.approx(75.0, rel=0.02)
+    assert result['avg_price'] == pytest.approx(1.0, rel=0.02)
+
+
+@pytest.mark.asyncio
+async def test_portfolio_summary_usdc_pairs(trade_repo, position_repo):
+    """Full portfolio summary with USDC pair trades shows correct P&L."""
+    # Buy 1 SOL via SOL/USDC @ $80
+    t1 = Trade(
+        id=TradeId.generate(), pair=TradingPair('SOL', 'USDC'),
+        side=TradeSide.BUY, quantity=Quantity(1.0), price=Price(80),
+        order_type=OrderType.MARKET, status=TradeStatus.EXECUTED,
+        created_at=datetime(2025, 1, 1),
+        executed_at=datetime(2025, 1, 1), executed_price=Price(80),
+    )
+    await trade_repo.save(t1)
+
+    pos = Position(
+        asset='SOL', quantity=Quantity(1.0), entry_price=Price(80),
+        created_at=datetime.now(),
+    )
+    await position_repo.save(pos)
+
+    tracker = PortfolioTracker(trade_repo, position_repo)
+    summary = await tracker.get_portfolio_summary(
+        market_prices={'SOL/USD': 100.0},
+        balances={'SOL': 1.0},
+    )
+
+    assert len(summary.positions) == 1
+    assert summary.positions[0].total_invested_usd == pytest.approx(80.0, rel=0.02)
+    assert summary.positions[0].pnl_usd == pytest.approx(20.0, rel=0.02)
+    assert summary.positions[0].is_profitable
+
+
 # ── AI Decision Engine Tests ──────────────────────────────────────────
 
 class TestAIDecisionEngine:

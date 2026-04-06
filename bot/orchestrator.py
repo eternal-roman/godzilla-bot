@@ -17,6 +17,7 @@ from core.value_objects import TradingPair, Price, Quantity, TradeId
 from core.entities import Trade, Position
 from core.enums import OrderType, TradeSide, TradeStatus
 from exchange.kraken_adapter import KrakenExchangeAdapter
+from services.parameter_store import ParameterStore
 from persistence.repositories import (
     TradeRepository, PositionRepository, MarketDataRepository,
 )
@@ -65,6 +66,9 @@ class TradingOrchestrator:
         self._risk = risk_manager
         self._event_callback = event_callback
 
+        # Parameter store (centralized learnable parameters)
+        self._param_store = ParameterStore(db)
+
         # Repositories
         self._trade_repo = TradeRepository(db)
         self._position_repo = PositionRepository(db)
@@ -95,13 +99,17 @@ class TradingOrchestrator:
         # Strategy engine -- routes to the right strategy per regime
         self._strategy_engine = StrategyEngine(
             regime_stability_required=settings.trading.regime_stability_required,
+            param_store=self._param_store,
         )
         self._grid_strategy = GridStrategy(
             exchange=exchange,
             db=db,
             cash_reserve_pct=settings.risk.min_cash_reserve_pct,
+            param_store=self._param_store,
         )
-        self._mean_reversion = MeanReversionStrategy()
+        self._mean_reversion = MeanReversionStrategy(
+            param_store=self._param_store,
+        )
 
         # Pair scanner -- dynamically discovers pairs from exchange
         scanner_enabled = getattr(settings.trading, 'scanner_enabled', False)
@@ -148,6 +156,11 @@ class TradingOrchestrator:
             f"Pairs: {', '.join(self._settings.trading.pairs)} | "
             f"Scanner: {'ON' if self._scanner else 'OFF'}"
         )
+
+        # Initialize parameter store (must come before any service reads)
+        await self._param_store.initialize()
+        # Inject into risk manager (created externally, so use setter)
+        self._risk.set_param_store(self._param_store)
 
         # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
@@ -704,10 +717,11 @@ class TradingOrchestrator:
         ohlcv_1h = await self._market_data.fetch_ohlcv(pair_symbol, '1h', limit=250)
 
         # Run analysis (need sufficient candles for indicator accuracy)
+        params = self._param_store.snapshot()
         if ohlcv_4h and ohlcv_1h and len(ohlcv_4h) >= 30 and len(ohlcv_1h) >= 30:
-            analysis = multi_timeframe_analysis(ohlcv_4h, ohlcv_1h)
+            analysis = multi_timeframe_analysis(ohlcv_4h, ohlcv_1h, params=params)
         elif ohlcv_4h and len(ohlcv_4h) >= 30:
-            analysis = analyze_pair(ohlcv_4h, timeframe='4h')
+            analysis = analyze_pair(ohlcv_4h, timeframe='4h', params=params)
         else:
             logger.warning(
                 f"{Colors.WARNING}[Analysis]{Colors.RESET} "
@@ -715,7 +729,7 @@ class TradingOrchestrator:
                 f"(4h={len(ohlcv_4h) if ohlcv_4h else 0}, "
                 f"1h={len(ohlcv_1h) if ohlcv_1h else 0})"
             )
-            analysis = analyze_pair(ohlcv_4h or ohlcv_1h or [], timeframe='4h')
+            analysis = analyze_pair(ohlcv_4h or ohlcv_1h or [], timeframe='4h', params=params)
 
         # Get current position info
         position = await self._position_repo.find_by_asset(pair.base)
@@ -1338,7 +1352,7 @@ class TradingOrchestrator:
         trades, transfers, etc.).
 
         Uses the Kraken trade ID as the primary key to avoid duplicates.
-        Only imports USD-quoted trades (consistent with FIFO calculation).
+        Imports USD and USDC-quoted trades (USDC treated as USD-equivalent).
         """
         logger.info(
             f"{Colors.INFO}[System]{Colors.RESET} "
@@ -1372,10 +1386,11 @@ class TradingOrchestrator:
             )
             return
 
-        # Filter to USD-quoted trades only
+        # Filter to USD and USDC-quoted trades (USDC ~= USD for cost basis)
+        supported_quotes = ('/USD', '/USDC')
         usd_trades = [
             t for t in all_trades
-            if t.get('symbol', '').endswith('/USD')
+            if any(t.get('symbol', '').endswith(q) for q in supported_quotes)
         ]
 
         imported = 0
@@ -1432,7 +1447,7 @@ class TradingOrchestrator:
             f"Trade history sync complete: "
             f"{imported} imported, {skipped} already in DB, "
             f"{len(all_trades)} total from exchange "
-            f"({len(usd_trades)} USD-quoted)"
+            f"({len(usd_trades)} USD/USDC-quoted)"
         )
 
     # ------------------------------------------------------------------
