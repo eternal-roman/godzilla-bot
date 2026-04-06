@@ -838,12 +838,16 @@ SIGNAL_WEIGHTS = {
 def analyze_pair(
     ohlcv_data: List[List[float]],
     timeframe: str = '4h',
+    params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run full technical analysis on OHLCV data.
 
     Args:
         ohlcv_data: List of [timestamp, open, high, low, close, volume] candles.
         timeframe: Timeframe label for context.
+        params: Optional parameter snapshot from ParameterStore. When provided,
+                indicator periods, thresholds, and signal weights are read from
+                it instead of module-level constants.
 
     Returns:
         Dict with all indicator results, weighted signal, and confidence.
@@ -863,37 +867,46 @@ def analyze_pair(
     indicators: Dict[str, Any] = {}
     weighted_signals: List[tuple] = []  # (signal, weight)
 
+    # Resolve signal weights from params or defaults
+    _w = params.get('technical.signal_weights', SIGNAL_WEIGHTS) if params else SIGNAL_WEIGHTS
+
     # -- RSI --
-    rsi = compute_rsi(closes)
+    rsi_period = int(params.get('technical.rsi.period', 14)) if params else 14
+    rsi = compute_rsi(closes, period=rsi_period)
     if rsi:
         indicators['rsi'] = rsi
-        weighted_signals.append((rsi.signal, SIGNAL_WEIGHTS['rsi']))
+        weighted_signals.append((rsi.signal, _w.get('rsi', 1.0)))
 
     # -- MACD --
-    macd = compute_macd(closes)
+    macd_fast = int(params.get('technical.macd.fast', 12)) if params else 12
+    macd_slow = int(params.get('technical.macd.slow', 26)) if params else 26
+    macd_sig = int(params.get('technical.macd.signal_period', 9)) if params else 9
+    macd = compute_macd(closes, fast=macd_fast, slow=macd_slow, signal_period=macd_sig)
     if macd:
         indicators['macd'] = macd
-        weighted_signals.append((macd.signal, SIGNAL_WEIGHTS['macd']))
+        weighted_signals.append((macd.signal, _w.get('macd', 1.5)))
 
     # -- ATR --
-    atr = compute_atr(highs, lows, closes)
+    atr_period = int(params.get('technical.atr.period', 14)) if params else 14
+    atr = compute_atr(highs, lows, closes, period=atr_period)
     if atr:
         indicators['atr'] = atr
 
     # -- Donchian 20 --
-    donchian_20 = compute_donchian(highs, lows, 20)
+    dc20_period = int(params.get('technical.donchian.period_20', 20)) if params else 20
+    donchian_20 = compute_donchian(highs, lows, dc20_period)
     if donchian_20:
         indicators['donchian_20'] = donchian_20
-        # Signal: price near upper = bullish breakout, near lower = bearish
         current = closes[-1]
         dc_range = donchian_20['upper'] - donchian_20['lower']
         if dc_range > 0:
             dc_pos = (current - donchian_20['lower']) / dc_range
             dc_signal = 'bullish' if dc_pos > 0.8 else ('bearish' if dc_pos < 0.2 else 'neutral')
-            weighted_signals.append((dc_signal, SIGNAL_WEIGHTS['donchian_20']))
+            weighted_signals.append((dc_signal, _w.get('donchian_20', 0.5)))
 
     # -- Donchian 55 --
-    donchian_55 = compute_donchian(highs, lows, 55)
+    dc55_period = int(params.get('technical.donchian.period_55', 55)) if params else 55
+    donchian_55 = compute_donchian(highs, lows, dc55_period)
     if donchian_55:
         indicators['donchian_55'] = donchian_55
         current = closes[-1]
@@ -901,40 +914,41 @@ def analyze_pair(
         if dc55_range > 0:
             dc55_pos = (current - donchian_55['lower']) / dc55_range
             dc55_signal = 'bullish' if dc55_pos > 0.8 else ('bearish' if dc55_pos < 0.2 else 'neutral')
-            weighted_signals.append((dc55_signal, SIGNAL_WEIGHTS['donchian_55']))
+            weighted_signals.append((dc55_signal, _w.get('donchian_55', 0.5)))
 
-    # -- EMA Set (20, 50, 200) --
-    ema_result = compute_ema_set(closes)
+    # -- EMA Set --
+    ema_periods = params.get('technical.ema.periods', [20, 50, 200]) if params else None
+    ema_result = compute_ema_set(closes, periods=ema_periods)
     if ema_result:
         indicators['ema'] = ema_result
-        weighted_signals.append((ema_result.signal, SIGNAL_WEIGHTS['ema']))
+        weighted_signals.append((ema_result.signal, _w.get('ema', 2.0)))
 
     # -- Bollinger Bands --
-    bb = compute_bollinger_bands(closes)
+    bb_period = int(params.get('technical.bb.period', 20)) if params else 20
+    bb_std = float(params.get('technical.bb.num_std', 2.0)) if params else 2.0
+    bb = compute_bollinger_bands(closes, period=bb_period, num_std=bb_std)
     if bb:
         indicators['bollinger'] = bb
-        weighted_signals.append((bb.signal, SIGNAL_WEIGHTS['bollinger']))
+        weighted_signals.append((bb.signal, _w.get('bollinger', 1.0)))
 
     # -- OBV --
     obv = compute_obv(closes, volumes)
     if obv:
         indicators['obv'] = obv
-        weighted_signals.append((obv.signal, SIGNAL_WEIGHTS['obv']))
+        weighted_signals.append((obv.signal, _w.get('obv', 1.5)))
 
     # -- Volume Analysis --
     vol = compute_volume_analysis(volumes)
     if vol:
         indicators['volume'] = vol
-        # Volume is a confirmer, not a direction indicator by itself
-        # Only add weight if it confirms the dominant direction
-        weighted_signals.append((vol.signal, SIGNAL_WEIGHTS['volume']))
+        weighted_signals.append((vol.signal, _w.get('volume', 1.0)))
 
     # -- Trend Strength --
     atr_val = atr.value if atr else None
     trend = compute_trend_strength(closes, highs, lows, atr_val)
     if trend:
         indicators['trend_strength'] = trend
-        weighted_signals.append((trend.signal, SIGNAL_WEIGHTS['trend_strength']))
+        weighted_signals.append((trend.signal, _w.get('trend_strength', 1.5)))
 
     # -- Weighted Signal Aggregation --
     bullish_weight = sum(w for s, w in weighted_signals if s == 'bullish')
@@ -995,6 +1009,7 @@ def analyze_pair(
 def multi_timeframe_analysis(
     ohlcv_4h: List[List[float]],
     ohlcv_1h: List[List[float]],
+    params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Combine 4h (direction) and 1h (entry timing) analysis.
 
@@ -1004,12 +1019,13 @@ def multi_timeframe_analysis(
     Args:
         ohlcv_4h: 4-hour OHLCV candles.
         ohlcv_1h: 1-hour OHLCV candles.
+        params: Optional parameter snapshot from ParameterStore.
 
     Returns:
         Combined analysis dict with both timeframes and a composite signal.
     """
-    analysis_4h = analyze_pair(ohlcv_4h, timeframe='4h')
-    analysis_1h = analyze_pair(ohlcv_1h, timeframe='1h')
+    analysis_4h = analyze_pair(ohlcv_4h, timeframe='4h', params=params)
+    analysis_1h = analyze_pair(ohlcv_1h, timeframe='1h', params=params)
 
     # Higher timeframe is king for direction
     direction = analysis_4h.get('signal', 'neutral')

@@ -70,6 +70,17 @@ class RiskManager:
         self._recent_win_rate: Optional[float] = None
         self._total_trades_tracked: int = 0
 
+        # Parameter store (injected after construction via set_param_store)
+        self._param_store = None
+
+    def set_param_store(self, store) -> None:
+        """Inject ParameterStore after construction.
+
+        The RiskManager is created externally (dashboard/console) before
+        the ParameterStore is initialized, so we use late injection.
+        """
+        self._param_store = store
+
     def update_portfolio_peak(self, value: float) -> None:
         """Synchronize the portfolio peak from external sources (e.g. orchestrator).
 

@@ -76,6 +76,7 @@ class GridStrategy:
         min_levels: int = 5,
         max_levels: int = 20,
         spacing_atr_multiplier: float = 0.5,
+        param_store=None,
     ):
         self._exchange = exchange
         self._db = db
@@ -84,6 +85,25 @@ class GridStrategy:
         self._max_levels = max_levels
         self._spacing_atr_mult = spacing_atr_multiplier
         self._active_grids: Dict[str, GridState] = {}
+        self._param_store = param_store
+
+    @property
+    def _eff_min_levels(self) -> int:
+        if self._param_store:
+            return self._param_store.get_int('strategy.grid.min_levels')
+        return self._min_levels
+
+    @property
+    def _eff_max_levels(self) -> int:
+        if self._param_store:
+            return self._param_store.get_int('strategy.grid.max_levels')
+        return self._max_levels
+
+    @property
+    def _eff_spacing_mult(self) -> float:
+        if self._param_store:
+            return self._param_store.get_float('strategy.grid.spacing_atr_mult')
+        return self._spacing_atr_mult
 
     @property
     def active_grids(self) -> Dict[str, GridState]:
