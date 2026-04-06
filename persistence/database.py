@@ -148,6 +148,73 @@ class Database:
             "CREATE INDEX IF NOT EXISTS idx_perf_ts "
             "ON performance_metrics(timestamp DESC)")
 
+        # Parameter store -- centralized learnable parameter values
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS parameter_store (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                updated_at TIMESTAMP NOT NULL
+            )
+        """)
+
+        # Parameter audit -- full change history for rollback and observability
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS parameter_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                parameter_key TEXT NOT NULL,
+                old_value_json TEXT,
+                new_value_json TEXT NOT NULL,
+                changed_by TEXT NOT NULL,
+                reason TEXT,
+                timestamp TIMESTAMP NOT NULL
+            )
+        """)
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_param_audit_key "
+            "ON parameter_audit(parameter_key, timestamp DESC)")
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_param_audit_ts "
+            "ON parameter_audit(timestamp DESC)")
+
+        # Signal ensemble history -- tracks signal source accuracy
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS signal_ensemble_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_name TEXT NOT NULL,
+                predicted_direction TEXT NOT NULL,
+                actual_return_pct REAL NOT NULL,
+                timestamp TIMESTAMP NOT NULL
+            )
+        """)
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ensemble_source "
+            "ON signal_ensemble_history(source_name, timestamp DESC)")
+
+        # Learning proposals -- agent-proposed parameter changes
+        await self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS learning_proposals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_name TEXT NOT NULL,
+                parameter_key TEXT NOT NULL,
+                current_value_json TEXT NOT NULL,
+                proposed_value_json TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                reasoning TEXT NOT NULL,
+                evidence_json TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                auto_apply BOOLEAN NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL,
+                resolved_at TIMESTAMP,
+                resolved_by TEXT
+            )
+        """)
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_proposals_status "
+            "ON learning_proposals(status, created_at DESC)")
+        await self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_proposals_agent "
+            "ON learning_proposals(agent_name, created_at DESC)")
+
         await self._connection.commit()
 
     async def _apply_migrations(self) -> None:
@@ -189,6 +256,20 @@ class Database:
                 await self._connection.commit()
         except Exception as e:
             logger.error(f"Migration error (decision_journal): {e}")
+
+        # decision_journal: strategy column for per-strategy Kelly sizing
+        try:
+            info = await self.fetchall("PRAGMA table_info(decision_journal)")
+            cols = [row['name'].lower() for row in info]
+            if 'strategy' not in cols:
+                await self._connection.execute(
+                    "ALTER TABLE decision_journal "
+                    "ADD COLUMN strategy TEXT DEFAULT 'trend_following'"
+                )
+                await self._connection.commit()
+                logger.info("[DB] Migrated decision_journal: added strategy column")
+        except Exception as e:
+            logger.error(f"Migration error (decision_journal strategy): {e}")
 
         # grid_orders: paired_buy_price tracks the entry price for
         # counter-sell profit calculation; lost on restart without this.

@@ -39,14 +39,45 @@ class MeanReversionSignal:
 class MeanReversionStrategy:
     """Mean reversion scalping on extreme oversold conditions."""
 
-    # Entry thresholds
+    # Compiled defaults (used when no ParameterStore is provided)
     RSI_ENTRY_THRESHOLD = 25.0
     BB_PCT_B_THRESHOLD = 0.10
     VOLUME_RATIO_THRESHOLD = 1.2
+    STOP_LOSS_PCT = 0.02
+    POSITION_SIZE_MULT = 0.5
 
-    # Risk parameters
-    STOP_LOSS_PCT = 0.02     # 2% stop loss
-    POSITION_SIZE_MULT = 0.5  # 50% of normal allocation
+    def __init__(self, param_store=None):
+        self._params = param_store
+
+    @property
+    def _rsi_entry(self) -> float:
+        if self._params:
+            return self._params.get_float('strategy.mr.rsi_entry')
+        return self.RSI_ENTRY_THRESHOLD
+
+    @property
+    def _bb_entry(self) -> float:
+        if self._params:
+            return self._params.get_float('strategy.mr.bb_pct_b_entry')
+        return self.BB_PCT_B_THRESHOLD
+
+    @property
+    def _vol_entry(self) -> float:
+        if self._params:
+            return self._params.get_float('strategy.mr.volume_ratio_entry')
+        return self.VOLUME_RATIO_THRESHOLD
+
+    @property
+    def _sl_pct(self) -> float:
+        if self._params:
+            return self._params.get_float('strategy.mr.stop_loss_pct')
+        return self.STOP_LOSS_PCT
+
+    @property
+    def _size_mult(self) -> float:
+        if self._params:
+            return self._params.get_float('strategy.mr.position_size_mult')
+        return self.POSITION_SIZE_MULT
 
     def evaluate(
         self,
@@ -82,27 +113,27 @@ class MeanReversionStrategy:
         conditions_detail = []
 
         # Condition 1: RSI extremely oversold
-        rsi_met = rsi < self.RSI_ENTRY_THRESHOLD
+        rsi_met = rsi < self._rsi_entry
         conditions_met.append(rsi_met)
         conditions_detail.append(
             f"RSI: {rsi:.1f} {'<' if rsi_met else '>='} "
-            f"{self.RSI_ENTRY_THRESHOLD}"
+            f"{self._rsi_entry}"
         )
 
         # Condition 2: Price at or below lower Bollinger band
-        bb_met = bb_pct_b < self.BB_PCT_B_THRESHOLD
+        bb_met = bb_pct_b < self._bb_entry
         conditions_met.append(bb_met)
         conditions_detail.append(
             f"BB %B: {bb_pct_b:.3f} {'<' if bb_met else '>='} "
-            f"{self.BB_PCT_B_THRESHOLD}"
+            f"{self._bb_entry}"
         )
 
         # Condition 3: Volume confirms capitulation
-        vol_met = volume_ratio > self.VOLUME_RATIO_THRESHOLD
+        vol_met = volume_ratio > self._vol_entry
         conditions_met.append(vol_met)
         conditions_detail.append(
             f"Volume ratio: {volume_ratio:.2f}x {'>' if vol_met else '<='} "
-            f"{self.VOLUME_RATIO_THRESHOLD}x"
+            f"{self._vol_entry}x"
         )
 
         all_conditions = all(conditions_met)
@@ -135,8 +166,8 @@ class MeanReversionStrategy:
             take_profit_price = bb_middle
 
             # Confidence based on how extreme the oversold condition is
-            rsi_depth = max(0, (self.RSI_ENTRY_THRESHOLD - rsi) / self.RSI_ENTRY_THRESHOLD)
-            bb_depth = max(0, (self.BB_PCT_B_THRESHOLD - bb_pct_b) / self.BB_PCT_B_THRESHOLD)
+            rsi_depth = max(0, (self._rsi_entry - rsi) / self._rsi_entry)
+            bb_depth = max(0, (self._bb_entry - bb_pct_b) / self._bb_entry)
             confidence = 0.60 + (rsi_depth * 0.20) + (bb_depth * 0.20)
             confidence = min(0.95, confidence)
 

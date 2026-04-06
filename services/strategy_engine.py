@@ -33,8 +33,9 @@ class StrategyEngine:
         'unknown': 'trend_following',  # insufficient data — fall back to AI-driven analysis
     }
 
-    def __init__(self, regime_stability_required: int = 2):
+    def __init__(self, regime_stability_required: int = 2, param_store=None):
         self._regime_stability_required = regime_stability_required
+        self._param_store = param_store
         # Track consecutive regime observations per pair: {pair: (regime, count)}
         self._regime_history: Dict[str, tuple] = {}
 
@@ -120,7 +121,8 @@ class StrategyEngine:
 
         # Volatility check: extremely high volatility -> reduce risk
         vol_pct = analysis.get('volatility_pct', 0)
-        if vol_pct > 8.0 and strategy == 'grid_trading':
+        vol_switch = self._param_store.get_float('strategy.grid.volatility_switch') if self._param_store else 8.0
+        if vol_pct > vol_switch and strategy == 'grid_trading':
             # Too volatile for grid trading -- spreads too wide
             logger.info(
                 f"{Colors.WARNING}[Strategy]{Colors.RESET} "
