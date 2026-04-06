@@ -85,8 +85,16 @@ class KrakenExchangeAdapter:
                 )
 
     def _generate_nonce(self) -> int:
+        """Generate a monotonically increasing nonce using microsecond precision.
+
+        Kraken requires each nonce to be strictly greater than the last one
+        the server saw for this API key.  Using microseconds (not milliseconds)
+        avoids "Invalid nonce" errors when another client (or a previous
+        session) already advanced the server-side counter with higher-precision
+        nonces.
+        """
         with self._nonce_lock:
-            current_nonce = int(time.time() * 1000)
+            current_nonce = int(time.time() * 1_000_000)
             if current_nonce <= self._last_nonce:
                 current_nonce = self._last_nonce + 1
             self._last_nonce = current_nonce
@@ -111,16 +119,28 @@ class KrakenExchangeAdapter:
             # Load markets (public endpoint -- always required)
             await asyncio.wait_for(self._exchange.load_markets(), timeout=self._timeout)
 
-            # Verify auth with balance fetch
-            try:
-                await asyncio.wait_for(self._exchange.fetch_balance(), timeout=self._timeout)
-                logger.info("[Exchange] Kraken initialized (authenticated)")
-            except Exception as auth_err:
-                if require_auth:
-                    raise
-                logger.warning(
-                    f"[Exchange] Auth failed ({auth_err}). Public endpoints only."
-                )
+            # Verify auth with balance fetch (retry once on nonce error)
+            if self._api_key and self._api_secret:
+                auth_ok = False
+                for attempt in range(2):
+                    try:
+                        await asyncio.wait_for(
+                            self._exchange.fetch_balance(), timeout=self._timeout,
+                        )
+                        logger.info("[Exchange] Kraken initialized (authenticated)")
+                        auth_ok = True
+                        break
+                    except Exception as auth_err:
+                        if "Invalid nonce" in str(auth_err) and attempt == 0:
+                            logger.warning("[Exchange] Nonce rejected, retrying...")
+                            await asyncio.sleep(1)
+                            continue
+                        if require_auth:
+                            raise
+                        logger.warning(
+                            f"[Exchange] Auth failed ({auth_err}). Public endpoints only."
+                        )
+                        break
 
             self._initialized = True
         except Exception as e:
