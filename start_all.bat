@@ -22,7 +22,7 @@ echo.
 echo   ========================================
 echo     GodzillaBot Dashboard
 echo     http://localhost:8080
-echo     Press Ctrl+C to stop
+echo     Press Ctrl+Break to stop
 echo   ========================================
 echo.
 

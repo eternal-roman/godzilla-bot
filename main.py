@@ -169,7 +169,7 @@ def main():
             from dashboard.app import create_app
             app = create_app(mode=mode)
             print(f"\n  GodzillaBot Dashboard starting on http://localhost:{args.port}")
-            print(f"  Mode: {mode} | Press Ctrl+C to stop\n")
+            print(f"  Mode: {mode} | Press Ctrl+Break to stop\n")
             uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="warning")
         except KeyboardInterrupt:
             print("\nDashboard stopped.")
@@ -190,13 +190,14 @@ def main():
 
     app = ConsoleApplication(mode_override=mode_override)
 
-    # Handle Ctrl+C gracefully
+    # Use Ctrl+Break (SIGBREAK) for shutdown on Windows so Ctrl+C
+    # remains available for copy/paste in the terminal.
     if sys.platform == 'win32':
         def handler(signum, frame):
             print("\nShutdown signal received...")
             sys.exit(0)
-        signal.signal(signal.SIGINT, handler)
-        signal.signal(signal.SIGTERM, handler)
+        signal.signal(signal.SIGBREAK, handler)
+        print("  Press Ctrl+Break to stop the bot.\n")
 
     try:
         asyncio.run(app.run())
