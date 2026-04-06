@@ -13,8 +13,12 @@ KRAKEN_API_KEY=your_key
 KRAKEN_SECRET_KEY=your_secret
 XAI_API_KEY=your_xai_key
 
-# 3. Run the bot
-python main.py
+# 3a. Web dashboard (recommended)
+python main.py --dashboard --dry-run --port 8080
+# Or double-click: start_all.bat
+
+# 3b. Headless console mode
+python main.py --dry-run
 ```
 
 ## How It Works
@@ -64,8 +68,21 @@ persistence/                   # Data storage
 bot/                           # Orchestration
   orchestrator.py              # Dual-speed trading loop (analysis + monitoring)
 
-ui/                            # Presentation
+ui/                            # Headless console mode
   console_app.py               # App initialization, banner, shutdown
+
+dashboard/                     # Web dashboard backend
+  app.py                       # FastAPI app factory, lifespan-managed engine
+  event_bus.py                 # EventBus + StateStore for real-time updates
+  ws_manager.py                # WebSocket connection manager (broadcast)
+  log_handler.py               # Bridges Python logging to dashboard
+  schemas.py                   # Pydantic response models
+  routers/                     # 9 REST endpoints (portfolio, trades, decisions, etc.)
+
+frontend/                      # Web dashboard frontend (React + TypeScript + Vite)
+  src/components/              # Dashboard, Positions, Journal, Backtest, Config, Logs pages
+  src/store/                   # Zustand state management
+  src/hooks/                   # WebSocket + API hooks
 
 config.py                      # Settings from config.json + env vars
 constants.py                   # Colors, display constants
@@ -122,10 +139,16 @@ All settings in `config.json`:
 
 ## Trading Modes
 
-| Mode | Behavior |
-|------|----------|
-| `dry_run` | Real market data, simulated execution (logged but no orders placed) |
-| `live` | Real market data, real order execution on Kraken |
+| Mode | Command | Behavior |
+|------|---------|----------|
+| Dashboard (dry run) | `python main.py --dashboard --dry-run` | Web UI + simulated execution |
+| Dashboard (live) | `python main.py --dashboard --live` | Web UI + real Kraken orders |
+| Headless dry run | `python main.py --dry-run` | Console only, no orders |
+| Headless live | `python main.py --live` | Console only, real orders |
+| Backtest | `python main.py --backtest --pair BTC/USD` | Historical simulation |
+| Walk-forward | `python main.py --backtest --optimize` | Parameter optimization |
+
+**Windows shutdown:** Use Ctrl+Break (Ctrl+C is reserved for copy/paste).
 
 ## Fee Structure
 
@@ -183,7 +206,8 @@ Test coverage (233 tests):
 - Python >= 3.11
 - Kraken API key with trading permissions
 - xAI API key for Grok access
-- Dependencies: ccxt, numpy, aiosqlite, openai, python-dotenv
+- Dependencies: ccxt, numpy, aiosqlite, openai, python-dotenv, fastapi, uvicorn
+- Frontend: Node.js 18+ (for building the React dashboard)
 
 ## Troubleshooting
 
@@ -191,7 +215,9 @@ Test coverage (233 tests):
 
 **"AI key not set"**: Set `XAI_API_KEY` in `.env`. Bot will run in HOLD-only mode without it.
 
-**"Nonce error"**: Kraken API nonce conflicts are auto-retried (up to 3 attempts with backoff).
+**"Invalid nonce"**: Kraken nonce conflicts are auto-retried (up to 3 attempts with backoff). Uses nanosecond precision. If persistent: generate a new API key in Kraken Settings > API.
+
+**"Cost Basis: UNKNOWN"**: Exchange holds assets without trade history in the database (e.g., transferred in). Record a manual transfer trade (see below) to establish cost basis.
 
 **Windows encoding errors**: The bot auto-configures UTF-8 on Windows. Avoid unicode emoji in console output.
 

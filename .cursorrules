@@ -14,9 +14,11 @@ services/      -- 16 modules: ai_decision_engine, technical_analysis, risk_manag
 exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
 persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
 bot/           -- orchestrator.py (dual-speed trading loop)
-ui/            -- console_app.py (initialization and display)
+ui/            -- console_app.py (headless console mode)
+dashboard/     -- FastAPI backend + React SPA (web dashboard)
+frontend/      -- React + TypeScript + Vite (retro terminal theme)
 config.py, constants.py, logging_setup.py
-main.py, config.json
+main.py, config.json, start_all.bat, start_dev.bat
 ```
 
 ## Documentation

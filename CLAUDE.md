@@ -12,12 +12,16 @@ services/       -- 16 modules: AI, TA, risk, portfolio, fees, strategies, WebSoc
 exchange/       -- kraken_adapter.py (CCXT-based, nonce management)
 persistence/    -- database.py (SQLite/WAL), repositories.py (Trade, Position, MarketData)
 bot/            -- orchestrator.py (dual-speed trading loop: 15min analysis + 60s monitoring)
-ui/             -- console_app.py (initialization, banner, shutdown)
+ui/             -- console_app.py (headless console initialization, banner, shutdown)
+dashboard/      -- FastAPI backend: app.py, event_bus.py, ws_manager.py, routers/ (9 REST endpoints)
+frontend/       -- React + TypeScript + Vite SPA (retro terminal theme, 6 pages)
 config.py       -- Settings dataclasses loaded from config.json
 constants.py    -- ANSI color codes
 logging_setup.py
-main.py         -- CLI entry point (--dry-run, --live, --backtest, --optimize)
+main.py         -- CLI entry point (--dry-run, --live, --backtest, --optimize, --dashboard)
 config.json     -- Single source of truth for all settings
+start_all.bat   -- One-click production dashboard launch (Windows)
+start_dev.bat   -- Development mode with Vite hot-reload (Windows)
 ```
 
 ## Key Technical Decisions
@@ -27,6 +31,8 @@ config.json     -- Single source of truth for all settings
 - **Async throughout**: All I/O is async (aiosqlite, aiohttp, ccxt async)
 - **Dual-speed loop**: Fast position monitoring (60s) + slow trading analysis (15min)
 - **WebSocket + REST**: Kraken WS v2 for real-time data, REST fallback
+- **Web dashboard**: FastAPI backend + React SPA, real-time WebSocket updates
+- **Headless fallback**: Console mode still works via `--dry-run` / `--live` without dashboard
 - **FIFO cost basis**: Sells applied to oldest purchases first
 - **No Unicode emoji**: Console output avoids emoji (Windows charmap issues)
 
@@ -36,7 +42,11 @@ config.json     -- Single source of truth for all settings
 # Install
 pip install -r requirements.txt
 
-# Dry run (paper trading)
+# Web dashboard (recommended)
+python main.py --dashboard --dry-run --port 8080
+# Or: start_all.bat
+
+# Headless dry run (paper trading, console only)
 python main.py --dry-run
 
 # Live trading
@@ -174,20 +184,46 @@ All read via `os.getenv()` after `load_dotenv()`. Never hardcode keys.
 
 - CCXT uses standard symbols: `BTC/USD` not `XXBTZUSD` or `XBT/USD`
 - Kraken asset mapping: XBT->BTC, XXBT->BTC, ZUSD->USD (handled in adapter)
-- Nonce conflicts: Auto-retried up to 3 attempts with backoff
+- Nonce: nanosecond precision (`time * 1_000_000_000`), auto-retried up to 3 attempts with backoff. If persistent "Invalid nonce" errors: generate a new API key in Kraken settings
 - `Price.__sub__` returns Decimal (not Price) — intentional for negative deltas
 - config.json `cycle_interval` (not `query_interval`) — code handles both for backwards compat
 - Tests use `python -m pytest` (not pytest directly) to ensure correct path resolution
 - `TradingPair.from_symbol()` is the only factory method — `from_string()` was removed as dead code
 - Strategy engine routes downtrend -> mean_reversion unconditionally; MR strategy enforces its own RSI<25 gate
 - Circuit breaker halt is permanent by design — requires bot restart (no auto-recovery)
+- Holdings without trade history show P&L as $0/0% (not phantom profit). Console shows "Cost Basis: UNKNOWN"
+- Windows shutdown: use Ctrl+Break (not Ctrl+C, which is reserved for copy/paste)
 
 ## Platform Notes
 
 - Windows/WSL environment
 - UTF-8 auto-configured on Windows
 - Console avoids Unicode emoji (cp1252 encoding issues)
-- SQLite WAL mode for concurrent writes
+- SQLite WAL mode for concurrent writes; WAL checkpoint on shutdown
+- Ctrl+Break for graceful shutdown (Ctrl+C free for copy/paste)
+
+## Database Persistence
+
+- **Startup validation**: `Database.validate_on_startup()` runs on every launch
+  - Closes orphaned OPEN journal entries older than 48h (marks SKIPPED)
+  - Purges market_data older than 7 days
+  - Purges ohlcv_data older than 90 days
+  - Logs open position count for operator awareness
+- **Shutdown**: commits pending writes, runs WAL checkpoint(TRUNCATE), closes connection
+- **FIFO cost basis**: calculated from trade history, not position entity entry_price
+- **Grid orders**: `paired_buy_price` persisted for profit tracking across restarts
+- **Decision journal**: every AI decision recorded with indicators, risk assessment, and outcome linkage
+
+## Web Dashboard
+
+- **Backend**: `dashboard/` package — FastAPI app with 9 REST endpoints + WebSocket
+- **Frontend**: `frontend/` — React 18 + TypeScript + Vite + Zustand + Recharts
+- **Pages**: Dashboard, Positions, Journal, Backtest, Config, Logs
+- **Real-time**: WebSocket pushes portfolio, prices, decisions, logs to browser
+- **Engine coupling**: orchestrator has optional `event_callback` parameter — headless mode unaffected
+- **Serving**: FastAPI serves React build as static files — single process, single port
+- **Dev mode**: `start_dev.bat` runs Vite hot-reload on :5173 proxying API to :8080
+- **Dependencies**: `fastapi`, `uvicorn[standard]` (in requirements.txt and pyproject.toml optional group)
 
 ## Versioning & Changelog
 
@@ -219,7 +255,7 @@ This project follows [Semantic Versioning](https://semver.org/). The current ver
 See AUDIT_REPORT.md for the full zero-skip audit (2026-04-04). Key findings (F-01 through F-27)
 were fixed in PR #14. The audit report remains as reference documentation.
 
-A second audit (2026-04-06) identified and fixed:
+A second audit (2026-04-06) identified and fixed (PR #17):
 - 5 dead code items removed (from_string, set_ws_feed, register_callback, reset_circuit_breaker, dead fee line)
 - 3 bugs fixed (stale cache fallback, SELL fee overcalculation, donchian_55 signal not wired)
 - 1 redundant gate removed (strategy_engine RSI pre-filter duplicated MR's own gate)
