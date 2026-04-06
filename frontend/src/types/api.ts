@@ -96,24 +96,39 @@ export interface BotStatus {
   client_count: number;
 }
 
+export interface BacktestMetrics {
+  summary: string;
+  initial_capital: number;
+  final_capital: number;
+  total_return_pct: number;
+  total_trades: number;
+  win_count: number;
+  loss_count: number;
+  win_rate: number;
+  profit_factor: number;
+  max_drawdown_pct: number;
+  sharpe_ratio: number;
+  equity_curve: number[];
+  strategy_distribution?: Record<string, number>;
+}
+
+export interface SingleBacktestResult extends BacktestMetrics {
+  type: 'single';
+}
+
+export interface WalkForwardResult {
+  type: 'walk_forward';
+  best_params: Record<string, number>;
+  overfitting_warning: boolean;
+  train: BacktestMetrics;
+  test: BacktestMetrics;
+  all_results: { params: Record<string, number>; sharpe: number }[];
+}
+
 export interface BacktestResult {
   job_id: string;
   status: string;
-  result?: {
-    type: string;
-    summary?: string;
-    initial_capital?: number;
-    final_capital?: number;
-    total_return_pct?: number;
-    total_trades?: number;
-    win_count?: number;
-    loss_count?: number;
-    win_rate?: number;
-    profit_factor?: number;
-    max_drawdown_pct?: number;
-    sharpe_ratio?: number;
-    equity_curve?: number[];
-  };
+  result?: SingleBacktestResult | WalkForwardResult;
   error?: string;
 }
 

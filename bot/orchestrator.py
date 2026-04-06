@@ -462,6 +462,24 @@ class TradingOrchestrator:
         # Step 3: Get balances and portfolio
         balances = await self._market_data.get_balances()
         price_map = {sym: float(data.last.value) for sym, data in prices.items()}
+
+        # Ensure we have prices for ALL held assets, not just tradeable pairs.
+        # Without this, assets held on the exchange but outside the scanner's
+        # top-N or configured pairs would be invisible on the dashboard.
+        priced_assets = {sym.split('/')[0] for sym in price_map if '/' in sym}
+        missing_pairs = []
+        for asset in balances:
+            if asset == 'USD' or '.staked' in asset.lower() or asset in priced_assets:
+                continue
+            # Strip suffix labels (.margin, .funding, .bonus) for price lookup
+            base = asset.split('.')[0] if '.' in asset else asset
+            if base not in priced_assets and balances[asset] > 0:
+                missing_pairs.append(f"{base}/USD")
+        if missing_pairs:
+            extra_prices = await self._market_data.fetch_prices(list(set(missing_pairs)))
+            for sym, data in extra_prices.items():
+                price_map[sym] = float(data.last.value)
+
         portfolio = await self._portfolio.get_portfolio_summary(price_map, balances)
 
         self._log_portfolio(portfolio)

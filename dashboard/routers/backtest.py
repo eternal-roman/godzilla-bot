@@ -44,6 +44,25 @@ async def get_backtest_status(job_id: str):
     )
 
 
+def _serialize_backtest_result(result) -> dict:
+    """Convert a BacktestResult into a JSON-safe dict with all metrics."""
+    return {
+        "summary": result.summary(),
+        "initial_capital": result.initial_capital,
+        "final_capital": result.final_capital,
+        "total_return_pct": result.total_pnl_pct,
+        "total_trades": result.total_trades,
+        "win_count": result.winning_trades,
+        "loss_count": result.losing_trades,
+        "win_rate": result.win_rate,
+        "profit_factor": result.profit_factor,
+        "max_drawdown_pct": result.max_drawdown_pct,
+        "sharpe_ratio": result.sharpe_ratio,
+        "equity_curve": result.equity_curve,
+        "strategy_distribution": result.strategy_distribution,
+    }
+
+
 async def _run_backtest(job_id: str, params: BacktestRequest, settings):
     """Execute a backtest in a background task."""
     _jobs[job_id]["status"] = "running"
@@ -76,13 +95,32 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
                 wf_result = await backtester.walk_forward_optimize(
                     ohlcv_data, pair=params.pair,
                 )
+                if not wf_result.get("best_params"):
+                    _jobs[job_id] = {
+                        "status": "failed",
+                        "result": None,
+                        "error": "Insufficient data for walk-forward optimization",
+                    }
+                    return
+
+                train = wf_result["train_result"]
+                test = wf_result["test_result"]
+                overfitting = (
+                    test.sharpe_ratio < train.sharpe_ratio * 0.5
+                    if train.sharpe_ratio > 0 else False
+                )
                 _jobs[job_id] = {
                     "status": "completed",
                     "result": {
                         "type": "walk_forward",
-                        "best_params": wf_result.get("best_params"),
-                        "train_summary": wf_result["train_result"].summary() if wf_result.get("train_result") else None,
-                        "test_summary": wf_result["test_result"].summary() if wf_result.get("test_result") else None,
+                        "best_params": wf_result["best_params"],
+                        "overfitting_warning": overfitting,
+                        "train": _serialize_backtest_result(train),
+                        "test": _serialize_backtest_result(test),
+                        "all_results": [
+                            {"params": p, "sharpe": s}
+                            for p, s in wf_result.get("all_results", [])
+                        ],
                     },
                     "error": None,
                 }
@@ -92,18 +130,7 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
                     "status": "completed",
                     "result": {
                         "type": "single",
-                        "summary": result.summary(),
-                        "initial_capital": result.initial_capital,
-                        "final_capital": result.final_capital,
-                        "total_return_pct": result.total_pnl_pct,
-                        "total_trades": result.total_trades,
-                        "win_count": result.winning_trades,
-                        "loss_count": result.losing_trades,
-                        "win_rate": result.win_rate,
-                        "profit_factor": result.profit_factor,
-                        "max_drawdown_pct": result.max_drawdown_pct,
-                        "sharpe_ratio": result.sharpe_ratio,
-                        "equity_curve": result.equity_curve,
+                        **_serialize_backtest_result(result),
                     },
                     "error": None,
                 }

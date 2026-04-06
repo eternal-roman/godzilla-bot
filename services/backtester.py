@@ -119,6 +119,7 @@ class Backtester:
         risk_per_trade_pct: float = 0.02,
         stop_loss_atr_mult: float = 2.0,
         take_profit_mult: float = 2.5,
+        _quiet: bool = False,
     ) -> BacktestResult:
         """Simulate trading on historical OHLCV data.
 
@@ -332,7 +333,7 @@ class Backtester:
                 reason='END_OF_DATA',
             ))
 
-        return self._compute_results(pair, trades, equity_curve, strategy_counts)
+        return self._compute_results(pair, trades, equity_curve, strategy_counts, _quiet=_quiet)
 
     def _compute_results(
         self,
@@ -340,6 +341,7 @@ class Backtester:
         trades: List[BacktestTrade],
         equity_curve: List[float],
         strategy_counts: Dict[str, int],
+        _quiet: bool = False,
     ) -> BacktestResult:
         """Compute aggregate performance metrics from trade list.
 
@@ -404,9 +406,10 @@ class Backtester:
             strategy_distribution=strategy_counts,
         )
 
-        logger.info(
-            f"\n{Colors.HEADER}{result.summary()}{Colors.RESET}"
-        )
+        if not _quiet:
+            logger.info(
+                f"\n{Colors.HEADER}{result.summary()}{Colors.RESET}"
+            )
 
         return result
 
@@ -543,6 +546,7 @@ class Backtester:
                         risk_per_trade_pct=risk_pct,
                         stop_loss_atr_mult=sl_mult,
                         take_profit_mult=tp_mult,
+                        _quiet=True,
                     )
                     params = {
                         'risk_per_trade_pct': risk_pct,

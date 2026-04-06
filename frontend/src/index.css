@@ -551,6 +551,21 @@ select.input {
   white-space: pre-wrap;
   line-height: 1.6;
 }
+.backtest-metrics-table {
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.backtest-metrics-table td,
+.backtest-metrics-table th {
+  padding: 3px 12px 3px 0;
+  white-space: nowrap;
+}
+.backtest-metrics-table td:first-child {
+  color: var(--text-dim);
+}
+.backtest-metrics-table td:last-child {
+  color: var(--text-secondary);
+}
 
 /* ---- Config Editor ---- */
 .config-actions {
