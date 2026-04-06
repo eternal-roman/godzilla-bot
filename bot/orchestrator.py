@@ -1209,14 +1209,19 @@ class TradingOrchestrator:
                     f"{Colors.SUBTREE}{pos.asset}: {float(pos.quantity):.6f} "
                     f"(${pos.current_value_usd:,.4f} USD @ ${pos.current_price:,.4f})"
                 )
-                logger.info(
-                    f"   {Colors.SUBTREE}Cost Basis: ${pos.cost_basis_per_unit:,.4f} "
-                    f"| Total Invested: ${pos.total_invested_usd:,.2f}"
-                )
-                logger.info(
-                    f"   {Colors.SUBTREE}Current Value: ${pos.current_value_usd:,.2f} "
-                    f"| P&L: {pos.pnl_pct:+.1f}% (${pos.pnl_usd:+,.2f}) "
-                    f"{'<< PROFITABLE' if pos.is_profitable else '!! BELOW COST BASIS'}"
+                if pos.cost_basis_per_unit > 0:
+                    logger.info(
+                        f"   {Colors.SUBTREE}Cost Basis: ${pos.cost_basis_per_unit:,.4f} "
+                        f"| Total Invested: ${pos.total_invested_usd:,.2f}"
+                    )
+                    logger.info(
+                        f"   {Colors.SUBTREE}Current Value: ${pos.current_value_usd:,.2f} "
+                        f"| P&L: {pos.pnl_pct:+.1f}% (${pos.pnl_usd:+,.2f}) "
+                        f"{'<< PROFITABLE' if pos.is_profitable else '!! BELOW COST BASIS'}"
+                    )
+                else:
+                    logger.info(
+                        f"   {Colors.SUBTREE}Cost Basis: UNKNOWN (no trade history)"
                 )
 
         logger.info(
