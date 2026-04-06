@@ -201,16 +201,6 @@ class KrakenWebSocketFeed:
         if "timestamp" in update:
             existing["timestamp"] = update["timestamp"]
 
-    def register_callback(
-        self, callback: Callable[[dict], Awaitable[None]]
-    ) -> None:
-        """Register an async callback for ticker updates.
-
-        Args:
-            callback: Async function called with each ticker dict.
-        """
-        self._callbacks.append(callback)
-
     async def get_price(self, symbol: str) -> Optional[dict]:
         """Get the latest ticker data for a symbol.
 

@@ -350,7 +350,7 @@ class TestAIDecisionEngine:
             indicators={'rsi': rsi} if rsi else {},
             portfolio_value_usd=60000, cash_available_usd=10000,
             current_position_size=5000, current_position_entry=0.55,
-            current_pnl_pct=18.18, fee_break_even_pct=0.52,
+            current_unrealized_pnl_pct=18.18, fee_break_even_pct=0.52,
         )
         prompt = engine._build_prompt(context)
         assert 'ADA/USD' in prompt

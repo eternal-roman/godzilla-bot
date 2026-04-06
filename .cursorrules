@@ -4,27 +4,26 @@
 
 GodzillaBot v0.1.0 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
 
-**File structure (24 files):**
+**File structure:**
 ```
 godzillabot/
   core/          -- entities.py, value_objects.py, enums.py (domain layer)
-  services/      -- ai_decision_engine.py, technical_analysis.py, risk_manager.py,
-                    portfolio_tracker.py, fee_calculator.py, market_data_service.py
+  services/      -- 16 modules: ai_decision_engine, technical_analysis, risk_manager,
+                    portfolio_tracker, fee_calculator, market_data_service, websocket_feed,
+                    position_monitor, trade_journal, sentiment_service, backtester,
+                    pair_scanner, strategy_engine, grid_strategy, mean_reversion_strategy
   exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
   persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
-  bot/           -- orchestrator.py (main trading loop)
+  bot/           -- orchestrator.py (dual-speed trading loop)
   ui/            -- console_app.py (initialization and display)
   config.py, constants.py, logging_setup.py
 main.py, config.json
 ```
 
-## Documentation Consolidation Rule
+## Documentation
 
-**CRITICAL**: Maintain only TWO essential documentation files:
-1. **README.md** - Current/future operations, setup, usage, troubleshooting
-2. **RESEARCH_AND_INTEGRATION.md** - Research, architecture decisions, integration history
-
-**FORBIDDEN**: Creating additional .md files, status documents, or analysis reports.
+Standard repo files: README.md, CHANGELOG.md, SECURITY.md, AUDIT_REPORT.md, CLAUDE.md, LICENSE.
+Do not create ad-hoc status documents or analysis reports outside these files.
 
 ## File Naming Convention
 
@@ -78,6 +77,7 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 - Round-trip taker fees at tier 0: 0.80% (0.40% entry + 0.40% exit)
 - See fee_calculator.py KRAKEN_FEE_TIERS for all 10 tiers
 - Never add buffer percentages on top of actual fees
+- Fee recording is single-leg: BUY stores entry fee, SELL stores exit fee (not round-trip per trade)
 
 ## AI Decision Engine
 
@@ -85,6 +85,13 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 - Model: grok-4-1-fast-reasoning (configurable in config.json)
 - Structured JSON response: action, confidence, reasoning, size, SL, TP
 - Fallback: HOLD on any AI failure (never trade when AI is unavailable)
+
+## Naming Conventions
+
+- Portfolio value parameter: always `portfolio_value_usd` (not `portfolio_value`)
+- All indicators return `IndicatorResult` (including ATR). Use `.value` for the numeric value
+- MarketContext P&L field: `current_unrealized_pnl_pct` (not `current_pnl_pct`)
+- Config keys: use modern names (`cycle_interval`, `max_position_pct`, `max_daily_loss_pct`)
 
 ## Risk Management
 

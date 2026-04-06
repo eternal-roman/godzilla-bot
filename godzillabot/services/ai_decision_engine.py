@@ -50,7 +50,7 @@ class MarketContext:
     cash_available_usd: float
     current_position_size: float  # quantity held, 0 if none
     current_position_entry: float  # entry price, 0 if none
-    current_pnl_pct: float  # unrealized P&L %, 0 if no position
+    current_unrealized_pnl_pct: float  # unrealized P&L %, 0 if no position
     fee_break_even_pct: float  # minimum move needed to cover round-trip fees
     recent_trades: List[Dict[str, Any]] = field(default_factory=list)
     # New fields for learning system
@@ -262,7 +262,8 @@ FOREX SESSION AWARENESS (time-based edge):
                 f"{' CROSSOVER' if macd.details.get('crossover') else ''}"
             )
         if 'atr' in indicators:
-            atr_val = indicators['atr']
+            atr_ind = indicators['atr']
+            atr_val = atr_ind.value if hasattr(atr_ind, 'value') else float(atr_ind)
             atr_pct = (atr_val / context.current_price * 100) if context.current_price > 0 else 0
             ind_lines.append(f"  ATR: ${atr_val:.4f} ({atr_pct:.2f}% of price)")
         if 'ema' in indicators:
@@ -329,7 +330,7 @@ FOREX SESSION AWARENESS (time-based edge):
             pos_text = (
                 f"  Holding {context.current_position_size} units "
                 f"@ ${context.current_position_entry:.4f}\n"
-                f"  Unrealized P&L: {context.current_pnl_pct:+.2f}%"
+                f"  Unrealized P&L: {context.current_unrealized_pnl_pct:+.2f}%"
             )
         else:
             pos_text = "  No current position"

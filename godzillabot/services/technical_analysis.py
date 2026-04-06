@@ -415,7 +415,7 @@ def compute_macd(
 
 def compute_atr(
     highs: List[float], lows: List[float], closes: List[float], period: int = 14,
-) -> Optional[float]:
+) -> Optional[IndicatorResult]:
     """Compute Average True Range using Wilder's smoothing.
 
     Args:
@@ -425,7 +425,8 @@ def compute_atr(
         period: ATR lookback period.
 
     Returns:
-        ATR value or None if insufficient data.
+        IndicatorResult with ATR value, or None if insufficient data.
+        Signal is always 'neutral' (ATR measures magnitude, not direction).
     """
     if len(closes) < period + 1:
         return None
@@ -443,7 +444,11 @@ def compute_atr(
     for i in range(period, len(true_range)):
         atr = (atr * (period - 1) + true_range[i]) / period
 
-    return float(atr)
+    atr_val = float(atr)
+    return IndicatorResult(
+        name='ATR', value=atr_val, signal='neutral',
+        details={'atr_value': atr_val, 'period': period},
+    )
 
 
 def compute_donchian(
@@ -891,6 +896,12 @@ def analyze_pair(
     donchian_55 = compute_donchian(highs, lows, 55)
     if donchian_55:
         indicators['donchian_55'] = donchian_55
+        current = closes[-1]
+        dc55_range = donchian_55['upper'] - donchian_55['lower']
+        if dc55_range > 0:
+            dc55_pos = (current - donchian_55['lower']) / dc55_range
+            dc55_signal = 'bullish' if dc55_pos > 0.8 else ('bearish' if dc55_pos < 0.2 else 'neutral')
+            weighted_signals.append((dc55_signal, SIGNAL_WEIGHTS['donchian_55']))
 
     # -- EMA Set (20, 50, 200) --
     ema_result = compute_ema_set(closes)
@@ -919,7 +930,8 @@ def analyze_pair(
         weighted_signals.append((vol.signal, SIGNAL_WEIGHTS['volume']))
 
     # -- Trend Strength --
-    trend = compute_trend_strength(closes, highs, lows, atr)
+    atr_val = atr.value if atr else None
+    trend = compute_trend_strength(closes, highs, lows, atr_val)
     if trend:
         indicators['trend_strength'] = trend
         weighted_signals.append((trend.signal, SIGNAL_WEIGHTS['trend_strength']))
@@ -964,7 +976,7 @@ def analyze_pair(
     }
 
     # Volatility info
-    vol_pct = (atr / current_price * 100) if atr and current_price > 0 else 0.0
+    vol_pct = (atr_val / current_price * 100) if atr_val and current_price > 0 else 0.0
 
     return {
         'signal': overall,
