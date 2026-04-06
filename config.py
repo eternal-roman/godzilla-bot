@@ -29,6 +29,24 @@ class TradingConfig:
     scanner_top_n: int = 5
     ws_enabled: bool = True  # Enable WebSocket real-time feed
     ws_book_depth: int = 25  # Order book depth (10, 25, 100, 500, 1000)
+    # Adaptive cycle settings
+    adaptive_cycle_enabled: bool = True  # Enable adaptive cycle intervals
+    cycle_interval_fast: int = 300  # 5 min during high volatility
+    cycle_interval_slow: int = 1800  # 30 min during low volatility
+    volatility_fast_threshold: float = 4.0  # ATR% above this = fast cycle
+    volatility_slow_threshold: float = 1.0  # ATR% below this = slow cycle
+    # Scanner caching
+    scanner_cycle_frequency: int = 4  # full scanner runs every N cycles
+    # Per-pair cooldown (in cycles)
+    cooldown_hold: int = 1  # skip 1 cycle after HOLD
+    cooldown_rejected: int = 2  # skip 2 cycles after risk rejection
+    cooldown_stop_loss: int = 4  # skip 4 cycles after stop-loss exit
+    # Regime stability
+    regime_stability_required: int = 2  # consecutive observations before strategy switch
+    # Limit order fill window
+    limit_order_timeout: float = 120.0  # seconds to wait for limit fill
+    # Trade history sync
+    sync_trade_history: bool = True  # import Kraken trade history on startup
 
 
 @dataclass
@@ -123,6 +141,18 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.trading.position_check_interval_rest = trading.get('position_check_interval_rest', settings.trading.position_check_interval_rest)
             settings.trading.ws_enabled = trading.get('ws_enabled', settings.trading.ws_enabled)
             settings.trading.ws_book_depth = trading.get('ws_book_depth', settings.trading.ws_book_depth)
+            settings.trading.adaptive_cycle_enabled = trading.get('adaptive_cycle_enabled', settings.trading.adaptive_cycle_enabled)
+            settings.trading.cycle_interval_fast = trading.get('cycle_interval_fast', settings.trading.cycle_interval_fast)
+            settings.trading.cycle_interval_slow = trading.get('cycle_interval_slow', settings.trading.cycle_interval_slow)
+            settings.trading.volatility_fast_threshold = trading.get('volatility_fast_threshold', settings.trading.volatility_fast_threshold)
+            settings.trading.volatility_slow_threshold = trading.get('volatility_slow_threshold', settings.trading.volatility_slow_threshold)
+            settings.trading.scanner_cycle_frequency = trading.get('scanner_cycle_frequency', settings.trading.scanner_cycle_frequency)
+            settings.trading.cooldown_hold = trading.get('cooldown_hold', settings.trading.cooldown_hold)
+            settings.trading.cooldown_rejected = trading.get('cooldown_rejected', settings.trading.cooldown_rejected)
+            settings.trading.cooldown_stop_loss = trading.get('cooldown_stop_loss', settings.trading.cooldown_stop_loss)
+            settings.trading.regime_stability_required = trading.get('regime_stability_required', settings.trading.regime_stability_required)
+            settings.trading.limit_order_timeout = trading.get('limit_order_timeout', settings.trading.limit_order_timeout)
+            settings.trading.sync_trade_history = trading.get('sync_trade_history', settings.trading.sync_trade_history)
 
             # Risk
             risk = data.get('risk', {})
