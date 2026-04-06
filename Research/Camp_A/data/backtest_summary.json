@@ -1,0 +1,23 @@
+{
+  "camp": "Camp_A",
+  "strategy": "supply_gated",
+  "pair": "BTC/USD",
+  "total_return_pct": -23.58885034101446,
+  "sharpe_ratio": -3.4993855010537294,
+  "max_drawdown_pct": 24.077580301691615,
+  "win_rate": 0.6666666666666666,
+  "profit_factor": 0.06715292814894831,
+  "total_trades": 12,
+  "strategy_distribution": {
+    "grid_trading": 12
+  },
+  "pnl_by_strategy": {
+    "grid_trading": -204.64908710164025
+  },
+  "initial_capital": 10000.0,
+  "final_capital": 7641.114965898554,
+  "bars_tested": 669,
+  "eod_exit_pnl_usd": -219.38117541126473,
+  "eod_exit_trades": 4,
+  "return_pct_excluding_eod": -21.39503858690181
+}

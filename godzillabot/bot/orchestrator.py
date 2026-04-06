@@ -122,6 +122,17 @@ class TradingOrchestrator:
             f"Scanner: {'ON' if self._scanner else 'OFF'}"
         )
 
+        # FUTURE_RESEARCH [HIGH — GATE]:
+        # No exchange reconciliation on restart. If the process crashed after an order
+        # filled but before the position was saved locally, the exchange holds a real
+        # position that is invisible to the monitor (no SL/TP, no PnL tracking).
+        # Concrete implementation sketch: on startup, call exchange.fetch_open_orders()
+        #   and exchange.get_balance(); compare against position_repo.find_open_positions();
+        #   any discrepancy should log a WARNING and optionally close the orphaned position.
+        #   ~60 lines in start() before the trading loops begin.
+        # Gate: before first live (non-dry_run) trade.
+        # Do NOT implement until the gate condition is met.
+
         # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
             balances = await self._market_data.get_balances()
@@ -320,7 +331,13 @@ class TradingOrchestrator:
             try:
                 now = datetime.now(timezone.utc)
 
-                # Run once per day when the UTC date rolls over
+                # Run once per day when the UTC date rolls over.
+                # BUG (C-01 from TRADING_AUDIT.md): On the first loop iteration,
+                # _last_daily_reset is None so this fires immediately, calling
+                # reset_daily() and wiping the daily PnL that was just restored
+                # from the journal in start(). Fix: initialise _last_daily_reset
+                # to today's date in __init__ instead of None, so the reset only
+                # fires when the calendar date actually changes.
                 if self._last_daily_reset is None or now.date() > self._last_daily_reset.date():
                     logger.info(
                         f"\n{Colors.HEADER}"

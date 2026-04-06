@@ -232,15 +232,6 @@ class MarketDataService:
                 logger.info(f"Using cached OHLCV for {pair} ({len(cached)} candles)")
             return cached
 
-    def get_cached_price(self, pair: str) -> Optional[Price]:
-        """Get last cached price for a pair."""
-        data = self._price_cache.get(pair)
-        return data.last if data else None
-
-    def get_all_cached_prices(self) -> Dict[str, Price]:
-        """Get all cached prices."""
-        return {sym: data.last for sym, data in self._price_cache.items()}
-
     async def get_balances(self) -> Dict[str, float]:
         """Get account balances from exchange."""
         return await self._exchange.get_balance()

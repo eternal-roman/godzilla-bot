@@ -1,0 +1,29 @@
+{
+  "camp": "Camp_C",
+  "strategy": "mvrv_gated",
+  "pair": "BTC/USD",
+  "total_return_pct": -30.728677525967612,
+  "sharpe_ratio": -3.302225808672857,
+  "max_drawdown_pct": 31.29729795663783,
+  "win_rate": 0.47058823529411764,
+  "profit_factor": 0.20176855775188732,
+  "total_trades": 34,
+  "strategy_distribution": {
+    "grid_trading": 16,
+    "trend_following": 7,
+    "mean_reversion": 4,
+    "accumulation": 7
+  },
+  "pnl_by_strategy": {
+    "grid_trading": -172.4562822983508,
+    "trend_following": -92.46681789744486,
+    "mean_reversion": -35.448063892397194,
+    "accumulation": -28.797722489950676
+  },
+  "initial_capital": 10000.0,
+  "final_capital": 6927.132247403239,
+  "bars_tested": 669,
+  "eod_exit_pnl_usd": -171.51015658406553,
+  "eod_exit_trades": 4,
+  "return_pct_excluding_eod": -29.013575960126953
+}

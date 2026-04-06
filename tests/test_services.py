@@ -7,7 +7,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from godzillabot.services.fee_calculator import (
-    calculate_fees, is_trade_viable, get_fee_rates, FeeRates,
+    calculate_fees, get_fee_rates, FeeRates,
 )
 from godzillabot.services.technical_analysis import (
     compute_rsi, compute_macd, compute_atr, compute_donchian, analyze_pair,
@@ -60,17 +60,6 @@ class TestFeeCalculator:
         maker = calculate_fees(Decimal('1000'), entry_type='maker', exit_type='maker')
         taker = calculate_fees(Decimal('1000'), entry_type='taker', exit_type='taker')
         assert float(maker.round_trip_fee_usd) < float(taker.round_trip_fee_usd)
-
-    def test_viability_profitable_trade(self):
-        """A 2% price move on $1000 should be viable."""
-        result = is_trade_viable(Decimal('1.00'), Decimal('1.02'), Decimal('1000'))
-        assert result['viable'] is True
-        assert result['net_profit_usd'] > 0
-
-    def test_viability_tiny_move(self):
-        """A 0.1% move should NOT be viable (fees eat the profit)."""
-        result = is_trade_viable(Decimal('1.00'), Decimal('1.001'), Decimal('1000'))
-        assert result['viable'] is False
 
     def test_break_even_percentage(self):
         """Break-even should equal the round-trip fee percentage."""

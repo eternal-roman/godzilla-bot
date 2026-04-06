@@ -119,6 +119,18 @@ class PositionMonitor:
 
         return actions
 
+    # FUTURE_RESEARCH [HIGH — GATE]:
+    # All SL/TP enforcement is software-only (poll-based). If the process is down
+    # or network-partitioned, open positions are completely unprotected.
+    # Concrete implementation sketch: after each buy fills successfully, place
+    #   a native stop-loss order on the exchange via KrakenExchangeAdapter
+    #   (kraken supports stop-loss-limit orders). Store the exchange order ID
+    #   alongside the position. _check_single_position then verifies the native
+    #   order is still live; re-places it if cancelled.  ~80 lines.
+    # Gate: before first live (non-dry_run) trade — software-only SL/TP with
+    #   real money is unacceptable; native exchange orders are required.
+    # Do NOT implement until the gate condition is met.
+
     async def _check_single_position(
         self,
         position: Position,
@@ -239,6 +251,15 @@ class PositionMonitor:
         symbol = f"{asset}/USD"
         qty = float(position.quantity.value)
         entry = float(position.entry_price.value)
+        # FUTURE_RESEARCH [HIGH — GATE]:
+        # PnL here is gross (no fee deduction). The journal and AI performance context
+        # both consume this number, so every win-rate/expectancy figure is overstated.
+        # Concrete implementation sketch: import calculate_fees from fee_calculator,
+        #   compute fees on (qty * current_price) and (qty * entry), subtract from pnl_usd.
+        #   ~5 lines. Also update pnl_pct to use net figure.
+        # Gate: before first live (non-dry_run) trade — fee exclusion corrupts the
+        #   learning signal and must be fixed before real capital is at risk.
+        # Do NOT implement until the gate condition is met.
         pnl_usd = (current_price - entry) * qty
         pnl_pct = (current_price - entry) / entry * 100 if entry > 0 else 0
 
@@ -374,15 +395,6 @@ class PositionMonitor:
                 f"Drawdown warning: {drawdown_pct:.1%} approaching "
                 f"circuit breaker at {emergency_threshold:.0%}"
             )
-
-    def reset_circuit_breaker(self) -> None:
-        """Manually reset the circuit breaker after review."""
-        self._halted = False
-        self._portfolio_peak = 0.0
-        logger.info(
-            f"{Colors.SUCCESS}[Monitor]{Colors.RESET} "
-            f"Circuit breaker reset. Trading resumed."
-        )
 
     def set_portfolio_peak(self, value: float) -> None:
         """Ratchet the portfolio peak upward (never decreases).

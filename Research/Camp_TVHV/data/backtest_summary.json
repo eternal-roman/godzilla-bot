@@ -1,0 +1,23 @@
+{
+  "camp": "Camp_TVHV",
+  "strategy": "tvhv",
+  "pair": "BTC/USD",
+  "total_return_pct": 1.7930021112264332,
+  "sharpe_ratio": -9.598068060678903,
+  "max_drawdown_pct": 0.710251326010829,
+  "win_rate": 1.0,
+  "profit_factor": "inf",
+  "total_trades": 13,
+  "strategy_distribution": {
+    "accumulation": 13
+  },
+  "pnl_by_strategy": {
+    "accumulation": 179.30021112264487
+  },
+  "initial_capital": 10000.0,
+  "final_capital": 10179.300211122643,
+  "bars_tested": 513,
+  "eod_exit_pnl_usd": 0,
+  "eod_exit_trades": 0,
+  "return_pct_excluding_eod": 1.7930021112264332
+}

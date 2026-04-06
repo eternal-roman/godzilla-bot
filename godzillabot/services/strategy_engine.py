@@ -22,6 +22,18 @@ logger = logging.getLogger(__name__)
 class StrategyEngine:
     """Selects the optimal trading strategy based on market regime and conditions."""
 
+    # FUTURE_RESEARCH [MEDIUM — GATE]:
+    # Add 'btc_accumulation' strategy for strong_downtrend + on-chain gate.
+    # When supply_in_profit < 45% AND regime == 'strong_downtrend', zone-weighted BTC
+    # DCA (see research/satstack_engine_archive.py) outperforms cash_preservation by
+    # accumulating at cycle lows rather than sitting idle.
+    # Concrete implementation sketch: new AccumulationStrategy class (~150 lines)
+    #   mapping to a new 'btc_accumulation' entry here; references supply_in_profit
+    #   from a daily on-chain data fetch (see Research/research_and_integration.md).
+    # Gate: only after on-chain supply_in_profit data pipeline is built and returns
+    #   live data for ≥7 consecutive days without error.
+    # Do NOT implement until the gate condition is met.
+
     # Regime -> strategy mapping
     REGIME_STRATEGY_MAP = {
         'strong_uptrend': 'trend_following',

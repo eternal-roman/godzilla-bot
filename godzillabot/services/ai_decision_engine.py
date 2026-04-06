@@ -225,6 +225,18 @@ FOREX SESSION AWARENESS (time-based edge):
         self._timeout = config.request_timeout
         self._temperature = config.temperature
 
+        # FUTURE_RESEARCH [HIGH — GATE]:
+        # Circuit breaker to stop hammering a failing AI API between calls.
+        # The current code falls back to HOLD on any single exception, but repeated
+        # failures (API outage) still incur timeout latency on every cycle.
+        # Concrete implementation sketch: instantiate CircuitBreaker from
+        #   research/research_archive.py; check is_open() at the top of get_decision();
+        #   call record_success/failure in _quick_screen and _multi_agent_analyze.
+        #   ~30 lines total.
+        # Gate: after first confirmed live trading run — observe AI error rate in logs;
+        #   if any transient failures occur, wire this in before the next live session.
+        # Do NOT implement until the gate condition is met.
+
     @staticmethod
     def _sanitize_text(text: str, max_length: int = 500) -> str:
         """Sanitize DB-sourced text before embedding in LLM prompts.

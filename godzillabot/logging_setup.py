@@ -53,6 +53,19 @@ def setup_logging(level: str = "INFO", log_file: Optional[str] = None) -> None:
         root_logger.addHandler(file_handler)
 
 
+# FUTURE_RESEARCH [MEDIUM — GATE]:
+# Dedicated rotating analysis log for every multi-agent debate cycle.
+# Writes structured plain-text records (pair, price, bull/bear reasoning, decision)
+# to data/analysis.log for offline strategy review.
+# Concrete implementation sketch: setup_analysis_logging() function already exists
+#   in research/research_archive.py; add two fields to LoggingConfig in config.py
+#   (analysis_log_enabled, analysis_log_file) and wire into TradingOrchestrator.
+#   ~30 lines total (config fields + orchestrator calls).
+# Gate: after 100 live or dry_run cycles so there is sufficient decision history
+#   to make the log worth reading.
+# Do NOT implement until the gate condition is met.
+
+
 def get_logger(name: str) -> logging.Logger:
     """Get a named logger.
 

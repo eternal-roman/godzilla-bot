@@ -1,0 +1,29 @@
+{
+  "camp": "Hybrid",
+  "strategy": "hybrid_a",
+  "pair": "BTC/USD",
+  "total_return_pct": -17.812000676988173,
+  "sharpe_ratio": -3.7831417252667596,
+  "max_drawdown_pct": 18.421222013930603,
+  "win_rate": 0.3333333333333333,
+  "profit_factor": 0.16825296405411866,
+  "total_trades": 21,
+  "strategy_distribution": {
+    "grid_trading": 8,
+    "trend_following": 2,
+    "accumulation": 8,
+    "mean_reversion": 3
+  },
+  "pnl_by_strategy": {
+    "grid_trading": -218.13186525395813,
+    "trend_following": -43.22900413848828,
+    "accumulation": -7.132298864893118,
+    "mean_reversion": -21.585546421079588
+  },
+  "initial_capital": 10000.0,
+  "final_capital": 8218.799932301183,
+  "bars_tested": 669,
+  "eod_exit_pnl_usd": -213.19945773114964,
+  "eod_exit_trades": 5,
+  "return_pct_excluding_eod": -15.680006099676685
+}

@@ -1,0 +1,27 @@
+{
+  "camp": "Camp_B",
+  "strategy": "regime_only",
+  "pair": "BTC/USD",
+  "total_return_pct": -30.47565552342385,
+  "sharpe_ratio": -3.295074328328461,
+  "max_drawdown_pct": 30.817323734341702,
+  "win_rate": 0.5555555555555556,
+  "profit_factor": 0.17398539457712994,
+  "total_trades": 27,
+  "strategy_distribution": {
+    "grid_trading": 16,
+    "trend_following": 7,
+    "mean_reversion": 4
+  },
+  "pnl_by_strategy": {
+    "grid_trading": -175.95180453392516,
+    "trend_following": -92.46681789744486,
+    "mean_reversion": -35.448063892397194
+  },
+  "initial_capital": 10000.0,
+  "final_capital": 6952.434447657615,
+  "bars_tested": 645,
+  "eod_exit_pnl_usd": -194.20537855930195,
+  "eod_exit_trades": 3,
+  "return_pct_excluding_eod": -28.533601737830832
+}

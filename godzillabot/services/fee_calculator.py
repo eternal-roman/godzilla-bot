@@ -7,7 +7,7 @@ Uses actual Kraken rates without artificial inflation.
 import logging
 from decimal import Decimal
 from dataclasses import dataclass
-from typing import Dict, Any, Optional
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -97,44 +97,3 @@ def calculate_fees(
     )
 
 
-def is_trade_viable(
-    entry_price: Decimal,
-    target_price: Decimal,
-    trade_amount_usd: Decimal,
-    volume_30d_usd: Decimal = Decimal('0'),
-) -> Dict[str, Any]:
-    """Assess whether a trade is profitable after fees.
-
-    Args:
-        entry_price: Expected entry price.
-        target_price: Expected target/exit price.
-        trade_amount_usd: Trade size in USD.
-        volume_30d_usd: 30-day volume for tier lookup.
-
-    Returns:
-        Dict with viability analysis.
-    """
-    if entry_price <= 0:
-        return {'viable': False, 'reason': 'Invalid entry price'}
-
-    fees = calculate_fees(trade_amount_usd, volume_30d_usd=volume_30d_usd)
-
-    price_change_pct = ((target_price - entry_price) / entry_price) * 100
-    gross_profit = (price_change_pct / 100) * trade_amount_usd
-    net_profit = gross_profit - fees.round_trip_fee_usd
-    net_pct = (net_profit / trade_amount_usd * 100) if trade_amount_usd > 0 else Decimal('0')
-
-    # Note: Decimal values are converted to float for downstream consumers
-    # that expect native floats. This loses ~15 significant digits of Decimal
-    # precision, which is acceptable for display/logging but should not be
-    # used for further Decimal arithmetic.
-    return {
-        'viable': net_profit > 0,
-        'gross_profit_usd': float(gross_profit),
-        'net_profit_usd': float(net_profit),
-        'fee_cost_usd': float(fees.round_trip_fee_usd),
-        'fee_pct': float(fees.fee_pct),
-        'break_even_pct': float(fees.break_even_pct),
-        'expected_return_pct': float(net_pct),
-        'price_change_pct': float(price_change_pct),
-    }

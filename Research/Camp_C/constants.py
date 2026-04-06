@@ -1,0 +1,20 @@
+"""Minimal constants for Research backtester."""
+
+
+class Colors:
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    SUCCESS = "\033[92m"
+    ERROR = "\033[91m"
+    WARNING = "\033[93m"
+    INFO = "\033[96m"
+    SYSTEM = "\033[95m"
+    PRICE = "\033[97m"
+    PROFIT = "\033[92m"
+    LOSS = "\033[91m"
+    NEUTRAL = "\033[90m"
+    HEADER = "\033[94m"
+    LINE = "="
+    SUBLINE = "-"
+    TREE = "|-- "
+    SUBTREE = " |-- "
