@@ -56,6 +56,7 @@ class TradeJournal:
         price: float,
         portfolio_value_usd: float,
         risk_assessment: Optional[Dict[str, Any]] = None,
+        strategy: str = 'trend_following',
     ) -> int:
         """Record an AI decision and return the journal row id."""
         now = datetime.now(timezone.utc).isoformat()
@@ -69,12 +70,12 @@ class TradeJournal:
             """INSERT INTO decision_journal
                (timestamp, pair, action, confidence, reasoning,
                 indicators_json, price_at_decision, portfolio_value,
-                outcome, risk_assessment_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                outcome, risk_assessment_json, strategy)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (now, pair, action, confidence, reasoning,
              json.dumps(indicators_safe), price, portfolio_value_usd,
              'OPEN' if action in ('BUY', 'SELL') else 'SKIPPED',
-             risk_json),
+             risk_json, strategy),
         )
         await self._db.commit()
         return cursor.lastrowid
@@ -507,3 +508,50 @@ class TradeJournal:
             else:
                 safe[key] = TradeJournal._make_json_safe(val)
         return safe
+
+    # ------------------------------------------------------------------
+    # Per-strategy statistics (for Kelly sizing)
+    # ------------------------------------------------------------------
+
+    async def get_per_strategy_stats(
+        self, lookback: int = 100,
+    ) -> Dict[str, Dict[str, float]]:
+        """Return per-strategy win rate, avg win/loss %, and sample size.
+
+        Returns:
+            Dict mapping strategy name to stats:
+            {'trend_following': {'win_rate': 0.55, 'avg_win_pct': 3.2,
+             'avg_loss_pct': 1.8, 'sample_size': 42}, ...}
+        """
+        rows = await self._db.fetchall(
+            "SELECT strategy, outcome, outcome_pnl_pct "
+            "FROM decision_journal "
+            "WHERE outcome IN ('WIN', 'LOSS') "
+            "AND strategy IS NOT NULL "
+            "ORDER BY closed_at DESC LIMIT ?",
+            (lookback,),
+        )
+
+        by_strategy: Dict[str, Dict[str, list]] = {}
+        for r in rows:
+            strat = r['strategy'] or 'trend_following'
+            if strat not in by_strategy:
+                by_strategy[strat] = {'wins': [], 'losses': []}
+            pnl = r['outcome_pnl_pct'] or 0.0
+            if r['outcome'] == 'WIN':
+                by_strategy[strat]['wins'].append(abs(pnl))
+            else:
+                by_strategy[strat]['losses'].append(abs(pnl))
+
+        result = {}
+        for strat, data in by_strategy.items():
+            wins = data['wins']
+            losses = data['losses']
+            total = len(wins) + len(losses)
+            result[strat] = {
+                'win_rate': len(wins) / total if total > 0 else 0.0,
+                'avg_win_pct': sum(wins) / len(wins) if wins else 0.0,
+                'avg_loss_pct': sum(losses) / len(losses) if losses else 0.0,
+                'sample_size': total,
+            }
+        return result
