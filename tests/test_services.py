@@ -141,7 +141,9 @@ class TestATR:
         closes = [100 + i * 0.5 for i in range(30)]
         result = compute_atr(highs, lows, closes)
         assert result is not None
-        assert result > 0
+        assert result.value > 0
+        assert result.signal == 'neutral'
+        assert result.name == 'ATR'
 
     def test_insufficient_data(self):
         result = compute_atr([101], [99], [100])
@@ -386,15 +388,15 @@ class TestStrategyEngine:
         result = self.engine.select_strategy('ranging', self._analysis())
         assert result == 'grid_trading'
 
-    def test_downtrend_with_low_rsi_selects_mean_reversion(self):
-        """Downtrend + RSI < 30 -> mean_reversion is appropriate."""
+    def test_downtrend_selects_mean_reversion(self):
+        """Downtrend always routes to mean_reversion (MR strategy enforces its own RSI gate)."""
         result = self.engine.select_strategy('downtrend', self._analysis(rsi_val=22))
         assert result == 'mean_reversion'
 
-    def test_downtrend_with_high_rsi_falls_back_to_cash(self):
-        """Downtrend + RSI > 30 -> RSI guard triggers, falls to cash_preservation."""
+    def test_downtrend_high_rsi_still_routes_to_mean_reversion(self):
+        """Downtrend routes to mean_reversion even with high RSI -- MR.evaluate() will HOLD."""
         result = self.engine.select_strategy('downtrend', self._analysis(rsi_val=45))
-        assert result == 'cash_preservation'
+        assert result == 'mean_reversion'
 
     def test_strong_downtrend_selects_cash_preservation(self):
         result = self.engine.select_strategy('strong_downtrend', self._analysis())
@@ -631,8 +633,9 @@ class TestTrendStrength:
         closes = [50 + i * 0.5 for i in range(60)]
         highs = [c + 1 for c in closes]
         lows = [c - 1 for c in closes]
-        atr = compute_atr(highs, lows, closes)
-        result = compute_trend_strength(closes, highs, lows, atr)
+        atr_result = compute_atr(highs, lows, closes)
+        atr_val = atr_result.value if atr_result else None
+        result = compute_trend_strength(closes, highs, lows, atr_val)
         assert result is not None
         assert result.signal == 'bullish'
         assert result.value >= 65
@@ -642,8 +645,9 @@ class TestTrendStrength:
         closes = [200 - i * 0.5 for i in range(60)]
         highs = [c + 1 for c in closes]
         lows = [c - 1 for c in closes]
-        atr = compute_atr(highs, lows, closes)
-        result = compute_trend_strength(closes, highs, lows, atr)
+        atr_result = compute_atr(highs, lows, closes)
+        atr_val = atr_result.value if atr_result else None
+        result = compute_trend_strength(closes, highs, lows, atr_val)
         assert result is not None
         assert result.signal == 'bearish'
         assert result.value <= 35
@@ -834,3 +838,214 @@ class TestGridStrategyMath:
             capital_allocated=1000, creation_atr=2.0,
         )
         assert self.grid.needs_recalibration('ADA/USD', 100, 2.0, 'strong_uptrend') is True
+
+
+# ── MACD Deep Tests ──────────────────────────────────────────────────
+
+class TestMACDDeep:
+    """Deep tests for compute_macd: crossover detection, histogram, edge cases."""
+
+    def test_bullish_crossover_detection(self):
+        """Steady uptrend should produce bullish signal with positive histogram."""
+        closes = [100 + i * 0.5 for i in range(50)]
+        result = compute_macd(closes)
+        assert result is not None
+        assert result.signal == 'bullish'
+        assert result.details['histogram'] > 0
+        assert result.details['macd'] > result.details['signal_line']
+
+    def test_bearish_crossover_detection(self):
+        """Steady downtrend should produce bearish signal with negative histogram."""
+        closes = [200 - i * 0.5 for i in range(50)]
+        result = compute_macd(closes)
+        assert result is not None
+        assert result.signal == 'bearish'
+        assert result.details['histogram'] < 0
+
+    def test_crossover_flag_on_trend_reversal(self):
+        """Transition from downtrend to uptrend should trigger crossover=True."""
+        # 30 bars down, then 20 bars sharply up (reversal)
+        closes = [150 - i * 1.0 for i in range(30)] + [120 + i * 2.0 for i in range(20)]
+        result = compute_macd(closes)
+        assert result is not None
+        # The sharp reversal should create a crossover at some point
+        # At minimum, histogram should be positive after strong reversal
+        if result.details['crossover']:
+            assert result.signal == 'bullish'
+        assert result.details['histogram'] > 0
+
+    def test_flat_market_neutral_histogram(self):
+        """Constant price should give histogram near zero."""
+        closes = [100.0] * 50
+        result = compute_macd(closes)
+        assert result is not None
+        assert abs(result.details['histogram']) < 0.001
+        assert abs(result.details['macd']) < 0.001
+
+    def test_minimum_data_exactly_35(self):
+        """Exactly slow + signal_period = 35 closes should work."""
+        closes = [100 + i * 0.1 for i in range(35)]
+        result = compute_macd(closes)
+        assert result is not None
+        assert result.signal in ('bullish', 'bearish', 'neutral')
+
+    def test_minimum_data_34_returns_none(self):
+        """34 closes (one short) should return None."""
+        closes = [100 + i * 0.1 for i in range(34)]
+        result = compute_macd(closes)
+        assert result is None
+
+    def test_macd_line_above_signal_means_bullish(self):
+        """When MACD > signal line, histogram > 0 and signal is bullish."""
+        closes = [100 + i * 0.3 for i in range(50)]
+        result = compute_macd(closes)
+        assert result is not None
+        if result.details['macd'] > result.details['signal_line']:
+            assert result.details['histogram'] > 0
+            assert result.signal == 'bullish'
+
+    def test_custom_periods(self):
+        """Custom fast/slow/signal periods should still compute."""
+        closes = [100 + i * 0.2 for i in range(60)]
+        result = compute_macd(closes, fast=8, slow=21, signal_period=5)
+        assert result is not None
+
+
+# ── ATR Deep Tests ───────────────────────────────────────────────────
+
+class TestATRDeep:
+    """Deep tests for compute_atr: Wilder's smoothing, gaps, edge cases."""
+
+    def test_constant_prices_atr_zero(self):
+        """All identical OHLC should give ATR = 0."""
+        n = 20
+        result = compute_atr([100.0] * n, [100.0] * n, [100.0] * n)
+        assert result is not None
+        assert result.value == pytest.approx(0.0, abs=0.001)
+
+    def test_consistent_range_atr_equals_range(self):
+        """When high-low is constant (2.0) with no gaps, ATR should converge to 2.0."""
+        n = 50
+        closes = [100.0 + i * 0.1 for i in range(n)]
+        highs = [c + 1.0 for c in closes]
+        lows = [c - 1.0 for c in closes]
+        result = compute_atr(highs, lows, closes)
+        assert result is not None
+        assert result.value == pytest.approx(2.0, rel=0.05)
+
+    def test_gap_down_increases_atr(self):
+        """A gap down (low[i] << close[i-1]) should spike ATR."""
+        closes = [100.0] * 14 + [100.0, 90.0]
+        highs = [101.0] * 14 + [101.0, 91.0]
+        lows = [99.0] * 14 + [99.0, 85.0]
+        result = compute_atr(highs, lows, closes)
+        assert result is not None
+        assert result.value > 2.0
+
+    def test_gap_up_increases_atr(self):
+        """A gap up (high[i] >> close[i-1]) should spike ATR."""
+        closes = [100.0] * 14 + [100.0, 115.0]
+        highs = [101.0] * 14 + [101.0, 120.0]
+        lows = [99.0] * 14 + [99.0, 110.0]
+        result = compute_atr(highs, lows, closes)
+        assert result is not None
+        assert result.value > 2.0
+
+    def test_exact_boundary_15_elements(self):
+        """Exactly period+1 = 15 elements should work."""
+        result = compute_atr([101.0] * 15, [99.0] * 15, [100.0] * 15)
+        assert result is not None
+        assert result.value == pytest.approx(2.0, rel=0.05)
+
+    def test_exact_boundary_14_returns_none(self):
+        """Exactly period = 14 elements should return None."""
+        result = compute_atr([101.0] * 14, [99.0] * 14, [100.0] * 14)
+        assert result is None
+
+    def test_wilder_smoothing_decays(self):
+        """ATR should decay after a single spike, not stay elevated."""
+        closes = [100.0] * 30
+        highs = [101.0] * 30
+        lows = [99.0] * 30
+        highs[15] = 120.0
+        lows[15] = 80.0
+        atr_with_spike = compute_atr(highs, lows, closes)
+        atr_normal = compute_atr([101.0] * 30, [99.0] * 30, [100.0] * 30)
+
+        assert atr_with_spike.value > atr_normal.value
+        assert atr_with_spike.value < 20.0
+
+    def test_high_less_than_low_handled(self):
+        """Malformed data (high < low) should not crash."""
+        closes = [100.0] * 16
+        highs = [99.0] * 16
+        lows = [101.0] * 16
+        result = compute_atr(highs, lows, closes)
+        assert result is not None
+
+
+# ── Donchian Deep Tests ──────────────────────────────────────────────
+
+class TestDonchianDeep:
+    """Deep tests for compute_donchian: channels, edge cases."""
+
+    def test_ascending_highs_upper_is_max(self):
+        """With ascending highs, upper = last high (the max)."""
+        highs = [100 + i for i in range(25)]
+        lows = [90 + i for i in range(25)]
+        result = compute_donchian(highs, lows, 20)
+        assert result is not None
+        assert result['upper'] == 124.0  # max of last 20: highs[5..24] -> 105..124
+        assert result['lower'] == 95.0   # min of last 20: lows[5..24]
+        assert result['middle'] == (124.0 + 95.0) / 2
+
+    def test_all_identical_prices(self):
+        """Flat market should have upper == lower == middle."""
+        result = compute_donchian([100.0] * 25, [100.0] * 25, 20)
+        assert result is not None
+        assert result['upper'] == 100.0
+        assert result['lower'] == 100.0
+        assert result['middle'] == 100.0
+
+    def test_exact_boundary_20_elements(self):
+        """Exactly period=20 elements should work."""
+        result = compute_donchian([110.0] * 20, [90.0] * 20, 20)
+        assert result is not None
+        assert result['upper'] == 110.0
+        assert result['lower'] == 90.0
+
+    def test_19_elements_returns_none(self):
+        """19 elements (one short of period=20) should return None."""
+        result = compute_donchian([110.0] * 19, [90.0] * 19, 20)
+        assert result is None
+
+    def test_mismatched_lengths_short_lows(self):
+        """Highs=25, Lows=19 should return None (lows too short)."""
+        result = compute_donchian([110.0] * 25, [90.0] * 19, 20)
+        assert result is None
+
+    def test_spike_in_window_captured(self):
+        """A single high spike in the window should be captured as upper."""
+        highs = [100.0] * 25
+        highs[22] = 200.0  # spike near end (within last 20)
+        lows = [90.0] * 25
+        result = compute_donchian(highs, lows, 20)
+        assert result['upper'] == 200.0
+
+    def test_spike_outside_window_ignored(self):
+        """A spike before the window should NOT affect the channel."""
+        highs = [100.0] * 25
+        highs[2] = 200.0  # spike early (outside last 20: indices 5-24)
+        lows = [90.0] * 25
+        result = compute_donchian(highs, lows, 20)
+        assert result['upper'] == 100.0  # spike at index 2 is outside last 20
+
+    def test_custom_period(self):
+        """Custom period=5 should use only last 5 elements."""
+        highs = [100, 110, 105, 115, 108, 120, 112, 125]
+        lows = [95, 105, 100, 110, 103, 115, 107, 120]
+        result = compute_donchian(highs, lows, 5)
+        assert result is not None
+        # Last 5 highs: [108, 120, 112, 125] -> wait, indices 3-7: 115, 108, 120, 112, 125
+        assert result['upper'] == 125.0
+        assert result['lower'] == 103.0

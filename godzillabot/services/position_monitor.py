@@ -375,15 +375,6 @@ class PositionMonitor:
                 f"circuit breaker at {emergency_threshold:.0%}"
             )
 
-    def reset_circuit_breaker(self) -> None:
-        """Manually reset the circuit breaker after review."""
-        self._halted = False
-        self._portfolio_peak = 0.0
-        logger.info(
-            f"{Colors.SUCCESS}[Monitor]{Colors.RESET} "
-            f"Circuit breaker reset. Trading resumed."
-        )
-
     def set_portfolio_peak(self, value: float) -> None:
         """Ratchet the portfolio peak upward (never decreases).
 

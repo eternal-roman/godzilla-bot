@@ -210,8 +210,8 @@ class Backtester:
                 strategy = self._strategy_engine.select_strategy(regime, analysis)
 
                 indicators = analysis.get('indicators', {})
-                atr_result = indicators.get('atr')
-                atr_val = atr_result if isinstance(atr_result, (int, float)) else 0
+                atr_ind = indicators.get('atr')
+                atr_val = atr_ind.value if atr_ind else 0
 
                 if strategy == 'trend_following':
                     # Entry on bullish signal with sufficient confidence

@@ -97,7 +97,7 @@ class RiskManager:
         decision: AIDecision,
         current_price: float,
         atr: Optional[float],
-        portfolio_value: float,
+        portfolio_value_usd: float,
         cash_available: float,
         current_positions: Dict[str, float],  # asset -> value in USD
         session: Optional[SessionContext] = None,
@@ -108,7 +108,7 @@ class RiskManager:
             decision: AI decision to validate.
             current_price: Current market price.
             atr: Average True Range (for volatility-based sizing). Can be None.
-            portfolio_value: Total portfolio value in USD.
+            portfolio_value_usd: Total portfolio value in USD.
             cash_available: Available cash in USD.
             current_positions: Map of asset -> USD value of open positions.
             session: Current FOREX session context for time-aware adjustments.
@@ -121,8 +121,8 @@ class RiskManager:
         # Update portfolio peak on EVERY call (not just approved BUYs).
         # Save previous peak for _adaptive_risk_pct profit lock-in detection.
         previous_peak = self._portfolio_peak
-        if portfolio_value > self._portfolio_peak:
-            self._portfolio_peak = portfolio_value
+        if portfolio_value_usd > self._portfolio_peak:
+            self._portfolio_peak = portfolio_value_usd
 
         if decision.action == 'HOLD':
             return RiskAssessment(
@@ -165,10 +165,10 @@ class RiskManager:
             )
 
         # -- Gate 2: Daily loss limit --
-        if self._daily_pnl < -(portfolio_value * self._config.max_daily_loss_pct):
+        if self._daily_pnl < -(portfolio_value_usd * self._config.max_daily_loss_pct):
             return self._reject(
                 f"Daily loss limit reached: ${self._daily_pnl:,.2f} "
-                f"(limit: ${portfolio_value * self._config.max_daily_loss_pct:,.2f})",
+                f"(limit: ${portfolio_value_usd * self._config.max_daily_loss_pct:,.2f})",
                 pair=pair,
             )
 
@@ -181,7 +181,7 @@ class RiskManager:
             )
 
         # -- Gate 4: Cash reserve --
-        min_cash = portfolio_value * self._config.min_cash_reserve_pct
+        min_cash = portfolio_value_usd * self._config.min_cash_reserve_pct
         investable_cash = max(0, cash_available - min_cash)
 
         if decision.action == 'BUY' and investable_cash <= 0:
@@ -195,7 +195,7 @@ class RiskManager:
         # Peak is already updated at the top of assess_trade, so use it directly.
         effective_peak = self._portfolio_peak
         if effective_peak > 0:
-            drawdown = (effective_peak - portfolio_value) / effective_peak
+            drawdown = (effective_peak - portfolio_value_usd) / effective_peak
             emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
             if decision.action == 'BUY' and drawdown >= emergency_pct * 0.8:
                 return self._reject(
@@ -207,7 +207,7 @@ class RiskManager:
         # -- Position sizing --
         if decision.action == 'BUY':
             position_size_usd = self._calculate_position_size(
-                decision, current_price, atr, portfolio_value, investable_cash,
+                decision, current_price, atr, portfolio_value_usd, investable_cash,
                 previous_peak=previous_peak,
             )
         else:
@@ -301,7 +301,7 @@ class RiskManager:
         decision: AIDecision,
         current_price: float,
         atr: Optional[float],
-        portfolio_value: float,
+        portfolio_value_usd: float,
         investable_cash: float,
         previous_peak: float = 0.0,
     ) -> float:
@@ -313,9 +313,9 @@ class RiskManager:
         (compounding position sizer).
         """
         # Compounding-aware adaptive risk per trade
-        risk_pct = self._adaptive_risk_pct(portfolio_value, previous_peak)
+        risk_pct = self._adaptive_risk_pct(portfolio_value_usd, previous_peak)
 
-        risk_budget = portfolio_value * risk_pct
+        risk_budget = portfolio_value_usd * risk_pct
 
         # ATR-based sizing (if ATR available)
         if atr and atr > 0 and current_price > 0:
@@ -328,14 +328,14 @@ class RiskManager:
             size_usd = investable_cash * suggested * decision.confidence
 
         # Cap by max position size
-        max_size = portfolio_value * self._config.max_position_pct
+        max_size = portfolio_value_usd * self._config.max_position_pct
         size_usd = min(size_usd, max_size)
 
         # Cap by available cash
         size_usd = min(size_usd, investable_cash)
 
         # Profit lock-in: reduce size if approaching the floor
-        if self._portfolio_floor > 0 and portfolio_value < self._portfolio_floor * 1.05:
+        if self._portfolio_floor > 0 and portfolio_value_usd < self._portfolio_floor * 1.05:
             original_size = size_usd
             size_usd = size_usd * 0.50  # halve size near floor
             logger.info(
@@ -350,7 +350,7 @@ class RiskManager:
 
         return round(size_usd, 2)
 
-    def _adaptive_risk_pct(self, portfolio_value: float, previous_peak: float = 0.0) -> float:
+    def _adaptive_risk_pct(self, portfolio_value_usd: float, previous_peak: float = 0.0) -> float:
         """Scale risk per trade based on portfolio growth and win rate.
 
         Implements geometric compounding: always risk a % of CURRENT
@@ -358,7 +358,7 @@ class RiskManager:
         scaling and profit lock-in for capital preservation.
 
         Args:
-            portfolio_value: Current total portfolio value.
+            portfolio_value_usd: Current total portfolio value.
             previous_peak: Portfolio peak BEFORE this cycle's update,
                 used for profit lock-in detection.
 
@@ -369,7 +369,7 @@ class RiskManager:
 
         # Track initial capital for growth calculation
         if self._initial_capital <= 0:
-            self._initial_capital = portfolio_value
+            self._initial_capital = portfolio_value_usd
 
         # Win-rate boost/reduction
         if (self._recent_win_rate is not None
@@ -378,8 +378,7 @@ class RiskManager:
                 # Strong performance -- boost to 3% max
                 base_risk = min(0.03, base_risk * 1.25)
             elif self._recent_win_rate >= 0.55:
-                # Good performance -- use full risk budget
-                base_risk = base_risk
+                pass  # Good performance -- use full risk budget (no adjustment)
             elif self._recent_win_rate >= 0.45:
                 # Marginal -- use 75% risk budget
                 base_risk = base_risk * 0.75
@@ -394,7 +393,7 @@ class RiskManager:
         # Use previous_peak (before this cycle's update) so detection works correctly
         check_peak = previous_peak if previous_peak > 0 else self._portfolio_peak
         if (check_peak > 0
-                and portfolio_value > check_peak * 1.10):
+                and portfolio_value_usd > check_peak * 1.10):
             # Portfolio grew 10%+ from peak -- raise floor to lock in 5% of gains
             new_floor = check_peak * 1.05
             if new_floor > self._portfolio_floor:

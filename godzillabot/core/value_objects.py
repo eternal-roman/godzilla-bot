@@ -186,10 +186,6 @@ class TradingPair:
             raise InvalidValueError(f"Invalid trading pair symbol: {symbol}")
         return cls(match.group(1), match.group(2))
 
-    @classmethod
-    def from_string(cls, symbol: str) -> 'TradingPair':
-        return cls.from_symbol(symbol)
-
     @property
     def symbol(self) -> str:
         return f"{self.base}/{self.quote}"

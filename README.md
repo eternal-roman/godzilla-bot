@@ -24,19 +24,9 @@ Fetch Market Data --> Technical Analysis --> AI Decision (Grok) --> Risk Gate --
 ```
 
 1. **Market Data**: Fetches real-time prices and OHLCV candlesticks from Kraken via CCXT
-2. **Technical Analysis**: Computes RSI, MACD, ATR, and Donchian Channels from price data
+2. **Technical Analysis**: Computes RSI, MACD, ATR, Bollinger Bands, EMA (9/21/55), Donchian Channels (20, 55), OBV, and trend strength from price data
 3. **AI Decision Engine**: Feeds indicators + portfolio context to xAI Grok, which returns a structured BUY/SELL/HOLD decision with confidence, reasoning, position size, stop loss, and take profit
-4. **Risk Management**: Validates every AI decision through 10 risk gates:
-   - Gate 0: Session-based entry restrictions (off-hours / weekend confidence floors)
-   - Gate 1: Confidence threshold (from `trading.confidence_threshold`)
-   - Gate 2: Daily loss limit (5% of portfolio)
-   - Gate 3: Max open positions
-   - Gate 4: Cash reserve requirement
-   - Gate 5: Portfolio drawdown circuit breaker
-   - Gate 6: Reward/risk ratio (>= 1.5:1)
-   - Gate 7: Fee viability (maker entry + taker exit at SL/TP)
-   - Gate 8: Win-rate adjusted sizing (reduce on losing streak)
-   - Gate 9: Session-based position size scaling
+4. **Risk Management**: Validates every AI decision through 10 risk gates (Gate 0-9): session restrictions, confidence threshold, daily loss limit, max positions, cash reserve, drawdown circuit breaker, reward/risk ratio, fee viability, win-rate sizing, and session scaling
 5. **Execution**: Places market orders on Kraken, records trades, updates positions
 
 ## Architecture
@@ -49,12 +39,21 @@ godzillabot/
     enums.py                     # OrderSide, TradeSide, TradeStatus, etc.
 
   services/                      # Business logic
-    ai_decision_engine.py        # xAI Grok integration, prompt builder, response parser
-    technical_analysis.py        # RSI, MACD, ATR, Donchian (numpy-based, no TA-Lib)
-    risk_manager.py              # ATR position sizing, risk gates, daily limits
+    ai_decision_engine.py        # xAI Grok integration (single-agent + multi-agent debate)
+    technical_analysis.py        # RSI, MACD, ATR, Bollinger, EMA, Donchian, OBV
+    risk_manager.py              # ATR position sizing, 10 risk gates, daily limits
     portfolio_tracker.py         # FIFO cost basis, P&L calculation
     fee_calculator.py            # Kraken 9-tier fee structure (accurate, no inflation)
-    market_data_service.py       # Price fetching, OHLCV caching
+    market_data_service.py       # REST + WebSocket hybrid price fetching
+    websocket_feed.py            # Kraken WebSocket v2 (real-time ticker + order book)
+    position_monitor.py          # SL/TP checks, trailing stops, circuit breaker
+    trade_journal.py             # AI decision recording + performance learning
+    sentiment_service.py         # Fear & Greed Index (contrarian signals)
+    backtester.py                # Walk-forward optimization, performance metrics
+    pair_scanner.py              # Dynamic USD pair discovery + ranking
+    strategy_engine.py           # Market regime detection, strategy routing
+    grid_strategy.py             # Adaptive grid trading for ranging markets
+    mean_reversion_strategy.py   # Oversold bounce scalping (RSI + Bollinger)
 
   exchange/                      # External integrations
     kraken_adapter.py            # CCXT-based Kraken API with nonce management
@@ -64,7 +63,7 @@ godzillabot/
     repositories.py              # Trade, Position, MarketData repos
 
   bot/                           # Orchestration
-    orchestrator.py              # Main trading loop (~250 lines)
+    orchestrator.py              # Dual-speed trading loop (analysis + monitoring)
 
   ui/                            # Presentation
     console_app.py               # App initialization, banner, shutdown
@@ -73,7 +72,7 @@ godzillabot/
   constants.py                   # Colors, display constants
   logging_setup.py               # Logging configuration
 
-main.py                          # Entry point
+main.py                          # Entry point (--dry-run, --live, --backtest, --optimize)
 config.json                      # All configuration in one place
 ```
 
@@ -89,22 +88,29 @@ All settings in `config.json`:
     "excluded_pairs": [],
     "intervals": ["1h", "4h"],
     "confidence_threshold": 0.65,       // minimum AI confidence to act
-    "query_interval": 900,              // seconds between cycles
+    "cycle_interval": 900,              // seconds between trading cycles
     "position_check_interval": 60,
+    "min_trade_size_usd": 10,
+    "max_trade_size_usd": 5000,
     "scanner_enabled": true,
+    "scanner_top_n": 5,
     "db_path": "data/godzillabot.db"
   },
   "exchange": {
     "name": "kraken",
     "rate_limit_per_minute": 20,
     "timeout": 30,
-    "retry_attempts": 3
+    "retry_attempts": 3,
+    "retry_delay": 1
   },
   "risk": {
-    "max_position_size": 0.10,          // max 10% per position
-    "max_daily_loss": 0.05,             // 5% daily loss limit
+    "max_position_pct": 0.10,           // max 10% per position
+    "max_daily_loss_pct": 0.05,         // 5% daily loss limit
     "max_open_positions": 5,
-    "stop_loss_atr_multiplier": 2.0
+    "stop_loss_atr_multiplier": 2.0,
+    "trailing_stop_enabled": true,
+    "trailing_stop_atr_multiplier": 1.5,
+    "emergency_drawdown_pct": 0.10      // 10% circuit breaker
   },
   "ai": {
     "enabled": true,
@@ -161,10 +167,15 @@ python -m pytest tests/ -v
 python -m pytest tests/test_services.py -v
 ```
 
-Test coverage:
-- **test_core.py**: Value objects, entities, domain logic (32 tests)
-- **test_services.py**: Fee calculator, technical analysis, risk manager (27 tests)
-- **test_integration.py**: Database, portfolio tracking, end-to-end flows (10 tests)
+Test coverage (233 tests):
+- **test_core.py**: Value objects, entities, domain logic
+- **test_services.py**: Fee calculator, technical analysis (RSI, MACD, ATR, Donchian, EMA, Bollinger, OBV), risk manager, strategies, regime detection, multi-timeframe
+- **test_integration.py**: Database, portfolio tracking, FIFO cost basis, trade journal formulas, position monitor SL/TP, end-to-end flows
+- **test_session_context.py**: FOREX session awareness, volatility bias
+- **test_sentiment.py**: Fear & Greed classification boundaries, API fallback chain
+- **test_websocket.py**: Order book updates, bid/ask imbalance, spread calculation, depth truncation
+- **test_pair_scanner.py**: Scoring formula validation, pair discovery filters, stablecoin exclusion
+- **test_kraken_adapter.py**: Nonce monotonicity, asset mapping roundtrips, base64 padding fix
 
 ## Requirements
 
@@ -230,3 +241,5 @@ When you **transfer funds into this Kraken account** from another (e.g. Gemini),
 - `.env` is in `.gitignore`
 - Database stored locally in `data/godzillabot.db`
 - No external data sharing beyond Kraken API and xAI API
+- Circuit breaker halts trading at 10% portfolio drawdown (requires restart to resume)
+- See [SECURITY.md](SECURITY.md) for vulnerability reporting policy

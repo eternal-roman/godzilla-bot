@@ -73,17 +73,8 @@ class StrategyEngine:
             )
         strategy = self.REGIME_STRATEGY_MAP.get(regime, 'cash_preservation')
 
-        # Confidence check: only do mean reversion if we see strong signals
-        if strategy == 'mean_reversion':
-            indicators = analysis.get('indicators', {})
-            rsi = indicators.get('rsi')
-            bb = indicators.get('bollinger')
-
-            # Only enter mean reversion if RSI is truly extreme
-            rsi_val = rsi.value if rsi else 50
-            if rsi_val > 30:
-                # RSI not extreme enough for mean reversion, fall back
-                strategy = 'cash_preservation'
+        # Note: mean_reversion strategy enforces its own RSI < 25 entry gate
+        # in MeanReversionStrategy.evaluate(). No redundant pre-filter here.
 
         # Volatility check: extremely high volatility -> reduce risk
         vol_pct = analysis.get('volatility_pct', 0)
@@ -116,8 +107,8 @@ class StrategyEngine:
 
         if strategy == 'grid_trading':
             donchian = indicators.get('donchian_20', {})
-            atr_result = indicators.get('atr')
-            atr_val = atr_result if isinstance(atr_result, (int, float)) else 0
+            atr_ind = indicators.get('atr')
+            atr_val = atr_ind.value if atr_ind else 0
 
             return {
                 'upper_bound': donchian.get('upper', 0),

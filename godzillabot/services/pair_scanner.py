@@ -378,13 +378,14 @@ class PairScanner:
             # Compute quick indicators
             rsi_result = compute_rsi(closes)
             macd_result = compute_macd(closes)
-            atr_value = compute_atr(highs, lows, closes)
+            atr_result = compute_atr(highs, lows, closes)
             vol_result = compute_volume_analysis(volumes)
 
             rsi_val = rsi_result.value if rsi_result else 50.0
             rsi_signal = rsi_result.signal if rsi_result else 'neutral'
             macd_signal = macd_result.signal if macd_result else 'neutral'
-            atr_pct = (atr_value / current_price * 100) if atr_value and current_price > 0 else 0
+            atr_val = atr_result.value if atr_result else 0
+            atr_pct = (atr_val / current_price * 100) if atr_val and current_price > 0 else 0
             vol_ratio = vol_result.details.get('volume_ratio', 1.0) if vol_result else 1.0
 
             # ----------------------------------------------------------

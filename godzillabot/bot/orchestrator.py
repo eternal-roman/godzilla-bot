@@ -588,7 +588,7 @@ class TradingOrchestrator:
                     reasoning=signal.reasoning,
                     indicators=analysis.get('indicators', {}),
                     price=current_price,
-                    portfolio_value=portfolio.total_value_usd,
+                    portfolio_value_usd=portfolio.total_value_usd,
                 )
                 if signal.action == 'BUY' and not has_mr_position:
                     from godzillabot.services.ai_decision_engine import AIDecision
@@ -662,7 +662,7 @@ class TradingOrchestrator:
             cash_available_usd=portfolio.cash_usd,
             current_position_size=pos_qty,
             current_position_entry=pos_entry,
-            current_pnl_pct=pos_pnl_pct,
+            current_unrealized_pnl_pct=pos_pnl_pct,
             fee_break_even_pct=float(fees.break_even_pct),
             performance_summary=perf_summary,
             recent_decisions=recent_decisions,
@@ -690,7 +690,7 @@ class TradingOrchestrator:
                 reasoning=decision.reasoning,
                 indicators=analysis.get('indicators', {}),
                 price=current_price,
-                portfolio_value=portfolio.total_value_usd,
+                portfolio_value_usd=portfolio.total_value_usd,
             )
             return
 
@@ -698,13 +698,14 @@ class TradingOrchestrator:
         current_positions = {
             p.asset: p.current_value_usd for p in portfolio.positions
         }
-        atr_val = analysis.get('indicators', {}).get('atr')
+        atr_result = analysis.get('indicators', {}).get('atr')
+        atr_val = atr_result.value if atr_result else None
 
         assessment = self._risk.assess_trade(
             decision=decision,
             current_price=current_price,
             atr=atr_val,
-            portfolio_value=portfolio.total_value_usd,
+            portfolio_value_usd=portfolio.total_value_usd,
             cash_available=portfolio.cash_usd,
             current_positions=current_positions,
             session=session_ctx,
@@ -727,7 +728,7 @@ class TradingOrchestrator:
             reasoning=decision.reasoning,
             indicators=analysis.get('indicators', {}),
             price=current_price,
-            portfolio_value=portfolio.total_value_usd,
+            portfolio_value_usd=portfolio.total_value_usd,
             risk_assessment=risk_assessment_dict,
         )
 
@@ -765,8 +766,8 @@ class TradingOrchestrator:
         If no grid: calculate and deploy a new grid.
         """
         indicators = analysis.get('indicators', {})
-        atr_result = indicators.get('atr')
-        atr_val = atr_result if isinstance(atr_result, (int, float)) else 0
+        atr_ind = indicators.get('atr')
+        atr_val = atr_ind.value if atr_ind else 0
         donchian = indicators.get('donchian_20', {})
         regime = analysis.get('regime', 'unknown')
 
@@ -792,7 +793,7 @@ class TradingOrchestrator:
                         ),
                         indicators=indicators,
                         price=event['price'],
-                        portfolio_value=portfolio.total_value_usd,
+                        portfolio_value_usd=portfolio.total_value_usd,
                     )
 
                 # Log grid status
@@ -955,18 +956,29 @@ class TradingOrchestrator:
                 )
             trade.execute(Price(exec_price))
 
-            # Calculate and record the actual round-trip fee paid.
-            # Entry type: limit for BUY (maker), market for SELL (taker).
-            # Exit type: taker for BUY (assumed market exit at SL/TP).
+            # Calculate and record the fee for this trade.
+            # BUY: entry fee only (exit fee charged when SELL executes).
+            # SELL: exit fee only (entry fee was charged on the original BUY).
             try:
                 trade_size_usd = Decimal(str(filled_qty * exec_price))
-                entry_type = 'limit' if order_type_used != 'market_fallback' else 'taker'
-                fee_result = calculate_fees(
-                    trade_amount_usd=trade_size_usd,
-                    entry_type='maker' if entry_type == 'limit' else 'taker',
-                    exit_type='taker',
-                )
-                trade.fee_cost = float(fee_result.round_trip_fee_usd)
+                if decision.action == 'BUY':
+                    order_fee_type = 'maker' if order_type_used != 'market_fallback' else 'taker'
+                    fee_result = calculate_fees(
+                        trade_amount_usd=trade_size_usd,
+                        entry_type=order_fee_type,
+                        exit_type=order_fee_type,  # same type for single-leg
+                    )
+                    # Half of round-trip = single-leg entry fee
+                    trade.fee_cost = float(fee_result.round_trip_fee_usd) / 2
+                else:
+                    # SELL: always taker (market order)
+                    fee_result = calculate_fees(
+                        trade_amount_usd=trade_size_usd,
+                        entry_type='taker',
+                        exit_type='taker',
+                    )
+                    # Half of round-trip = single-leg exit fee
+                    trade.fee_cost = float(fee_result.round_trip_fee_usd) / 2
             except Exception:
                 trade.fee_cost = 0.0
 
@@ -1015,7 +1027,6 @@ class TradingOrchestrator:
                 # Estimate fees for this exit slice: half of the stored
                 # round-trip fee scaled by the exit fraction of the lot.
                 try:
-                    entry_fee = float(existing_position.entry_price.value) * 0
                     # trade.fee_cost was set earlier in the SELL path by
                     # calculate_fees on the full-qty trade; use it directly.
                     slice_fee = float(getattr(trade, 'fee_cost', 0.0) or 0.0)

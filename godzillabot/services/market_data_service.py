@@ -46,10 +46,6 @@ class MarketDataService:
         """Access the WebSocket feed (may be None)."""
         return self._ws_feed
 
-    def set_ws_feed(self, feed: KrakenWebSocketFeed) -> None:
-        """Set the WebSocket feed after construction."""
-        self._ws_feed = feed
-
     async def get_realtime_price(self, symbol: str) -> Optional[MarketData]:
         """Get real-time price from WebSocket cache, falling back to REST.
 
@@ -97,6 +93,7 @@ class MarketDataService:
                     logger.debug(f"WS price parse error for {symbol}: {e}")
 
         # Fallback to REST cache (with staleness check)
+        stale_data = None
         if symbol in self._price_cache:
             cached = self._price_cache[symbol]
             age = datetime.now(timezone.utc) - cached.timestamp
@@ -105,7 +102,7 @@ class MarketDataService:
                     f"[MarketData] Cached data for {symbol} is stale "
                     f"(age: {age.total_seconds():.0f}s), forcing REST refresh"
                 )
-                # Fall through to REST API call instead of returning stale data
+                stale_data = cached  # keep as last resort if REST also fails
             else:
                 return cached
 
@@ -117,6 +114,9 @@ class MarketDataService:
             return data
         except Exception as e:
             logger.debug(f"REST price fetch failed for {symbol}: {e}")
+            if stale_data:
+                logger.warning(f"[MarketData] REST failed for {symbol}, returning stale cache")
+                return stale_data
             return None
 
     def get_order_book_imbalance(self, symbol: str, depth: int = 10) -> float:
