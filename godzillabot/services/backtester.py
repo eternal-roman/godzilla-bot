@@ -183,6 +183,16 @@ class Backtester:
                         exit_reason = 'MR_TARGET'
 
                 if exit_price is not None:
+                    # FUTURE_RESEARCH [HIGH — GATE]:
+                    # PnL here is gross — no fee deduction (C-05 from TRADING_AUDIT.md).
+                    # Every backtest result overstates performance. For a $1000 trade on
+                    # Kraken tier-0, the round-trip fee is $6.50 (0.65%). On a 1% target
+                    # trade that's a 65% drag on gross profit.
+                    # Concrete sketch: import calculate_fees from fee_calculator;
+                    #   fee = calculate_fees(Decimal(str(position['qty'] * exit_price)));
+                    #   pnl_usd -= float(fee.round_trip_fee_usd). ~5 lines.
+                    # Gate: before using backtests to make capital allocation decisions.
+                    # Do NOT rely on current backtest results for sizing decisions.
                     pnl_usd = (exit_price - position['entry_price']) * position['qty']
                     pnl_pct = (exit_price - position['entry_price']) / position['entry_price'] * 100
                     capital += pnl_usd
