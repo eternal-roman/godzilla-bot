@@ -177,8 +177,7 @@ class Database:
         except Exception as e:
             logger.error(f"Migration error (trades): {e}")
 
-        # decision_journal: risk_assessment_json added in later schema; older
-        # DBs need an ALTER to avoid "no such column" on journal writes.
+        # decision_journal: risk_assessment_json added in later schema
         try:
             info = await self.fetchall("PRAGMA table_info(decision_journal)")
             cols = [row['name'].lower() for row in info]
@@ -190,6 +189,79 @@ class Database:
                 await self._connection.commit()
         except Exception as e:
             logger.error(f"Migration error (decision_journal): {e}")
+
+        # grid_orders: paired_buy_price tracks the entry price for
+        # counter-sell profit calculation; lost on restart without this.
+        try:
+            info = await self.fetchall("PRAGMA table_info(grid_orders)")
+            if info:  # table exists
+                cols = [row['name'].lower() for row in info]
+                if 'paired_buy_price' not in cols:
+                    await self._connection.execute(
+                        "ALTER TABLE grid_orders ADD COLUMN paired_buy_price REAL"
+                    )
+                    await self._connection.commit()
+                    logger.info("[DB] Migrated grid_orders: added paired_buy_price")
+        except Exception as e:
+            logger.error(f"Migration error (grid_orders): {e}")
+
+    async def validate_on_startup(self) -> None:
+        """Run data consistency checks on startup.
+
+        Closes orphaned journal entries, cleans stale data, and logs
+        any inconsistencies for manual review.
+        """
+        # 1. Close orphaned OPEN journal entries older than 48 hours.
+        #    These are decisions where the outcome was never recorded
+        #    (e.g., crash between trade execution and outcome linkage).
+        try:
+            cursor = await self._connection.execute(
+                "UPDATE decision_journal SET outcome = 'SKIPPED' "
+                "WHERE outcome = 'OPEN' "
+                "AND timestamp < datetime('now', '-48 hours')"
+            )
+            if cursor.rowcount > 0:
+                logger.warning(
+                    f"[DB] Closed {cursor.rowcount} orphaned journal entries "
+                    f"(OPEN > 48h, marked SKIPPED)"
+                )
+        except Exception as e:
+            logger.error(f"[DB] Orphaned journal cleanup failed: {e}")
+
+        # 2. Purge old market_data ticks (keep last 7 days).
+        try:
+            cursor = await self._connection.execute(
+                "DELETE FROM market_data "
+                "WHERE timestamp < datetime('now', '-7 days')"
+            )
+            if cursor.rowcount > 0:
+                logger.info(f"[DB] Purged {cursor.rowcount} old market_data rows")
+        except Exception as e:
+            logger.error(f"[DB] Market data cleanup failed: {e}")
+
+        # 3. Purge old OHLCV data (keep last 90 days).
+        try:
+            cursor = await self._connection.execute(
+                "DELETE FROM ohlcv_data "
+                "WHERE timestamp < datetime('now', '-90 days')"
+            )
+            if cursor.rowcount > 0:
+                logger.info(f"[DB] Purged {cursor.rowcount} old OHLCV rows")
+        except Exception as e:
+            logger.error(f"[DB] OHLCV cleanup failed: {e}")
+
+        # 4. Log open position count for operator awareness.
+        try:
+            row = await self.fetchone(
+                "SELECT COUNT(*) as cnt FROM positions WHERE is_closed = 0"
+            )
+            open_count = row['cnt'] if row else 0
+            if open_count > 0:
+                logger.info(f"[DB] {open_count} open position(s) restored from previous session")
+        except Exception:
+            pass
+
+        await self._connection.commit()
 
     @property
     def connection(self) -> aiosqlite.Connection:
@@ -217,6 +289,10 @@ class Database:
                 await self._connection.commit()
             except Exception as e:
                 logger.warning(f"Database commit error during close: {e}")
+            try:
+                await self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except Exception:
+                pass  # non-critical; WAL will be cleaned on next open
             try:
                 await self._connection.close()
             except Exception as e:

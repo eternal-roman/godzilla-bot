@@ -83,6 +83,7 @@ class ConsoleApplication:
             # Initialize database
             self._database = Database(self._settings.trading.db_path)
             await self._database.initialize()
+            await self._database.validate_on_startup()
             logger.info(f"{Colors.SUCCESS}[System]{Colors.RESET} Database initialized")
 
             # Initialize exchange

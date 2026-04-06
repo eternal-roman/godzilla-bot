@@ -88,6 +88,7 @@ def create_app(
 
         database = Database(settings.trading.db_path)
         await database.initialize()
+        await database.validate_on_startup()
 
         exchange = KrakenExchangeAdapter(
             api_key=api_key,
