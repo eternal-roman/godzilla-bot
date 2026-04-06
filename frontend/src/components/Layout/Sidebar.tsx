@@ -1,5 +1,4 @@
 import { NavLink } from 'react-router-dom';
-import { DinoAscii } from '../Dashboard/DinoAscii';
 
 const links = [
   { to: '/', label: 'Dashboard', key: 'dash' },
@@ -29,9 +28,6 @@ export function Sidebar() {
             {link.label}
           </NavLink>
         ))}
-      </div>
-      <div className="sidebar-dino">
-        <DinoAscii />
       </div>
     </nav>
   );
