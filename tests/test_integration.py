@@ -438,7 +438,7 @@ async def test_journal_formulas_with_known_data(db):
         jid = await journal.record_decision(
             pair=pair, action='BUY', confidence=0.8,
             reasoning='test trade', indicators={},
-            price=1.00, portfolio_value=10000.0,
+            price=1.00, portfolio_value_usd=10000.0,
         )
         await journal.record_outcome(
             journal_id=jid, pnl_usd=pnl_usd,

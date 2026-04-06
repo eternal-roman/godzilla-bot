@@ -54,7 +54,7 @@ class TradeJournal:
         reasoning: str,
         indicators: Dict[str, Any],
         price: float,
-        portfolio_value: float,
+        portfolio_value_usd: float,
         risk_assessment: Optional[Dict[str, Any]] = None,
     ) -> int:
         """Record an AI decision and return the journal row id."""
@@ -72,7 +72,7 @@ class TradeJournal:
                 outcome, risk_assessment_json)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (now, pair, action, confidence, reasoning,
-             json.dumps(indicators_safe), price, portfolio_value,
+             json.dumps(indicators_safe), price, portfolio_value_usd,
              'OPEN' if action in ('BUY', 'SELL') else 'SKIPPED',
              risk_json),
         )
