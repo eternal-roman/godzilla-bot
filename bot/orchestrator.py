@@ -9,7 +9,7 @@ Dual-speed architecture:
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 from decimal import Decimal
 
 from config import Settings
@@ -56,12 +56,14 @@ class TradingOrchestrator:
         db: Database,
         ai_engine: AIDecisionEngine,
         risk_manager: RiskManager,
+        event_callback: Optional[Callable] = None,
     ):
         self._settings = settings
         self._exchange = exchange
         self._db = db
         self._ai = ai_engine
         self._risk = risk_manager
+        self._event_callback = event_callback
 
         # Repositories
         self._trade_repo = TradeRepository(db)
@@ -110,6 +112,14 @@ class TradingOrchestrator:
         self._running = False
         self._cycle_count = 0
         self._last_daily_reset: Optional[datetime] = None
+
+    async def _emit(self, event_type: str, data: dict) -> None:
+        """Publish an event to the dashboard if a callback is configured."""
+        if self._event_callback:
+            try:
+                await self._event_callback(event_type, data)
+            except Exception:
+                pass  # never let dashboard errors break trading
 
     async def start(self) -> None:
         """Start the trading loop with concurrent monitoring."""
@@ -381,6 +391,11 @@ class TradingOrchestrator:
             f"{Colors.RESET}"
         )
 
+        await self._emit("cycle_start", {
+            "cycle": self._cycle_count,
+            "timestamp": cycle_start.isoformat(),
+        })
+
         # Check circuit breaker
         if self._monitor.is_halted:
             logger.warning(
@@ -408,6 +423,13 @@ class TradingOrchestrator:
             f"| Volatility Bias: {session.volatility_bias.upper()}"
             f"{overlap_label}{weekend_label}"
         )
+        await self._emit("session_updated", {
+            "primary_session": session.primary_session,
+            "session_phase": session.session_phase,
+            "volatility_bias": session.volatility_bias,
+            "overlap": session.overlap,
+            "is_weekend": session.is_weekend,
+        })
 
         # Step 2: Fetch market data for all relevant pairs
         all_pairs = list(set(
@@ -423,12 +445,70 @@ class TradingOrchestrator:
 
         self._log_prices(prices)
 
+        # Emit prices to dashboard
+        await self._emit("prices_updated", {
+            sym: {
+                "bid": float(data.bid.value),
+                "ask": float(data.ask.value),
+                "last": float(data.last.value),
+                "spread_pct": float(data.calculate_spread_percentage()),
+                "volume": float(data.volume.value) if data.volume else None,
+                "high_24h": float(data.high_24h.value) if data.high_24h else None,
+                "low_24h": float(data.low_24h.value) if data.low_24h else None,
+            }
+            for sym, data in prices.items()
+        })
+
         # Step 3: Get balances and portfolio
         balances = await self._market_data.get_balances()
         price_map = {sym: float(data.last.value) for sym, data in prices.items()}
+
+        # Ensure we have prices for ALL held assets, not just tradeable pairs.
+        # Without this, assets held on the exchange but outside the scanner's
+        # top-N or configured pairs would be invisible on the dashboard.
+        priced_assets = {sym.split('/')[0] for sym in price_map if '/' in sym}
+        missing_pairs = []
+        for asset in balances:
+            if asset == 'USD' or '.staked' in asset.lower() or asset in priced_assets:
+                continue
+            # Strip suffix labels (.margin, .funding, .bonus) for price lookup
+            base = asset.split('.')[0] if '.' in asset else asset
+            if base not in priced_assets and balances[asset] > 0:
+                missing_pairs.append(f"{base}/USD")
+        if missing_pairs:
+            extra_prices = await self._market_data.fetch_prices(list(set(missing_pairs)))
+            for sym, data in extra_prices.items():
+                price_map[sym] = float(data.last.value)
+
         portfolio = await self._portfolio.get_portfolio_summary(price_map, balances)
 
         self._log_portfolio(portfolio)
+
+        # Emit portfolio to dashboard
+        await self._emit("portfolio_updated", {
+            "summary": {
+                "total_value_usd": portfolio.total_value_usd,
+                "cash_usd": portfolio.cash_usd,
+                "invested_usd": portfolio.invested_usd,
+                "unrealized_pnl_usd": portfolio.unrealized_pnl_usd,
+                "unrealized_pnl_pct": portfolio.unrealized_pnl_pct,
+                "is_profitable": portfolio.is_profitable,
+            },
+            "positions": [
+                {
+                    "asset": p.asset,
+                    "quantity": float(p.quantity),
+                    "current_price": p.current_price,
+                    "current_value_usd": p.current_value_usd,
+                    "cost_basis_per_unit": p.cost_basis_per_unit,
+                    "total_invested_usd": p.total_invested_usd,
+                    "pnl_usd": p.pnl_usd,
+                    "pnl_pct": p.pnl_pct,
+                    "is_profitable": p.is_profitable,
+                }
+                for p in portfolio.positions
+            ],
+        })
 
         # Update circuit breaker and risk manager with current portfolio value
         self._monitor.set_portfolio_peak(portfolio.total_value_usd)
@@ -454,6 +534,10 @@ class TradingOrchestrator:
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
             f"Cycle #{self._cycle_count} completed in {elapsed:.1f}s"
         )
+        await self._emit("cycle_end", {
+            "cycle": self._cycle_count,
+            "elapsed_seconds": elapsed,
+        })
 
     async def _get_tradeable_pairs(self) -> List[str]:
         """Get pairs to analyze this cycle, optionally using scanner."""
@@ -650,6 +734,9 @@ class TradingOrchestrator:
         except Exception as e:
             logger.debug(f"Sentiment fetch failed: {e}")
 
+        if sentiment_data:
+            await self._emit("sentiment_updated", sentiment_data)
+
         # Get order book imbalance from WebSocket (1.0 = neutral if no data)
         ob_imbalance = self._market_data.get_order_book_imbalance(pair_symbol)
 
@@ -682,6 +769,13 @@ class TradingOrchestrator:
         # Record every decision in journal (including HOLDs)
         risk_assessment_dict = None
 
+        await self._emit("decision_made", {
+            "pair": pair_symbol,
+            "action": decision.action,
+            "confidence": decision.confidence,
+            "reasoning": decision.reasoning,
+        })
+
         if decision.action == 'HOLD':
             await self._journal.record_decision(
                 pair=pair_symbol,
@@ -710,6 +804,16 @@ class TradingOrchestrator:
             current_positions=current_positions,
             session=session_ctx,
         )
+
+        await self._emit("risk_assessment", {
+            "pair": pair_symbol,
+            "approved": assessment.approved,
+            "position_size_usd": assessment.position_size_usd,
+            "stop_loss_price": assessment.stop_loss_price,
+            "take_profit_price": assessment.take_profit_price,
+            "reward_risk_ratio": assessment.reward_risk_ratio,
+            "rejection_reason": assessment.rejection_reason,
+        })
 
         # Record decision with risk assessment
         risk_assessment_dict = {
@@ -1079,6 +1183,14 @@ class TradingOrchestrator:
                 f"| Order: {order.get('id', 'N/A')}"
             )
 
+            await self._emit("trade_executed", {
+                "pair": symbol,
+                "action": decision.action,
+                "price": exec_price,
+                "quantity": order.get('filled', 0),
+                "order_id": order.get('id', 'N/A'),
+            })
+
         except Exception as e:
             logger.error(f"{Colors.ERROR}[Execution]{Colors.RESET} Failed: {e}")
 
@@ -1115,14 +1227,19 @@ class TradingOrchestrator:
                     f"{Colors.SUBTREE}{pos.asset}: {float(pos.quantity):.6f} "
                     f"(${pos.current_value_usd:,.4f} USD @ ${pos.current_price:,.4f})"
                 )
-                logger.info(
-                    f"   {Colors.SUBTREE}Cost Basis: ${pos.cost_basis_per_unit:,.4f} "
-                    f"| Total Invested: ${pos.total_invested_usd:,.2f}"
-                )
-                logger.info(
-                    f"   {Colors.SUBTREE}Current Value: ${pos.current_value_usd:,.2f} "
-                    f"| P&L: {pos.pnl_pct:+.1f}% (${pos.pnl_usd:+,.2f}) "
-                    f"{'<< PROFITABLE' if pos.is_profitable else '!! BELOW COST BASIS'}"
+                if pos.cost_basis_per_unit > 0:
+                    logger.info(
+                        f"   {Colors.SUBTREE}Cost Basis: ${pos.cost_basis_per_unit:,.4f} "
+                        f"| Total Invested: ${pos.total_invested_usd:,.2f}"
+                    )
+                    logger.info(
+                        f"   {Colors.SUBTREE}Current Value: ${pos.current_value_usd:,.2f} "
+                        f"| P&L: {pos.pnl_pct:+.1f}% (${pos.pnl_usd:+,.2f}) "
+                        f"{'<< PROFITABLE' if pos.is_profitable else '!! BELOW COST BASIS'}"
+                    )
+                else:
+                    logger.info(
+                        f"   {Colors.SUBTREE}Cost Basis: UNKNOWN (no trade history)"
                 )
 
         logger.info(

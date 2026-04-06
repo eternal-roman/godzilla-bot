@@ -1,4 +1,4 @@
-"""GodzillaBot v0.2.0 - AI-Powered Cryptocurrency Trading Bot.
+"""GodzillaBot v0.2.1 - AI-Powered Cryptocurrency Trading Bot.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -39,6 +39,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--optimize', action='store_true',
         help='Run walk-forward optimization instead of single backtest',
+    )
+    parser.add_argument(
+        '--dashboard', action='store_true',
+        help='Start web dashboard (FastAPI + React UI)',
+    )
+    parser.add_argument(
+        '--port', type=int, default=8080,
+        help='Dashboard port (default: 8080)',
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
@@ -153,7 +161,24 @@ def main():
             print("\nBacktest interrupted.")
         return
 
-    # Live trading mode
+    if args.dashboard:
+        # Web dashboard mode -- FastAPI serves React UI + trading engine
+        mode = 'live' if args.live else 'dry_run'
+        try:
+            import uvicorn
+            from dashboard.app import create_app
+            app = create_app(mode=mode)
+            print(f"\n  GodzillaBot Dashboard starting on http://localhost:{args.port}")
+            print(f"  Mode: {mode} | Press Ctrl+Break to stop\n")
+            uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="warning")
+        except KeyboardInterrupt:
+            print("\nDashboard stopped.")
+        except ImportError as e:
+            print(f"\n  ERROR: Dashboard dependencies missing: {e}")
+            print("  Install with: pip install fastapi uvicorn[standard]")
+        return
+
+    # Live trading mode (headless console)
     from ui.console_app import ConsoleApplication
 
     # Determine mode override from CLI flags
@@ -165,13 +190,14 @@ def main():
 
     app = ConsoleApplication(mode_override=mode_override)
 
-    # Handle Ctrl+C gracefully
+    # Use Ctrl+Break (SIGBREAK) for shutdown on Windows so Ctrl+C
+    # remains available for copy/paste in the terminal.
     if sys.platform == 'win32':
         def handler(signum, frame):
             print("\nShutdown signal received...")
             sys.exit(0)
-        signal.signal(signal.SIGINT, handler)
-        signal.signal(signal.SIGTERM, handler)
+        signal.signal(signal.SIGBREAK, handler)
+        print("  Press Ctrl+Break to stop the bot.\n")
 
     try:
         asyncio.run(app.run())

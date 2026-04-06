@@ -27,7 +27,7 @@ BANNER = f"""
 ██    ██ ██    ██ ██   ██  ███    ██ ██      ██      ██   ██ ██   ██ ██    ██    ██
  ██████   ██████  ██████  ███████ ██ ███████ ███████ ██   ██ ██████   ██████     ██
 {Colors.RESET}
-{Colors.SYSTEM} v0.2.0 | AI-Powered Crypto Trading | Kraken Exchange{Colors.RESET}
+{Colors.SYSTEM} v0.2.1 | AI-Powered Crypto Trading | Kraken Exchange{Colors.RESET}
 {'=' * 70}
 """
 
@@ -83,6 +83,7 @@ class ConsoleApplication:
             # Initialize database
             self._database = Database(self._settings.trading.db_path)
             await self._database.initialize()
+            await self._database.validate_on_startup()
             logger.info(f"{Colors.SUCCESS}[System]{Colors.RESET} Database initialized")
 
             # Initialize exchange

@@ -109,7 +109,8 @@ class GridStrategy:
                 status TEXT DEFAULT 'PENDING',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 filled_at TIMESTAMP,
-                profit_usd REAL
+                profit_usd REAL,
+                paired_buy_price REAL
             )
         """)
         await self._db.execute(
@@ -490,10 +491,11 @@ class GridStrategy:
                 await self._db.execute(
                     """INSERT INTO grid_orders
                        (pair, grid_level, side, price, quantity,
-                        exchange_order_id, status)
-                       VALUES (?, ?, ?, ?, ?, ?, 'OPEN')""",
+                        exchange_order_id, status, paired_buy_price)
+                       VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?)""",
                     (grid.pair, new_level.level_index, counter_side,
-                     counter_price, filled_level.quantity, order_id),
+                     counter_price, filled_level.quantity, order_id,
+                     paired_buy),
                 )
 
                 logger.info(

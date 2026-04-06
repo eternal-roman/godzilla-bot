@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "godzillabot"
-version = "0.2.0"
+version = "0.2.1"
 description = "AI-Powered Cryptocurrency Trading Bot using xAI Grok"
 authors = [{name = "GodzillaBot Team", email = "dev@godzillabot.com"}]
 license = {text = "MIT"}
@@ -31,6 +31,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dashboard = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -46,7 +50,7 @@ godzillabot = "main:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["bot*", "core*", "exchange*", "persistence*", "services*", "ui*"]
+include = ["bot*", "core*", "dashboard*", "exchange*", "persistence*", "services*", "ui*"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

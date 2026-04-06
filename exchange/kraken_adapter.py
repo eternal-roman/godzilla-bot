@@ -85,8 +85,15 @@ class KrakenExchangeAdapter:
                 )
 
     def _generate_nonce(self) -> int:
+        """Generate a monotonically increasing nonce using nanosecond precision.
+
+        Kraken requires each nonce to be strictly greater than the last one
+        the server saw for this API key.  Using nanoseconds ensures our
+        nonces exceed any prior client's counter regardless of what precision
+        (milliseconds, microseconds, or nanoseconds) it used.
+        """
         with self._nonce_lock:
-            current_nonce = int(time.time() * 1000)
+            current_nonce = int(time.time() * 1_000_000_000)
             if current_nonce <= self._last_nonce:
                 current_nonce = self._last_nonce + 1
             self._last_nonce = current_nonce
@@ -96,31 +103,52 @@ class KrakenExchangeAdapter:
         if self._initialized:
             return
         try:
+            # Kraken REST rate limits (Pro tier): max counter 20, decays 1/sec.
+            # CCXT rateLimit is min ms between requests — 1000ms (1/sec) matches
+            # the Pro decay rate. We use 1500ms for safety margin.
+            # See: https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits
             self._exchange = ccxt.kraken({
                 'apiKey': self._api_key,
                 'secret': self._api_secret,
                 'enableRateLimit': True,
-                'rateLimit': 3000,
+                'rateLimit': 1500,
                 'options': {
                     'adjustForTimeDifference': True,
-                    'recvWindow': 10000,
                     'nonce': self._generate_nonce,
-                    'timeDifference': 0,
                 },
             })
             # Load markets (public endpoint -- always required)
             await asyncio.wait_for(self._exchange.load_markets(), timeout=self._timeout)
 
-            # Verify auth with balance fetch
-            try:
-                await asyncio.wait_for(self._exchange.fetch_balance(), timeout=self._timeout)
-                logger.info("[Exchange] Kraken initialized (authenticated)")
-            except Exception as auth_err:
-                if require_auth:
-                    raise
-                logger.warning(
-                    f"[Exchange] Auth failed ({auth_err}). Public endpoints only."
-                )
+            # Verify auth with balance fetch (retry once on nonce error)
+            if self._api_key and self._api_secret:
+                auth_ok = False
+                for attempt in range(2):
+                    try:
+                        await asyncio.wait_for(
+                            self._exchange.fetch_balance(), timeout=self._timeout,
+                        )
+                        logger.info("[Exchange] Kraken initialized (authenticated)")
+                        auth_ok = True
+                        break
+                    except Exception as auth_err:
+                        if "Invalid nonce" in str(auth_err) and attempt == 0:
+                            logger.warning("[Exchange] Nonce rejected, retrying...")
+                            await asyncio.sleep(1)
+                            continue
+                        if "Invalid nonce" in str(auth_err):
+                            logger.error(
+                                "[Exchange] Persistent nonce error. "
+                                "Generate a new API key in Kraken settings, or "
+                                "increase the nonce window on the existing key: "
+                                "Kraken > Settings > API > Edit key > Nonce Window."
+                            )
+                        if require_auth:
+                            raise
+                        logger.warning(
+                            f"[Exchange] Auth failed ({auth_err}). Public endpoints only."
+                        )
+                        break
 
             self._initialized = True
         except Exception as e:

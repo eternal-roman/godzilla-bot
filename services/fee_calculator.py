@@ -29,20 +29,25 @@ class FeeResult:
     break_even_pct: Decimal  # minimum price move to break even
 
 
-# Kraken's actual Spot Crypto fee tiers (30-day volume thresholds in USD)
-# Source: https://www.kraken.com/features/fee-schedule (Kraken Pro Spot Crypto)
-# Last verified: 2026-02-13
+# Kraken Pro Spot Crypto fee tiers (30-day volume thresholds in USD)
+# Source: https://www.kraken.com/features/fee-schedule
+# Last verified: 2026-04-06
+#
+# Kraken charges per-trade fees based on 30-day rolling volume.
+# Maker = limit orders resting on the book; Taker = orders that cross the spread.
 KRAKEN_FEE_TIERS = [
-    (Decimal('0'),        FeeRates(Decimal('0.0025'), Decimal('0.0040'))),   # $0-$10K
-    (Decimal('10000'),    FeeRates(Decimal('0.0020'), Decimal('0.0035'))),   # $10K-$50K
-    (Decimal('50000'),    FeeRates(Decimal('0.0014'), Decimal('0.0024'))),   # $50K-$100K
-    (Decimal('100000'),   FeeRates(Decimal('0.0012'), Decimal('0.0022'))),   # $100K-$250K
-    (Decimal('250000'),   FeeRates(Decimal('0.0010'), Decimal('0.0020'))),   # $250K-$500K
-    (Decimal('500000'),   FeeRates(Decimal('0.0008'), Decimal('0.0018'))),   # $500K-$1M
-    (Decimal('1000000'),  FeeRates(Decimal('0.0006'), Decimal('0.0016'))),   # $1M-$2.5M
-    (Decimal('2500000'),  FeeRates(Decimal('0.0004'), Decimal('0.0014'))),   # $2.5M-$5M
-    (Decimal('5000000'),  FeeRates(Decimal('0.0002'), Decimal('0.0012'))),   # $5M-$10M
-    (Decimal('10000000'), FeeRates(Decimal('0.0000'), Decimal('0.0010'))),   # $10M+
+    (Decimal('0'),           FeeRates(Decimal('0.0025'), Decimal('0.0040'))),   # $0-$10K
+    (Decimal('10000'),       FeeRates(Decimal('0.0020'), Decimal('0.0035'))),   # $10K-$50K
+    (Decimal('50000'),       FeeRates(Decimal('0.0014'), Decimal('0.0024'))),   # $50K-$100K
+    (Decimal('100000'),      FeeRates(Decimal('0.0012'), Decimal('0.0022'))),   # $100K-$250K
+    (Decimal('250000'),      FeeRates(Decimal('0.0010'), Decimal('0.0020'))),   # $250K-$500K
+    (Decimal('500000'),      FeeRates(Decimal('0.0008'), Decimal('0.0018'))),   # $500K-$1M
+    (Decimal('1000000'),     FeeRates(Decimal('0.0006'), Decimal('0.0016'))),   # $1M-$2.5M
+    (Decimal('2500000'),     FeeRates(Decimal('0.0004'), Decimal('0.0014'))),   # $2.5M-$5M
+    (Decimal('5000000'),     FeeRates(Decimal('0.0002'), Decimal('0.0012'))),   # $5M-$10M
+    (Decimal('10000000'),    FeeRates(Decimal('0.0000'), Decimal('0.0010'))),   # $10M-$100M
+    (Decimal('100000000'),   FeeRates(Decimal('0.0000'), Decimal('0.0008'))),   # $100M-$500M
+    (Decimal('500000000'),   FeeRates(Decimal('0.0000'), Decimal('0.0005'))),   # $500M+
 ]
 
 

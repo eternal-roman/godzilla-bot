@@ -1,8 +1,8 @@
-# GodzillaBot v0.2.0 Cursor Rules
+# GodzillaBot v0.2.1 Cursor Rules
 
 ## Architecture Overview
 
-GodzillaBot v0.2.0 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
+GodzillaBot v0.2.1 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
 
 **File structure:**
 ```
@@ -14,9 +14,11 @@ services/      -- 16 modules: ai_decision_engine, technical_analysis, risk_manag
 exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
 persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
 bot/           -- orchestrator.py (dual-speed trading loop)
-ui/            -- console_app.py (initialization and display)
+ui/            -- console_app.py (headless console mode)
+dashboard/     -- FastAPI backend + React SPA (web dashboard)
+frontend/      -- React + TypeScript + Vite (retro terminal theme)
 config.py, constants.py, logging_setup.py
-main.py, config.json
+main.py, config.json, start_all.bat, start_dev.bat
 ```
 
 ## Documentation
@@ -73,10 +75,11 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 **CRITICAL**: Use actual Kraken fee rates with NO artificial inflation.
 - The old 2x fee_weighting bug has been fixed
 - Tier 0 rates (< $10K 30-day volume): maker 0.25%, taker 0.40%
-- Round-trip taker fees at tier 0: 0.80% (0.40% entry + 0.40% exit)
-- See fee_calculator.py KRAKEN_FEE_TIERS for all 10 tiers
+- Round-trip at tier 0 (maker entry + taker exit): 0.65%
+- See fee_calculator.py KRAKEN_FEE_TIERS for all 12 tiers (verified 2026-04-06)
 - Never add buffer percentages on top of actual fees
 - Fee recording is single-leg: BUY stores entry fee, SELL stores exit fee (not round-trip per trade)
+- Fee schedule reference: https://www.kraken.com/features/fee-schedule
 
 ## AI Decision Engine
 

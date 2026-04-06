@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-04-06
+
+### Fixed
+
+- orchestrator: dashboard now shows all available exchange assets, not just scanner top-N or configured pairs (fetches prices for all non-zero balances)
+- backtester: walk-forward optimization no longer floods CLI with 29 repeated summary dumps (grid search runs suppressed, only final train/test results shown)
+- backtest router: walk-forward results now return full structured metrics (equity curves, Sharpe, win rate, drawdown) instead of plain-text summary strings
+- backtest router: walk-forward insufficient data now returns proper "failed" status instead of silent empty result
+- BacktestPage: walk-forward results now render in dashboard — best params table, train vs test comparison, dual equity curves, parameter grid, overfitting warning
+- BacktestPage: fixed polling interval memory leak on component unmount and rapid re-runs
+
+### Changed
+
+- frontend types: `BacktestResult.result` refactored to discriminated union (`SingleBacktestResult | WalkForwardResult`) with shared `BacktestMetrics` interface
+- backtest router: extracted `_serialize_backtest_result()` helper to ensure consistent metric serialization between single and walk-forward modes
+
 ## [0.2.0] - 2026-04-06
 
 ### Added
@@ -95,5 +111,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
+[0.2.1]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/eternal-roman/GodzillaBot/releases/tag/v0.1.0

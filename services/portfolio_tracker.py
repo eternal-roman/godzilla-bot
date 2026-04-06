@@ -100,10 +100,14 @@ class PortfolioTracker:
             cost_basis = await self._calculate_fifo_cost_basis(asset, actual_qty)
 
             current_value = actual_qty * current_price
-            pnl_usd = current_value - cost_basis['total_cost']
+
+            # When cost basis is unknown (no trade history), P&L is
+            # indeterminate — report zeros rather than phantom profits.
             if cost_basis['total_cost'] == 0:
-                pnl_pct = 0.0  # Avoid misleading PnL when cost basis is unknown
+                pnl_usd = 0.0
+                pnl_pct = 0.0
             else:
+                pnl_usd = current_value - cost_basis['total_cost']
                 pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100)
 
             positions_detail.append(PositionDetail(
@@ -115,7 +119,7 @@ class PortfolioTracker:
                 total_invested_usd=cost_basis['total_cost'],
                 pnl_usd=pnl_usd,
                 pnl_pct=pnl_pct,
-                is_profitable=pnl_usd >= 0,
+                is_profitable=pnl_usd >= 0 if cost_basis['total_cost'] > 0 else False,
             ))
 
             total_invested += cost_basis['total_cost']
@@ -135,10 +139,12 @@ class PortfolioTracker:
             # Try to get cost basis from trade history
             cost_basis = await self._calculate_fifo_cost_basis(asset, qty)
             current_value = qty * current_price
-            pnl_usd = current_value - cost_basis['total_cost']
+
             if cost_basis['total_cost'] == 0:
-                pnl_pct = 0.0  # Avoid misleading PnL when cost basis is unknown
+                pnl_usd = 0.0
+                pnl_pct = 0.0
             else:
+                pnl_usd = current_value - cost_basis['total_cost']
                 pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100)
 
             positions_detail.append(PositionDetail(
@@ -150,7 +156,7 @@ class PortfolioTracker:
                 total_invested_usd=cost_basis['total_cost'],
                 pnl_usd=pnl_usd,
                 pnl_pct=pnl_pct,
-                is_profitable=pnl_usd >= 0,
+                is_profitable=pnl_usd >= 0 if cost_basis['total_cost'] > 0 else False,
             ))
 
             total_invested += cost_basis['total_cost']
