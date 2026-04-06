@@ -58,6 +58,9 @@ jobs:
           python -c "from ui.console_app import ConsoleApplication; print('ui OK')"
           python -c "from constants import Colors; print('constants OK')"
           python -c "from logging_setup import setup_logging; print('logging OK')"
+          python -c "from dashboard.app import create_app; print('dashboard OK')"
+          python -c "from dashboard.event_bus import EventBus, BotState; print('event_bus OK')"
+          python -c "from dashboard.ws_manager import WebSocketManager; print('ws_manager OK')"
 
       - name: Verify old package not importable
         run: |

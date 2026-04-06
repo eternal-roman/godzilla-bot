@@ -40,6 +40,14 @@ def _parse_args() -> argparse.Namespace:
         '--optimize', action='store_true',
         help='Run walk-forward optimization instead of single backtest',
     )
+    parser.add_argument(
+        '--dashboard', action='store_true',
+        help='Start web dashboard (FastAPI + React UI)',
+    )
+    parser.add_argument(
+        '--port', type=int, default=8080,
+        help='Dashboard port (default: 8080)',
+    )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
         '--dry-run', action='store_true', dest='dry_run',
@@ -153,7 +161,24 @@ def main():
             print("\nBacktest interrupted.")
         return
 
-    # Live trading mode
+    if args.dashboard:
+        # Web dashboard mode -- FastAPI serves React UI + trading engine
+        mode = 'live' if args.live else 'dry_run'
+        try:
+            import uvicorn
+            from dashboard.app import create_app
+            app = create_app(mode=mode)
+            print(f"\n  GodzillaBot Dashboard starting on http://localhost:{args.port}")
+            print(f"  Mode: {mode} | Press Ctrl+C to stop\n")
+            uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="warning")
+        except KeyboardInterrupt:
+            print("\nDashboard stopped.")
+        except ImportError as e:
+            print(f"\n  ERROR: Dashboard dependencies missing: {e}")
+            print("  Install with: pip install fastapi uvicorn[standard]")
+        return
+
+    # Live trading mode (headless console)
     from ui.console_app import ConsoleApplication
 
     # Determine mode override from CLI flags
