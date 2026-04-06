@@ -73,6 +73,9 @@ class RiskManager:
         # Parameter store (injected after construction via set_param_store)
         self._param_store = None
 
+        # Per-strategy stats for Kelly sizing (updated daily from journal)
+        self._strategy_stats: Dict[str, Dict[str, float]] = {}
+
     def set_param_store(self, store) -> None:
         """Inject ParameterStore after construction.
 
@@ -102,6 +105,16 @@ class RiskManager:
         """
         self._recent_win_rate = win_rate
         self._total_trades_tracked = total_trades
+
+    def update_strategy_stats(self, stats: Dict[str, Dict[str, float]]) -> None:
+        """Receive per-strategy stats from journal for Kelly sizing.
+
+        Args:
+            stats: Dict mapping strategy name to stats:
+                   {'trend_following': {'win_rate': 0.55, 'avg_win_pct': 3.2,
+                    'avg_loss_pct': 1.8, 'sample_size': 42}, ...}
+        """
+        self._strategy_stats = stats
 
     def assess_trade(
         self,

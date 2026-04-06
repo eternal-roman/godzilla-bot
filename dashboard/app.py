@@ -121,6 +121,8 @@ def create_app(
         app.state.exchange = exchange
         app.state.orchestrator = orchestrator
         app.state.config_path = config_path
+        app.state.param_store = orchestrator._param_store
+        app.state.learning = orchestrator._learning
 
         # Publish bot_started event
         await _event_bus.publish("bot_started", {
@@ -156,7 +158,7 @@ def create_app(
 
     app = FastAPI(
         title="GodzillaBot Dashboard",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
     )
 
@@ -173,6 +175,7 @@ def create_app(
     from dashboard.routers import (
         portfolio, trades, decisions, config,
         backtest, performance, market, status, logs, emergency,
+        learning, parameters, strategy_perf,
     )
     app.include_router(status.router, prefix="/api", tags=["status"])
     app.include_router(portfolio.router, prefix="/api", tags=["portfolio"])
@@ -184,6 +187,9 @@ def create_app(
     app.include_router(market.router, prefix="/api", tags=["market"])
     app.include_router(logs.router, prefix="/api", tags=["logs"])
     app.include_router(emergency.router, prefix="/api", tags=["emergency"])
+    app.include_router(learning.router, prefix="/api", tags=["learning"])
+    app.include_router(parameters.router, prefix="/api", tags=["parameters"])
+    app.include_router(strategy_perf.router, prefix="/api", tags=["strategy"])
 
     # WebSocket endpoint
     @app.websocket("/ws")
