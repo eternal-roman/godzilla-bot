@@ -171,10 +171,19 @@ def load_settings(config_path: str = "config.json") -> Settings:
             logger.error(f"Unexpected error loading config file {config_path}: {e}", exc_info=True)
 
     # -- Validate loaded settings --
+    # Track which values were clamped so callers can surface warnings
+    clamped: list[dict] = []
+
     def _clamp(val, lo, hi, name):
         if val is None:
             return lo
         if val < lo or val > hi:
+            clamped.append({
+                'field': name,
+                'original': val,
+                'clamped_to': max(lo, min(hi, val)),
+                'range': [lo, hi],
+            })
             logger.warning(f"Config '{name}' = {val} out of range [{lo}, {hi}], clamping")
             return max(lo, min(hi, val))
         return val
@@ -187,5 +196,8 @@ def load_settings(config_path: str = "config.json") -> Settings:
     settings.risk.max_open_positions = max(1, settings.risk.max_open_positions)
     settings.risk.stop_loss_atr_multiplier = _clamp(settings.risk.stop_loss_atr_multiplier, 0.5, 10.0, 'stop_loss_atr_multiplier')
     settings.trading.confidence_threshold = _clamp(settings.trading.confidence_threshold, 0.0, 1.0, 'confidence_threshold')
+
+    # Attach clamping warnings to settings for API consumers
+    settings._clamped_warnings = clamped  # type: ignore[attr-defined]
 
     return settings

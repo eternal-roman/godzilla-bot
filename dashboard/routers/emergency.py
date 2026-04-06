@@ -1,0 +1,92 @@
+"""Emergency stop endpoint — kill switch for the trading bot."""
+
+import logging
+from fastapi import APIRouter, Request, HTTPException
+from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+class EmergencyStopRequest(BaseModel):
+    close_positions: bool = False
+
+
+class EmergencyStopResponse(BaseModel):
+    status: str
+    message: str
+    positions_closed: int = 0
+
+
+@router.post("/emergency-stop", response_model=EmergencyStopResponse)
+async def emergency_stop(request: Request, body: EmergencyStopRequest):
+    """Immediately halt all trading. Optionally close all open positions.
+
+    This is the kill switch. Once triggered, the bot enters 'halted' state
+    and will not execute new trades until manually restarted.
+    """
+    orchestrator = getattr(request.app.state, 'orchestrator', None)
+    event_bus = getattr(request.app.state, 'event_bus', None)
+
+    if not orchestrator:
+        raise HTTPException(status_code=503, detail="Orchestrator not available")
+
+    monitor = orchestrator._monitor
+    positions_closed = 0
+
+    # Halt the position monitor (same as circuit breaker)
+    monitor._halted = True
+    orchestrator._running = False
+
+    logger.warning("[EMERGENCY STOP] Kill switch activated via dashboard")
+
+    if body.close_positions:
+        dry_run = orchestrator._settings.trading.mode == 'dry_run'
+        try:
+            open_positions = await orchestrator._position_repo.find_open_positions()
+            for pos in open_positions:
+                if dry_run:
+                    logger.info(
+                        f"[EMERGENCY STOP] Would close {pos.asset} "
+                        f"(dry run — no real order sent)"
+                    )
+                    positions_closed += 1
+                else:
+                    try:
+                        ticker = await orchestrator._exchange.get_ticker(f"{pos.asset}/USD")
+                        current_price = ticker.get('last', 0)
+                        if current_price > 0:
+                            await orchestrator._exchange.create_order(
+                                symbol=f"{pos.asset}/USD",
+                                order_type='market',
+                                side='sell',
+                                amount=float(pos.quantity.value),
+                            )
+                            positions_closed += 1
+                            logger.warning(
+                                f"[EMERGENCY STOP] Closed {pos.asset} at market"
+                            )
+                    except Exception as e:
+                        logger.error(
+                            f"[EMERGENCY STOP] Failed to close {pos.asset}: {e}"
+                        )
+        except Exception as e:
+            logger.error(f"[EMERGENCY STOP] Error fetching positions: {e}")
+
+    # Broadcast halt event
+    if event_bus:
+        await event_bus.publish("circuit_breaker", {
+            "reason": "manual_kill_switch",
+            "positions_closed": positions_closed,
+        })
+
+    msg = "Trading halted"
+    if body.close_positions:
+        msg += f", {positions_closed} position(s) closed"
+
+    return EmergencyStopResponse(
+        status="halted",
+        message=msg,
+        positions_closed=positions_closed,
+    )

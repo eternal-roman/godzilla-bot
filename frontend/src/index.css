@@ -154,6 +154,28 @@ body::after {
 .status-dot.connected { background: var(--profit); box-shadow: 0 0 6px var(--profit); }
 .status-dot.disconnected { background: var(--loss); }
 .status-divider { color: var(--border-bright); }
+.emergency-stop-btn {
+  margin-left: auto;
+  padding: 2px 12px;
+  background: var(--loss);
+  color: #fff;
+  border: 1px solid var(--loss);
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+  text-transform: uppercase;
+}
+.emergency-stop-btn:hover:not(:disabled) {
+  background: #ff2020;
+  box-shadow: 0 0 8px rgba(255, 32, 32, 0.5);
+}
+.emergency-stop-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 
 /* ---- Cards ---- */
 .card {
@@ -595,6 +617,25 @@ select.input {
 .config-editor:focus {
   border-color: var(--text-secondary);
   box-shadow: var(--glow);
+}
+.config-warnings {
+  background: rgba(255, 165, 0, 0.1);
+  border: 1px solid rgba(255, 165, 0, 0.3);
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #ffa500;
+  border-radius: 4px;
+}
+.config-warnings ul {
+  margin: 6px 0 0 0;
+  padding-left: 18px;
+}
+.config-warnings li {
+  margin-bottom: 4px;
+}
+.config-warnings code {
+  color: var(--text-primary);
 }
 
 /* ---- Scrollbar ---- */

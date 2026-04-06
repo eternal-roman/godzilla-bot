@@ -22,9 +22,12 @@ from typing import Dict, List, Optional, Any, Tuple
 
 import numpy as np
 
+from decimal import Decimal
+
 from services.technical_analysis import analyze_pair
 from services.strategy_engine import StrategyEngine
 from services.mean_reversion_strategy import MeanReversionStrategy
+from services.fee_calculator import calculate_fees
 from config import RiskConfig
 from constants import Colors
 
@@ -184,8 +187,11 @@ class Backtester:
                         exit_reason = 'MR_TARGET'
 
                 if exit_price is not None:
-                    pnl_usd = (exit_price - position['entry_price']) * position['qty']
-                    pnl_pct = (exit_price - position['entry_price']) / position['entry_price'] * 100
+                    trade_value = Decimal(str(position['entry_price'])) * Decimal(str(position['qty']))
+                    fees = calculate_fees(trade_value)
+                    fee_cost = float(fees.round_trip_fee_usd)
+                    pnl_usd = (exit_price - position['entry_price']) * position['qty'] - fee_cost
+                    pnl_pct = pnl_usd / (position['entry_price'] * position['qty']) * 100
                     capital += pnl_usd
 
                     trade = BacktestTrade(
@@ -251,13 +257,14 @@ class Backtester:
                         bb_pct_b=params.get('bb_pct_b', 0.5),
                         bb_middle=params.get('bb_middle') or current_price,
                         volume_ratio=params.get('volume_ratio', 1.0),
+                        _quiet=_quiet,
                     )
                     if signal.action == 'BUY' and atr_val > 0:
-                        sl_price = current_price * (1 - 0.02)  # 2% stop
-                        tp_price = params.get('bb_middle') or (current_price * 1.02)
+                        sl_distance = atr_val * stop_loss_atr_mult
+                        sl_price = current_price - sl_distance
+                        tp_price = params.get('bb_middle') or (current_price + sl_distance * take_profit_mult)
                         risk_budget = capital * risk_per_trade_pct * 0.5  # half size
-                        sl_dist = current_price - sl_price
-                        qty = risk_budget / sl_dist if sl_dist > 0 else 0
+                        qty = risk_budget / sl_distance if sl_distance > 0 else 0
 
                         # Cap position size to max 10% of capital.
                         # The 0.999 factor avoids float-precision edge cases.
@@ -277,33 +284,53 @@ class Backtester:
                             strategy_counts['mean_reversion'] = strategy_counts.get('mean_reversion', 0) + 1
 
                 elif strategy == 'grid_trading':
-                    # Simplified grid simulation: profit from grid spacing
-                    donchian = indicators.get('donchian_20', {})
-                    if donchian and atr_val > 0:
-                        spacing = atr_val * 0.5
-                        # Simulate one grid fill per bar if price moved > spacing
-                        if len(window) > 1:
-                            prev_close = window[-2][4]
-                            if abs(current_price - prev_close) >= spacing:
-                                grid_profit = (current_price - prev_close) * 0.3  # conservative grid capture (can be negative)
-                                grid_qty = (capital * 0.02) / current_price if current_price > 0 else 0
-                                pnl = grid_profit * grid_qty
-                                pre_trade_capital = capital
-                                capital += pnl
-                                trade = BacktestTrade(
-                                    entry_bar=i,
-                                    exit_bar=i,
-                                    entry_price=prev_close,
-                                    exit_price=current_price,
-                                    side='buy',
-                                    quantity=grid_qty,
-                                    strategy='grid_trading',
-                                    pnl_usd=pnl,
-                                    pnl_pct=(pnl / pre_trade_capital) * 100 if pre_trade_capital > 0 else 0,
-                                    reason='GRID_FILL',
-                                )
-                                trades.append(trade)
-                                strategy_counts['grid_trading'] = strategy_counts.get('grid_trading', 0) + 1
+                    # Grid simulation: buy-low/sell-high within ATR-spaced levels.
+                    # Only counts upward grid fills (buy filled below, sell above).
+                    donchian = indicators.get('donchian_20')
+                    if donchian and atr_val > 0 and len(window) >= 2:
+                        spacing = atr_val * stop_loss_atr_mult * 0.5
+                        prev_close = window[-2][4]
+                        price_move = current_price - prev_close
+
+                        # Only profit on upward moves (grid buys dips, sells rallies)
+                        if price_move >= spacing:
+                            grid_entry = prev_close
+                            grid_exit = current_price
+                            grid_profit_per_unit = grid_exit - grid_entry
+
+                            risk_budget = capital * risk_per_trade_pct
+                            grid_qty = risk_budget / grid_entry if grid_entry > 0 else 0
+
+                            # Cap grid position size to 5% of capital
+                            max_grid_value = capital * 0.05
+                            if grid_qty > 0 and grid_qty * grid_entry > max_grid_value:
+                                grid_qty = (max_grid_value / grid_entry) * 0.999
+
+                            if grid_qty > 0:
+                                grid_trade_value = Decimal(str(grid_entry * grid_qty))
+                                grid_fees = calculate_fees(grid_trade_value)
+                                fee_cost = float(grid_fees.round_trip_fee_usd)
+                                gross_pnl = grid_profit_per_unit * grid_qty
+                                net_pnl = gross_pnl - fee_cost
+
+                                # Only execute if profitable after fees
+                                if net_pnl > 0:
+                                    pre_trade_capital = capital
+                                    capital += net_pnl
+                                    trade = BacktestTrade(
+                                        entry_bar=i,
+                                        exit_bar=i,
+                                        entry_price=grid_entry,
+                                        exit_price=grid_exit,
+                                        side='buy',
+                                        quantity=grid_qty,
+                                        strategy='grid_trading',
+                                        pnl_usd=net_pnl,
+                                        pnl_pct=(net_pnl / pre_trade_capital) * 100 if pre_trade_capital > 0 else 0,
+                                        reason='GRID_FILL',
+                                    )
+                                    trades.append(trade)
+                                    strategy_counts['grid_trading'] = strategy_counts.get('grid_trading', 0) + 1
 
                 # cash_preservation: do nothing
 
@@ -317,8 +344,11 @@ class Backtester:
         # Close any remaining position at last bar's close
         if position is not None:
             last_price = ohlcv_data[-1][4]
-            pnl_usd = (last_price - position['entry_price']) * position['qty']
-            pnl_pct = (last_price - position['entry_price']) / position['entry_price'] * 100
+            end_trade_value = Decimal(str(position['entry_price'])) * Decimal(str(position['qty']))
+            end_fees = calculate_fees(end_trade_value)
+            end_fee_cost = float(end_fees.round_trip_fee_usd)
+            pnl_usd = (last_price - position['entry_price']) * position['qty'] - end_fee_cost
+            pnl_pct = pnl_usd / (position['entry_price'] * position['qty']) * 100
             capital += pnl_usd
             trades.append(BacktestTrade(
                 entry_bar=position['bar'],
@@ -333,7 +363,10 @@ class Backtester:
                 reason='END_OF_DATA',
             ))
 
-        return self._compute_results(pair, trades, equity_curve, strategy_counts, _quiet=_quiet)
+        # Derive bars-per-year from actual candle spacing for accurate Sharpe
+        periods_per_year = self._detect_periods_per_year(ohlcv_data)
+
+        return self._compute_results(pair, trades, equity_curve, strategy_counts, _quiet=_quiet, periods_per_year=periods_per_year)
 
     def _compute_results(
         self,
@@ -342,6 +375,7 @@ class Backtester:
         equity_curve: List[float],
         strategy_counts: Dict[str, int],
         _quiet: bool = False,
+        periods_per_year: float = 365 * 24,
     ) -> BacktestResult:
         """Compute aggregate performance metrics from trade list.
 
@@ -350,6 +384,7 @@ class Backtester:
             trades: List of completed backtested trades.
             equity_curve: List of equity values at each bar.
             strategy_counts: Map of strategy -> trade count.
+            periods_per_year: Number of bars per year for Sharpe annualization.
 
         Returns:
             BacktestResult with all metrics calculated.
@@ -376,8 +411,8 @@ class Backtester:
         # Max drawdown from equity curve
         max_dd = self._max_drawdown(equity_curve)
 
-        # Sharpe ratio (annualized, using daily returns approximation)
-        sharpe = self._sharpe_ratio(equity_curve)
+        # Sharpe ratio (annualized, timeframe derived from data)
+        sharpe = self._sharpe_ratio(equity_curve, periods_per_year=periods_per_year)
 
         final_capital = equity_curve[-1] if equity_curve else self._initial_capital
         total_pnl = final_capital - self._initial_capital
@@ -439,21 +474,50 @@ class Backtester:
         return max_dd
 
     @staticmethod
+    def _detect_periods_per_year(ohlcv_data: List[List[float]]) -> float:
+        """Detect candle timeframe from OHLCV timestamps and return bars per year.
+
+        Examines the median interval between consecutive candles to determine
+        the timeframe, then maps to the correct annualization factor.
+
+        Falls back to hourly (365*24 = 8760) if detection fails.
+        """
+        if len(ohlcv_data) < 3:
+            return 365.0 * 24
+
+        # Sample intervals from the first 20 candles (enough to detect)
+        sample = ohlcv_data[:min(20, len(ohlcv_data))]
+        intervals_ms = []
+        for j in range(1, len(sample)):
+            delta = sample[j][0] - sample[j - 1][0]
+            if delta > 0:
+                intervals_ms.append(delta)
+
+        if not intervals_ms:
+            return 365.0 * 24
+
+        median_ms = sorted(intervals_ms)[len(intervals_ms) // 2]
+        median_hours = median_ms / (1000 * 3600)
+
+        # Map to standard Kraken timeframes
+        # 1m=0.017h, 5m=0.083h, 15m=0.25h, 30m=0.5h, 1h=1, 4h=4, 1d=24, 1w=168
+        hours_per_year = 365.25 * 24
+        periods = hours_per_year / median_hours if median_hours > 0 else 365.0 * 24
+        return periods
+
+    @staticmethod
     def _sharpe_ratio(
         equity_curve: List[float],
         risk_free_rate: float = 0.05,
-        periods_per_year: float = 365 * 24,  # hourly bars -- assumes 1h candles
+        periods_per_year: float = 365 * 24,
     ) -> float:
         """Calculate annualized Sharpe ratio from equity curve.
-
-        Note: periods_per_year assumes hourly bars (365*24). If using a
-        different timeframe, pass the correct value or detect from candle
-        timestamps to avoid skewed annualization.
 
         Args:
             equity_curve: List of portfolio values over time.
             risk_free_rate: Annual risk-free rate (default 5%).
             periods_per_year: Number of bars per year for annualization.
+                Detected automatically from OHLCV timestamps in run().
 
         Returns:
             Annualized Sharpe ratio.
@@ -513,13 +577,18 @@ class Backtester:
 
         split_idx = int(len(ohlcv_data) * train_pct)
         train_data = ohlcv_data[:split_idx]
-        test_data = ohlcv_data[split_idx:]
 
-        if len(train_data) < self.MIN_LOOKBACK or len(test_data) < self.MIN_LOOKBACK:
+        # Include lookback overlap so the test set has enough history for
+        # indicator warm-up. Only bars after split_idx are "new" test bars.
+        test_start = max(0, split_idx - self.MIN_LOOKBACK)
+        test_data = ohlcv_data[test_start:]
+        actual_test_bars = len(ohlcv_data) - split_idx
+
+        if len(train_data) < self.MIN_LOOKBACK or actual_test_bars < 20:
             logger.warning(
                 f"{Colors.WARNING}[Backtest]{Colors.RESET} "
                 f"Insufficient data for walk-forward: "
-                f"train={len(train_data)}, test={len(test_data)}"
+                f"train={len(train_data)}, test={actual_test_bars} tradeable bars"
             )
             return {'best_params': None, 'train_result': None, 'test_result': None}
 
@@ -532,10 +601,12 @@ class Backtester:
         best_params = {}
         all_results = []
 
+        combo_count = len(risk_values) * len(sl_values) * len(tp_values)
         logger.info(
             f"{Colors.INFO}[Backtest]{Colors.RESET} "
-            f"Walk-forward: testing {len(risk_values) * len(sl_values) * len(tp_values)} "
-            f"parameter combinations on {len(train_data)} training bars..."
+            f"Walk-forward: testing {combo_count} "
+            f"parameter combinations on {len(train_data)} training bars "
+            f"({actual_test_bars} test bars)..."
         )
 
         for risk_pct in risk_values:

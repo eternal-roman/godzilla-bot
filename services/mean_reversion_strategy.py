@@ -57,6 +57,7 @@ class MeanReversionStrategy:
         volume_ratio: float,
         has_position: bool = False,
         entry_price: float = 0.0,
+        _quiet: bool = False,
     ) -> MeanReversionSignal:
         """Evaluate mean reversion entry/exit conditions.
 
@@ -115,10 +116,11 @@ class MeanReversionStrategy:
                     f"(${bb_middle:,.4f}) <= current price (${current_price:,.4f}), "
                     f"no upside to capture. Skipping."
                 )
-                logger.info(
-                    f"{Colors.WARNING}[MeanReversion]{Colors.RESET} "
-                    f"Skipping BUY: BB middle <= current price"
-                )
+                if not _quiet:
+                    logger.info(
+                        f"{Colors.WARNING}[MeanReversion]{Colors.RESET} "
+                        f"Skipping BUY: BB middle <= current price"
+                    )
                 return MeanReversionSignal(
                     action='HOLD',
                     confidence=0.0,
@@ -147,13 +149,14 @@ class MeanReversionStrategy:
                 f"Expected return to Bollinger middle: {expected_return:+.1f}%"
             )
 
-            logger.info(
-                f"{Colors.SUCCESS}[MeanReversion]{Colors.RESET} "
-                f"BUY signal @ ${current_price:,.4f} | "
-                f"RSI={rsi:.1f}, BB%B={bb_pct_b:.3f}, "
-                f"Vol={volume_ratio:.1f}x | "
-                f"TP: ${take_profit_price:,.4f} ({expected_return:+.1f}%)"
-            )
+            if not _quiet:
+                logger.info(
+                    f"{Colors.SUCCESS}[MeanReversion]{Colors.RESET} "
+                    f"BUY signal @ ${current_price:,.4f} | "
+                    f"RSI={rsi:.1f}, BB%B={bb_pct_b:.3f}, "
+                    f"Vol={volume_ratio:.1f}x | "
+                    f"TP: ${take_profit_price:,.4f} ({expected_return:+.1f}%)"
+                )
 
             return MeanReversionSignal(
                 action='BUY',

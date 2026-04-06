@@ -11,22 +11,25 @@ export function PositionsSummary() {
         <div className="card-dim">No open positions</div>
       ) : (
         <div className="positions-list">
-          {positions.map((p) => (
-            <div key={p.asset} className="position-row">
-              <div className="position-header">
-                <span className="text-primary">{p.asset}</span>
-                <span className={p.is_profitable ? 'text-profit' : 'text-loss'}>
-                  {formatPct(p.pnl_pct)}
-                </span>
+          {positions.map((p) => {
+            const hasCostBasis = p.total_invested_usd > 0;
+            return (
+              <div key={p.asset} className="position-row">
+                <div className="position-header">
+                  <span className="text-primary">{p.asset}</span>
+                  <span className={hasCostBasis ? (p.is_profitable ? 'text-profit' : 'text-loss') : 'card-dim'}>
+                    {hasCostBasis ? formatPct(p.pnl_pct) : 'N/A'}
+                  </span>
+                </div>
+                <div className="position-details">
+                  <span>
+                    {formatQty(p.quantity)} @ {formatCurrency(p.current_price, 4)}
+                  </span>
+                  <span>{formatCurrency(p.current_value_usd)}</span>
+                </div>
               </div>
-              <div className="position-details">
-                <span>{formatQty(p.quantity)} @ {formatCurrency(p.cost_basis_per_unit, 4)}</span>
-                <span className={p.is_profitable ? 'text-profit' : 'text-loss'}>
-                  {formatCurrency(p.pnl_usd)}
-                </span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "godzillabot"
-version = "0.2.1"
-description = "AI-Powered Cryptocurrency Trading Bot using xAI Grok"
+version = "0.2.2"
+description = "AI-Enhanced Cryptocurrency Trading Bot using xAI Grok"
 authors = [{name = "GodzillaBot Team", email = "dev@godzillabot.com"}]
 license = {text = "MIT"}
 readme = "README.md"

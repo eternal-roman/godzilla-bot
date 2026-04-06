@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-GodzillaBot v0.2.1 is an AI-powered cryptocurrency trading bot using xAI Grok for trading decisions on Kraken. Python 3.11+, async architecture, DDD layered design.
+GodzillaBot v0.2.2 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
 
 ## Repository Structure
 
@@ -216,10 +216,12 @@ All read via `os.getenv()` after `load_dotenv()`. Never hardcode keys.
 
 ## Web Dashboard
 
-- **Backend**: `dashboard/` package — FastAPI app with 9 REST endpoints + WebSocket
+- **Backend**: `dashboard/` package — FastAPI app with 10 REST endpoints + WebSocket
 - **Frontend**: `frontend/` — React 18 + TypeScript + Vite + Zustand + Recharts
 - **Pages**: Dashboard, Positions, Journal, Backtest, Config, Logs
-- **Real-time**: WebSocket pushes portfolio, prices, decisions, logs to browser
+- **Real-time**: WebSocket pushes portfolio, prices, decisions, logs to browser (all events include `ts` timestamp)
+- **Emergency Stop**: `POST /api/emergency-stop` endpoint + red STOP button in status bar. Halts trading, optionally liquidates positions at market. Two-stage confirmation dialog.
+- **Config Warnings**: PUT `/api/config` returns `warnings[]` listing any values clamped to safe ranges (field name, original value, applied value, valid range)
 - **Engine coupling**: orchestrator has optional `event_callback` parameter — headless mode unaffected
 - **Serving**: FastAPI serves React build as static files — single process, single port
 - **Dev mode**: `start_dev.bat` runs Vite hot-reload on :5173 proxying API to :8080
@@ -250,9 +252,37 @@ This project follows [Semantic Versioning](https://semver.org/). The current ver
 - **Minor** (0.X.0): New features, structural changes, significant test additions, breaking internal changes
 - **Major** (X.0.0): Reserved for production-ready releases or breaking external API changes
 
-## Known Audit Findings
+## Known Limitations & Audit Findings
 
-See AUDIT_REPORT.md for the full zero-skip audit (2026-04-04). Key findings (F-01 through F-27)
+### Functional Audit (2026-04-06, v0.2.2)
+
+A full functional and product audit identified and addressed these items:
+
+**Fixed in v0.2.2:**
+- Backtester P&L now deducts round-trip fees (was zero-fee, inflating results by 0.4-0.8%)
+- Backtester Sharpe ratio now auto-detects candle timeframe (was hardcoded to hourly)
+- Emergency stop (kill switch) added — `POST /api/emergency-stop` + dashboard button
+- Config validation now returns clamping warnings instead of silently adjusting values
+- Dashboard positions now show current market price and value (was showing $0 for positions without trade history)
+- Walk-forward test set includes lookback overlap for indicator warm-up (was testing only ~6 bars out of ~216)
+- Grid trading backtest uses optimization parameters and fee-viability filter (was hardcoded with arbitrary 0.3x capture)
+- Mean reversion backtest uses ATR-based stops from optimization grid (was hardcoded 2% stop)
+- Mean reversion logging suppressed during walk-forward optimization (`_quiet` flag)
+
+**Known limitations (by design or awaiting future work):**
+- **AI Role**: Strategy routing is 100% deterministic (regime-based). AI (Grok) generates signals for trend-following entries only (~30% of decisions). The system prompt is static. Learning data is informational context injection, not adaptive behavior.
+- **Agentic Tier**: Tier 1 (Scripted Automation). The bot reacts to signals but does not plan multi-step actions, adapt its own strategy, or reason about portfolio-level tradeoffs.
+- **Stop-Losses**: Application-level only (position_monitor polls every 60s). No exchange-side stop orders. Fast markets can gap through SL levels.
+- **Exchange Reconciliation**: No startup reconciliation with Kraken. Crash between order submission and DB write can leave orphaned exchange positions invisible to the bot.
+- **Non-Atomic Trade Path**: Order submission → trade record → position update → journal entry are separate DB writes, not wrapped in a single transaction.
+- **Backtest ≠ Live**: Backtester uses simplified strategy logic and does not exercise the AI path. Cannot evaluate AI decision quality on historical data.
+- **Dashboard**: No mobile-responsive CSS. Config page is JSON textarea (validated server-side). No config change audit log.
+- **No Slippage Protection**: Market order fallback executes at whatever price is available with no max-slippage parameter.
+- **Single Exchange**: Kraken only. No cross-exchange price comparison or arbitrage.
+
+### Prior Audits
+
+See AUDIT_REPORT.md for the full zero-skip code audit (2026-04-04). Key findings (F-01 through F-27)
 were fixed in PR #14. The audit report remains as reference documentation.
 
 A second audit (2026-04-06) identified and fixed (PR #17):

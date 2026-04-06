@@ -25,22 +25,25 @@ export function PositionsPage() {
               </tr>
             </thead>
             <tbody>
-              {positions.map((p) => (
-                <tr key={p.asset}>
-                  <td className="text-primary">{p.asset}</td>
-                  <td>{formatQty(p.quantity)}</td>
-                  <td>{formatCurrency(p.cost_basis_per_unit, 4)}</td>
-                  <td>{formatCurrency(p.current_price, 4)}</td>
-                  <td>{formatCurrency(p.current_value_usd)}</td>
-                  <td>{formatCurrency(p.total_invested_usd)}</td>
-                  <td className={p.is_profitable ? 'text-profit' : 'text-loss'}>
-                    {formatCurrency(p.pnl_usd)}
-                  </td>
-                  <td className={p.is_profitable ? 'text-profit' : 'text-loss'}>
-                    {formatPct(p.pnl_pct)}
-                  </td>
-                </tr>
-              ))}
+              {positions.map((p) => {
+                const hasCostBasis = p.total_invested_usd > 0;
+                return (
+                  <tr key={p.asset}>
+                    <td className="text-primary">{p.asset}</td>
+                    <td>{formatQty(p.quantity)}</td>
+                    <td>{hasCostBasis ? formatCurrency(p.cost_basis_per_unit, 4) : <span className="card-dim">Unknown</span>}</td>
+                    <td>{formatCurrency(p.current_price, 4)}</td>
+                    <td>{formatCurrency(p.current_value_usd)}</td>
+                    <td>{hasCostBasis ? formatCurrency(p.total_invested_usd) : <span className="card-dim">Unknown</span>}</td>
+                    <td className={hasCostBasis ? (p.is_profitable ? 'text-profit' : 'text-loss') : 'card-dim'}>
+                      {hasCostBasis ? formatCurrency(p.pnl_usd) : 'N/A'}
+                    </td>
+                    <td className={hasCostBasis ? (p.is_profitable ? 'text-profit' : 'text-loss') : 'card-dim'}>
+                      {hasCostBasis ? formatPct(p.pnl_pct) : 'N/A'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

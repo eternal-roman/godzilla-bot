@@ -104,8 +104,16 @@ class LogEntryResponse(BaseModel):
     ts: str
 
 
+class ConfigWarning(BaseModel):
+    field: str
+    original: float
+    clamped_to: float
+    range: List[float]
+
+
 class ConfigResponse(BaseModel):
     config: Dict[str, Any]
+    warnings: List[ConfigWarning] = []
 
 
 class BacktestRequest(BaseModel):
