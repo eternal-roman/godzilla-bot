@@ -274,11 +274,13 @@ class Database:
 
     async def fetchone(self, query: str, parameters: tuple = ()):
         cursor = await self.execute(query, parameters)
-        return await cursor.fetchone()
+        row = await cursor.fetchone()
+        return dict(row) if row else None
 
     async def fetchall(self, query: str, parameters: tuple = ()) -> list:
         cursor = await self.execute(query, parameters)
-        return await cursor.fetchall()
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
 
     async def commit(self) -> None:
         await self.connection.commit()
