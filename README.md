@@ -42,7 +42,7 @@ services/                      # Business logic
   technical_analysis.py        # RSI, MACD, ATR, Bollinger, EMA, Donchian, OBV
   risk_manager.py              # ATR position sizing, 10 risk gates, daily limits
   portfolio_tracker.py         # FIFO cost basis, P&L calculation
-  fee_calculator.py            # Kraken 9-tier fee structure (accurate, no inflation)
+  fee_calculator.py            # Kraken 12-tier fee structure (accurate, no inflation)
   market_data_service.py       # REST + WebSocket hybrid price fetching
   websocket_feed.py            # Kraken WebSocket v2 (real-time ticker + order book)
   position_monitor.py          # SL/TP checks, trailing stops, circuit breaker
@@ -129,7 +129,7 @@ All settings in `config.json`:
 
 ## Fee Structure
 
-Uses Kraken's actual 9-tier fee schedule with NO artificial inflation:
+Uses Kraken's actual 12-tier fee schedule with NO artificial inflation ([source](https://www.kraken.com/features/fee-schedule), verified 2026-04-06):
 
 | 30-day Volume | Maker | Taker | Round-trip |
 |--------------|-------|-------|------------|
@@ -142,7 +142,9 @@ Uses Kraken's actual 9-tier fee schedule with NO artificial inflation:
 | $1M - $2.5M | 0.06% | 0.16% | 0.22% |
 | $2.5M - $5M | 0.04% | 0.14% | 0.18% |
 | $5M - $10M | 0.02% | 0.12% | 0.14% |
-| $10M+ | 0.00% | 0.10% | 0.10% |
+| $10M - $100M | 0.00% | 0.10% | 0.10% |
+| $100M - $500M | 0.00% | 0.08% | 0.08% |
+| $500M+ | 0.00% | 0.05% | 0.05% |
 
 ## Position Sizing
 

@@ -104,16 +104,18 @@ class KrakenExchangeAdapter:
         if self._initialized:
             return
         try:
+            # Kraken REST rate limits (Pro tier): max counter 20, decays 1/sec.
+            # CCXT rateLimit is min ms between requests — 1000ms (1/sec) matches
+            # the Pro decay rate. We use 1500ms for safety margin.
+            # See: https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits
             self._exchange = ccxt.kraken({
                 'apiKey': self._api_key,
                 'secret': self._api_secret,
                 'enableRateLimit': True,
-                'rateLimit': 3000,
+                'rateLimit': 1500,
                 'options': {
                     'adjustForTimeDifference': True,
-                    'recvWindow': 10000,
                     'nonce': self._generate_nonce,
-                    'timeDifference': 0,
                 },
             })
             # Load markets (public endpoint -- always required)

@@ -87,11 +87,79 @@ Multi-timeframe support (e.g., 1h + 4h weighted aggregation).
 Both Donchian channels contribute weighted signals to the aggregation.
 All indicators (including ATR) return `IndicatorResult(name, value, signal, details)`. Extract the float via `.value`.
 
-## Fee Calculator
+## Kraken Exchange Integration
 
-Kraken Pro Spot 9-tier schedule. Tier 0: maker 0.25%, taker 0.40%.
-Never inflate fees. See fee_calculator.py for all tiers.
-Fee recording is single-leg: BUY trades store entry fee, SELL trades store exit fee (not round-trip).
+**Reference docs (always verify against these for changes):**
+- REST API: https://docs.kraken.com/api/docs/guides/spot-rest-auth
+- Rate limits: https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits
+- Fee schedule: https://www.kraken.com/features/fee-schedule
+- Minimum orders: https://support.kraken.com/hc/en-us/articles/205893708
+- WebSocket v2: https://docs.kraken.com/api/docs/websocket-v2/add_order
+
+### Authentication & Nonces
+- Nonce: unsigned 64-bit integer, **microsecond precision** (`time.time() * 1_000_000`)
+- Each nonce must be strictly greater than the previous one seen by the server for that API key
+- Kraken offers a configurable "nonce window" per API key in account settings — increase it if seeing `EAPI:Invalid nonce` errors
+- HMAC-SHA512 signature: `SHA256(nonce + POST data)` → prepend URI path → HMAC with base64-decoded secret
+- Auto-retry: up to 3 attempts with exponential backoff on nonce errors
+
+### REST Rate Limits (Pro tier)
+- **Max counter: 20** | **Decay: 1 per second**
+- Most calls: +1 to counter | Ledger/trade history: +2 to counter
+- AddOrder/CancelOrder use a separate matching engine limiter
+- CCXT `rateLimit: 1500` (1.5s between calls) provides safety margin
+- Error codes: `EAPI:Rate limit exceeded`, `EService:Throttled:[timestamp]`
+
+### Fee Schedule (12 tiers, verified 2026-04-06)
+| 30-Day Volume | Maker | Taker |
+|---|---|---|
+| $0+ | 0.25% | 0.40% |
+| $10K+ | 0.20% | 0.35% |
+| $50K+ | 0.14% | 0.24% |
+| $100K+ | 0.12% | 0.22% |
+| $250K+ | 0.10% | 0.20% |
+| $500K+ | 0.08% | 0.18% |
+| $1M+ | 0.06% | 0.16% |
+| $2.5M+ | 0.04% | 0.14% |
+| $5M+ | 0.02% | 0.12% |
+| $10M+ | 0.00% | 0.10% |
+| $100M+ | 0.00% | 0.08% |
+| $500M+ | 0.00% | 0.05% |
+
+Never inflate fees. See `fee_calculator.py` for implementation.
+Fee recording is single-leg: BUY stores entry fee, SELL stores exit fee (not round-trip).
+Round-trip at tier 0 (maker entry + taker exit): 0.65%.
+
+### OHLCV Data
+- Max per request: **720 candles**
+- Pagination via `since` parameter (unix timestamp ms)
+- Available timeframes: 1m, 5m, 15m, 30m, 1h, 4h, 1d, 1w
+- 1s courtesy sleep between paginated batches
+
+### WebSocket v2 (python-kraken-sdk)
+- Channels subscribed: `ticker` (bbo trigger), `book` (L2 depth)
+- Book depth options: 10, 25, 100, 500, 1000 (default: 25)
+- Reconnection: exponential backoff 5s→300s, max 50 attempts
+- Falls back to REST-only after exhausting reconnection attempts
+
+### Asset Naming
+- Kraken internal: XBT, XXBT, XETH, ZUSD, ZEUR
+- CCXT standard: BTC, ETH, USD, EUR (always use these)
+- Balance suffixes: `.staked` (S), `.margin` (M), `.funding` (F), `.bonus` (B)
+- Mapping handled in `exchange/kraken_adapter.py` `KrakenAssetMapper`
+
+### Minimum Order Sizes
+- BTC: 0.0001 | ETH: 0.01 | Fiat: 5 EUR/USD equivalent
+- Other assets: check Kraken support docs (changes without notice)
+- Code uses `min_trade_size_usd: 10` as a safe floor
+
+### API Key Environment Variables
+```
+KRAKEN_API_KEY=...       # Public API key
+KRAKEN_SECRET_KEY=...    # Private key (base64 encoded)
+XAI_API_KEY=...          # xAI Grok AI key
+```
+All read via `os.getenv()` after `load_dotenv()`. Never hardcode keys.
 
 ## Naming Conventions
 
