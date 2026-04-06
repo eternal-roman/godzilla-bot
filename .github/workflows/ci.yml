@@ -34,5 +34,11 @@ jobs:
         run: |
           python -c "from godzillabot.config import load_settings; print('config OK')"
           python -c "from godzillabot.core import Trade, Position, MarketData; print('core OK')"
-          python -c "from godzillabot.services.technical_analysis import TechnicalAnalysis; print('TA OK')"
-          python -c "from godzillabot.services.fee_calculator import FeeCalculator; print('fees OK')"
+          python -c "from godzillabot.services.technical_analysis import compute_rsi, compute_macd, compute_atr, analyze_pair; print('TA OK')"
+          python -c "from godzillabot.services.fee_calculator import calculate_fees, get_fee_rates; print('fees OK')"
+          python -c "from godzillabot.services.risk_manager import RiskManager; print('risk OK')"
+          python -c "from godzillabot.services.ai_decision_engine import AIDecisionEngine, MarketContext; print('AI OK')"
+          python -c "from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter, KrakenAssetMapper; print('exchange OK')"
+          python -c "from godzillabot.services.strategy_engine import StrategyEngine; print('strategy OK')"
+          python -c "from godzillabot.services.portfolio_tracker import PortfolioTracker; print('portfolio OK')"
+          python -c "from godzillabot.services.websocket_feed import KrakenWebSocketFeed; print('websocket OK')"
