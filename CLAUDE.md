@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-GodzillaBot v0.2.0 is an AI-powered cryptocurrency trading bot using xAI Grok for trading decisions on Kraken. Python 3.11+, async architecture, DDD layered design.
+GodzillaBot v0.2.1 is an AI-powered cryptocurrency trading bot using xAI Grok for trading decisions on Kraken. Python 3.11+, async architecture, DDD layered design.
 
 ## Repository Structure
 

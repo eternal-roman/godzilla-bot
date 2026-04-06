@@ -1,4 +1,4 @@
-"""GodzillaBot v0.2.0 - AI-Powered Cryptocurrency Trading Bot.
+"""GodzillaBot v0.2.1 - AI-Powered Cryptocurrency Trading Bot.
 
 Entry point:
   Dry run:       python main.py --dry-run
