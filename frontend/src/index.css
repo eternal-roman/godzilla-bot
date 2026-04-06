@@ -55,8 +55,8 @@ body::after {
 }
 
 .sidebar {
-  width: 200px;
-  min-width: 200px;
+  width: 240px;
+  min-width: 240px;
   background: var(--bg-card);
   border-right: 1px solid var(--border);
   display: flex;
@@ -318,9 +318,9 @@ body::after {
   position: relative;
 }
 .dino-art {
-  font-size: 10px;
-  line-height: 1.15;
-  letter-spacing: 0.5px;
+  font-size: 8px;
+  line-height: 1.1;
+  letter-spacing: 0.3px;
 }
 .dino-body {
   color: var(--text-primary);
