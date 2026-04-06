@@ -2,23 +2,22 @@
 
 ## Project Overview
 
-GodzillaBot v0.1.0 is an AI-powered cryptocurrency trading bot using xAI Grok for trading decisions on Kraken. Python 3.11+, async architecture, DDD layered design.
+GodzillaBot v0.2.0 is an AI-powered cryptocurrency trading bot using xAI Grok for trading decisions on Kraken. Python 3.11+, async architecture, DDD layered design.
 
 ## Repository Structure
 
 ```
-godzillabot/
-  core/           -- entities.py, value_objects.py, enums.py (domain layer, immutable VOs)
-  services/       -- 16 modules: AI, TA, risk, portfolio, fees, strategies, WebSocket, etc.
-  exchange/       -- kraken_adapter.py (CCXT-based, nonce management)
-  persistence/    -- database.py (SQLite/WAL), repositories.py (Trade, Position, MarketData)
-  bot/            -- orchestrator.py (dual-speed trading loop: 15min analysis + 60s monitoring)
-  ui/             -- console_app.py (initialization, banner, shutdown)
-  config.py       -- Settings dataclasses loaded from config.json
-  constants.py    -- ANSI color codes
-  logging_setup.py
-main.py           -- CLI entry point (--dry-run, --live, --backtest, --optimize)
-config.json       -- Single source of truth for all settings
+core/           -- entities.py, value_objects.py, enums.py (domain layer, immutable VOs)
+services/       -- 16 modules: AI, TA, risk, portfolio, fees, strategies, WebSocket, etc.
+exchange/       -- kraken_adapter.py (CCXT-based, nonce management)
+persistence/    -- database.py (SQLite/WAL), repositories.py (Trade, Position, MarketData)
+bot/            -- orchestrator.py (dual-speed trading loop: 15min analysis + 60s monitoring)
+ui/             -- console_app.py (initialization, banner, shutdown)
+config.py       -- Settings dataclasses loaded from config.json
+constants.py    -- ANSI color codes
+logging_setup.py
+main.py         -- CLI entry point (--dry-run, --live, --backtest, --optimize)
+config.json     -- Single source of truth for all settings
 ```
 
 ## Key Technical Decisions
@@ -121,6 +120,31 @@ Fee recording is single-leg: BUY trades store entry fee, SELL trades store exit 
 - UTF-8 auto-configured on Windows
 - Console avoids Unicode emoji (cp1252 encoding issues)
 - SQLite WAL mode for concurrent writes
+
+## Versioning & Changelog
+
+This project follows [Semantic Versioning](https://semver.org/). The current version must stay consistent across all files:
+
+**Version sources (update all together):**
+- `pyproject.toml` — `version = "X.Y.Z"` (canonical source)
+- `main.py` — docstring and argparse description
+- `ui/console_app.py` — banner and startup log message
+- `README.md` — title heading
+- `CLAUDE.md` — Project Overview line
+- `.cursorrules` — title and Architecture Overview line
+
+**CHANGELOG.md rules:**
+- Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+- Every release gets a dated `## [X.Y.Z] - YYYY-MM-DD` heading
+- Categorize entries under: Added, Fixed, Changed, Removed, Deprecated, Security
+- Use subcategories when helpful (e.g., "Added (Tests)", "Changed (Naming Standardization)")
+- Footer links: each version gets a compare link (`[X.Y.Z]: https://github.com/.../compare/vPREV...vX.Y.Z`)
+- No `[Unreleased]` section — changes go directly under the next version heading when released
+
+**When to bump versions:**
+- **Patch** (0.x.Y): Bug fixes, typo corrections, minor documentation updates
+- **Minor** (0.X.0): New features, structural changes, significant test additions, breaking internal changes
+- **Major** (X.0.0): Reserved for production-ready releases or breaking external API changes
 
 ## Known Audit Findings
 

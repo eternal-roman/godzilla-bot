@@ -19,7 +19,7 @@ import logging
 from dataclasses import dataclass
 from typing import Dict, Any, Optional
 
-from godzillabot.constants import Colors
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

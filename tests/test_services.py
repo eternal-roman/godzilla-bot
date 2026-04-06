@@ -6,21 +6,21 @@ import time
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from godzillabot.services.fee_calculator import (
+from services.fee_calculator import (
     calculate_fees, is_trade_viable, get_fee_rates, FeeRates,
 )
-from godzillabot.services.technical_analysis import (
+from services.technical_analysis import (
     compute_rsi, compute_macd, compute_atr, compute_donchian, analyze_pair,
     compute_ema_set, compute_bollinger_bands, compute_obv,
     compute_volume_analysis, compute_trend_strength,
     multi_timeframe_analysis, IndicatorResult,
 )
-from godzillabot.services.strategy_engine import StrategyEngine
-from godzillabot.services.mean_reversion_strategy import MeanReversionStrategy
-from godzillabot.services.grid_strategy import GridStrategy, GridState, GridLevel
-from godzillabot.services.risk_manager import RiskManager
-from godzillabot.services.ai_decision_engine import AIDecision, MarketContext
-from godzillabot.config import RiskConfig
+from services.strategy_engine import StrategyEngine
+from services.mean_reversion_strategy import MeanReversionStrategy
+from services.grid_strategy import GridStrategy, GridState, GridLevel
+from services.risk_manager import RiskManager
+from services.ai_decision_engine import AIDecision, MarketContext
+from config import RiskConfig
 
 
 # ── Fee Calculator ─────────────────────────────────────────────────────
@@ -262,7 +262,7 @@ class TestRiskManager:
 
     def test_gate_session_off_hours_blocks_low_confidence(self):
         """Gate 0: Off-hours session blocks BUYs with confidence < 80%."""
-        from godzillabot.services.technical_analysis import SessionContext
+        from services.technical_analysis import SessionContext
         from datetime import datetime, timezone
         d = self._make_decision(confidence=0.70)  # Below 80% threshold
         session = SessionContext(
@@ -277,7 +277,7 @@ class TestRiskManager:
 
     def test_gate_session_off_hours_allows_high_confidence(self):
         """Gate 0: Off-hours session allows BUYs with confidence >= 80%."""
-        from godzillabot.services.technical_analysis import SessionContext
+        from services.technical_analysis import SessionContext
         from datetime import datetime, timezone
         d = self._make_decision(confidence=0.85)
         session = SessionContext(
@@ -291,7 +291,7 @@ class TestRiskManager:
 
     def test_gate_weekend_blocks_low_confidence(self):
         """Gate 0: Weekend blocks BUYs with confidence < 80%."""
-        from godzillabot.services.technical_analysis import SessionContext
+        from services.technical_analysis import SessionContext
         from datetime import datetime, timezone
         d = self._make_decision(confidence=0.70)
         session = SessionContext(
@@ -711,7 +711,7 @@ class TestMultiTimeframe:
             'indicators': {}, 'volatility_pct': 2.0,
         }
 
-    @patch('godzillabot.services.technical_analysis.analyze_pair')
+    @patch('services.technical_analysis.analyze_pair')
     def test_aligned_timeframes_boost_confidence(self, mock_analyze):
         """Both 4h and 1h bullish -> aligned, confidence = (0.8*0.6+0.7*0.4)*1.15 = 0.874."""
         mock_analyze.side_effect = [
@@ -723,7 +723,7 @@ class TestMultiTimeframe:
         assert result['timeframes_aligned'] is True
         assert result['confidence'] == pytest.approx(0.874, abs=0.001)
 
-    @patch('godzillabot.services.technical_analysis.analyze_pair')
+    @patch('services.technical_analysis.analyze_pair')
     def test_disagreeing_timeframes_neutral(self, mock_analyze):
         """4h bullish + 1h bearish -> neutral, confidence = 0.3."""
         mock_analyze.side_effect = [
@@ -734,7 +734,7 @@ class TestMultiTimeframe:
         assert result['signal'] == 'neutral'
         assert result['confidence'] == pytest.approx(0.3, abs=0.001)
 
-    @patch('godzillabot.services.technical_analysis.analyze_pair')
+    @patch('services.technical_analysis.analyze_pair')
     def test_direction_only_reduced_confidence(self, mock_analyze):
         """4h bullish + 1h neutral -> bullish at 0.8 * 0.7 = 0.56."""
         mock_analyze.side_effect = [

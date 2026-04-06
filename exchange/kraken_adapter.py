@@ -12,8 +12,8 @@ from contextlib import asynccontextmanager
 
 import ccxt.async_support as ccxt
 
-from godzillabot.core.value_objects import TradingPair, Price, Quantity
-from godzillabot.core.entities import MarketData
+from core.value_objects import TradingPair, Price, Quantity
+from core.entities import MarketData
 
 logger = logging.getLogger(__name__)
 

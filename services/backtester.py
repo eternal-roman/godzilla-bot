@@ -22,11 +22,11 @@ from typing import Dict, List, Optional, Any, Tuple
 
 import numpy as np
 
-from godzillabot.services.technical_analysis import analyze_pair
-from godzillabot.services.strategy_engine import StrategyEngine
-from godzillabot.services.mean_reversion_strategy import MeanReversionStrategy
-from godzillabot.config import RiskConfig
-from godzillabot.constants import Colors
+from services.technical_analysis import analyze_pair
+from services.strategy_engine import StrategyEngine
+from services.mean_reversion_strategy import MeanReversionStrategy
+from config import RiskConfig
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

@@ -3,9 +3,9 @@
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
-from godzillabot.core.value_objects import TradingPair, Price, Quantity, TradeId, Money
-from godzillabot.core.entities import Trade, Position, MarketData
-from godzillabot.core.enums import TradeSide, TradeStatus, OrderType
+from core.value_objects import TradingPair, Price, Quantity, TradeId, Money
+from core.entities import Trade, Position, MarketData
+from core.enums import TradeSide, TradeStatus, OrderType
 from .database import Database
 
 logger = logging.getLogger(__name__)

@@ -12,32 +12,32 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from decimal import Decimal
 
-from godzillabot.config import Settings
-from godzillabot.core.value_objects import TradingPair, Price, Quantity
-from godzillabot.core.entities import Trade, Position
-from godzillabot.core.enums import OrderType
-from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
-from godzillabot.persistence.repositories import (
+from config import Settings
+from core.value_objects import TradingPair, Price, Quantity
+from core.entities import Trade, Position
+from core.enums import OrderType
+from exchange.kraken_adapter import KrakenExchangeAdapter
+from persistence.repositories import (
     TradeRepository, PositionRepository, MarketDataRepository,
 )
-from godzillabot.persistence.database import Database
-from godzillabot.services.market_data_service import MarketDataService
-from godzillabot.services.websocket_feed import KrakenWebSocketFeed
-from godzillabot.services.technical_analysis import (
+from persistence.database import Database
+from services.market_data_service import MarketDataService
+from services.websocket_feed import KrakenWebSocketFeed
+from services.technical_analysis import (
     analyze_pair, multi_timeframe_analysis, compute_session_context,
 )
-from godzillabot.services.ai_decision_engine import AIDecisionEngine, MarketContext
-from godzillabot.services.risk_manager import RiskManager
-from godzillabot.services.portfolio_tracker import PortfolioTracker
-from godzillabot.services.fee_calculator import calculate_fees
-from godzillabot.services.trade_journal import TradeJournal
-from godzillabot.services.position_monitor import PositionMonitor
-from godzillabot.services.pair_scanner import PairScanner
-from godzillabot.services.strategy_engine import StrategyEngine
-from godzillabot.services.grid_strategy import GridStrategy
-from godzillabot.services.mean_reversion_strategy import MeanReversionStrategy
-from godzillabot.services.sentiment_service import SentimentService
-from godzillabot.constants import Colors
+from services.ai_decision_engine import AIDecisionEngine, MarketContext
+from services.risk_manager import RiskManager
+from services.portfolio_tracker import PortfolioTracker
+from services.fee_calculator import calculate_fees
+from services.trade_journal import TradeJournal
+from services.position_monitor import PositionMonitor
+from services.pair_scanner import PairScanner
+from services.strategy_engine import StrategyEngine
+from services.grid_strategy import GridStrategy
+from services.mean_reversion_strategy import MeanReversionStrategy
+from services.sentiment_service import SentimentService
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 
@@ -591,7 +591,7 @@ class TradingOrchestrator:
                     portfolio_value_usd=portfolio.total_value_usd,
                 )
                 if signal.action == 'BUY' and not has_mr_position:
-                    from godzillabot.services.ai_decision_engine import AIDecision
+                    from services.ai_decision_engine import AIDecision
                     decision = AIDecision(
                         action='BUY',
                         confidence=signal.confidence,
@@ -602,7 +602,7 @@ class TradingOrchestrator:
                         suggested_size_pct=signal.position_size_multiplier * 0.10,
                     )
                 elif signal.action == 'SELL' and has_mr_position:
-                    from godzillabot.services.ai_decision_engine import AIDecision
+                    from services.ai_decision_engine import AIDecision
                     decision = AIDecision(
                         action='SELL',
                         confidence=signal.confidence,

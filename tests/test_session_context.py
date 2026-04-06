@@ -5,7 +5,7 @@ overlaps, phases, and volatility biases across the full 24h cycle.
 """
 
 from datetime import datetime, timezone
-from godzillabot.services.technical_analysis import compute_session_context
+from services.technical_analysis import compute_session_context
 
 
 def test_all_sessions():

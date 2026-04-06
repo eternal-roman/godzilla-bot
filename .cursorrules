@@ -1,22 +1,21 @@
-# GodzillaBot v0.1.0 Cursor Rules
+# GodzillaBot v0.2.0 Cursor Rules
 
 ## Architecture Overview
 
-GodzillaBot v0.1.0 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
+GodzillaBot v0.2.0 is an AI-powered crypto trading bot using xAI Grok for trading decisions on the Kraken exchange.
 
 **File structure:**
 ```
-godzillabot/
-  core/          -- entities.py, value_objects.py, enums.py (domain layer)
-  services/      -- 16 modules: ai_decision_engine, technical_analysis, risk_manager,
-                    portfolio_tracker, fee_calculator, market_data_service, websocket_feed,
-                    position_monitor, trade_journal, sentiment_service, backtester,
-                    pair_scanner, strategy_engine, grid_strategy, mean_reversion_strategy
-  exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
-  persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
-  bot/           -- orchestrator.py (dual-speed trading loop)
-  ui/            -- console_app.py (initialization and display)
-  config.py, constants.py, logging_setup.py
+core/          -- entities.py, value_objects.py, enums.py (domain layer)
+services/      -- 16 modules: ai_decision_engine, technical_analysis, risk_manager,
+                  portfolio_tracker, fee_calculator, market_data_service, websocket_feed,
+                  position_monitor, trade_journal, sentiment_service, backtester,
+                  pair_scanner, strategy_engine, grid_strategy, mean_reversion_strategy
+exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
+persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
+bot/           -- orchestrator.py (dual-speed trading loop)
+ui/            -- console_app.py (initialization and display)
+config.py, constants.py, logging_setup.py
 main.py, config.json
 ```
 
@@ -72,7 +71,7 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 ## Fee Calculator
 
 **CRITICAL**: Use actual Kraken fee rates with NO artificial inflation.
-- The old 2x fee_weighting bug has been fixed in v0.1.0
+- The old 2x fee_weighting bug has been fixed
 - Tier 0 rates (< $10K 30-day volume): maker 0.25%, taker 0.40%
 - Round-trip taker fees at tier 0: 0.80% (0.40% entry + 0.40% exit)
 - See fee_calculator.py KRAKEN_FEE_TIERS for all 10 tiers
@@ -108,6 +107,14 @@ UNREALIZED P&L: $-266.62 !! AT LOSS
 - Asset mapping: XBT->BTC, XXBT->BTC, ZUSD->USD, etc.
 - Nonce management with retry logic for API conflicts
 - Balance includes all suffixes: F (flex), M, B, S (staked)
+
+## Versioning & Changelog
+
+- Follows [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/)
+- Version must be consistent across: `pyproject.toml` (canonical), `main.py`, `ui/console_app.py`, `README.md`, `CLAUDE.md`, `.cursorrules`
+- CHANGELOG.md entries go under a dated version heading (`## [X.Y.Z] - YYYY-MM-DD`), categorized as: Added, Fixed, Changed, Removed, Deprecated, Security
+- No `[Unreleased]` section — commit changes directly under the version heading being released
+- Bump patch for bug fixes, minor for features/structural changes, major for production-ready or breaking changes
 
 ## Logging Standards
 

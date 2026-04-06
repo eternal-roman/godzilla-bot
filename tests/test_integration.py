@@ -8,16 +8,16 @@ from decimal import Decimal
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from godzillabot.persistence.database import Database
-from godzillabot.persistence.repositories import (
+from persistence.database import Database
+from persistence.repositories import (
     TradeRepository, PositionRepository, MarketDataRepository,
 )
-from godzillabot.core.value_objects import Price, Quantity, TradingPair, TradeId
-from godzillabot.core.entities import Trade, Position, MarketData
-from godzillabot.core.enums import TradeSide, TradeStatus, OrderType
-from godzillabot.services.portfolio_tracker import PortfolioTracker
-from godzillabot.services.ai_decision_engine import AIDecision, MarketContext, AIDecisionEngine
-from godzillabot.config import AIConfig
+from core.value_objects import Price, Quantity, TradingPair, TradeId
+from core.entities import Trade, Position, MarketData
+from core.enums import TradeSide, TradeStatus, OrderType
+from services.portfolio_tracker import PortfolioTracker
+from services.ai_decision_engine import AIDecision, MarketContext, AIDecisionEngine
+from config import AIConfig
 
 
 # ── Database Fixtures ─────────────────────────────────────────────────
@@ -342,7 +342,7 @@ class TestAIDecisionEngine:
         config = AIConfig()
         engine = AIDecisionEngine(config)
 
-        from godzillabot.services.technical_analysis import compute_rsi
+        from services.technical_analysis import compute_rsi
         rsi = compute_rsi([100 + i * 0.3 for i in range(30)])
 
         context = MarketContext(
@@ -363,8 +363,8 @@ class TestAIDecisionEngine:
 @pytest.mark.asyncio
 async def test_dry_run_cycle(db, trade_repo, position_repo, market_repo):
     """Simulate a complete dry-run trading cycle."""
-    from godzillabot.config import Settings
-    from godzillabot.bot.orchestrator import TradingOrchestrator
+    from config import Settings
+    from bot.orchestrator import TradingOrchestrator
 
     settings = Settings()
     settings.trading.mode = 'dry_run'
@@ -396,7 +396,7 @@ async def test_dry_run_cycle(db, trade_repo, position_repo, market_repo):
         pair='ADA/USD', suggested_size_pct=0,
     ))
 
-    from godzillabot.services.risk_manager import RiskManager
+    from services.risk_manager import RiskManager
     risk_mgr = RiskManager(settings.risk)
 
     orchestrator = TradingOrchestrator(
@@ -419,7 +419,7 @@ async def test_dry_run_cycle(db, trade_repo, position_repo, market_repo):
 @pytest.mark.asyncio
 async def test_journal_formulas_with_known_data(db):
     """Verify expectancy, profit factor, Sharpe, and max drawdown formulas."""
-    from godzillabot.services.trade_journal import TradeJournal
+    from services.trade_journal import TradeJournal
     import math
 
     journal = TradeJournal(db)
@@ -585,8 +585,8 @@ async def test_pnl_consistency_after_partial_sell(trade_repo, position_repo):
 @pytest.mark.asyncio
 async def test_position_monitor_stop_loss(db, trade_repo, position_repo):
     """Position monitor correctly triggers stop loss exit."""
-    from godzillabot.services.position_monitor import PositionMonitor
-    from godzillabot.config import RiskConfig, TradingConfig
+    from services.position_monitor import PositionMonitor
+    from config import RiskConfig, TradingConfig
 
     # Create position with stop loss at $0.55 (entry @ $0.65)
     pos = Position(
@@ -635,8 +635,8 @@ async def test_position_monitor_stop_loss(db, trade_repo, position_repo):
 @pytest.mark.asyncio
 async def test_position_monitor_take_profit(db, trade_repo, position_repo):
     """Position monitor correctly triggers take profit exit."""
-    from godzillabot.services.position_monitor import PositionMonitor
-    from godzillabot.config import RiskConfig, TradingConfig
+    from services.position_monitor import PositionMonitor
+    from config import RiskConfig, TradingConfig
 
     # Create position with take profit at $0.85 (entry @ $0.65)
     pos = Position(
@@ -681,8 +681,8 @@ async def test_position_monitor_take_profit(db, trade_repo, position_repo):
 @pytest.mark.asyncio
 async def test_position_monitor_dry_run_no_execution(db, trade_repo, position_repo):
     """In dry-run mode, monitor detects triggers but does NOT execute."""
-    from godzillabot.services.position_monitor import PositionMonitor
-    from godzillabot.config import RiskConfig, TradingConfig
+    from services.position_monitor import PositionMonitor
+    from config import RiskConfig, TradingConfig
 
     pos = Position(
         asset='SOL', quantity=Quantity(100), entry_price=Price(20.0),

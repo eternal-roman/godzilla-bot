@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
-from godzillabot.persistence.database import Database
-from godzillabot.constants import Colors
+from persistence.database import Database
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

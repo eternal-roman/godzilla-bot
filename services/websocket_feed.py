@@ -10,7 +10,7 @@ import asyncio
 import logging
 from typing import Callable, Dict, List, Optional, Any, Awaitable
 
-from godzillabot.constants import Colors
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

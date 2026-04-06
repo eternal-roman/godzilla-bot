@@ -1,4 +1,4 @@
-"""GodzillaBot v0.1.0 - AI-Powered Cryptocurrency Trading Bot.
+"""GodzillaBot v0.2.0 - AI-Powered Cryptocurrency Trading Bot.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -18,7 +18,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v0.1.0 - AI-Powered Cryptocurrency Trading Bot',
+        description='GodzillaBot v0.2.0 - AI-Powered Cryptocurrency Trading Bot',
     )
     parser.add_argument(
         '--backtest', action='store_true',
@@ -64,12 +64,12 @@ async def run_backtest(args: argparse.Namespace) -> None:
     from dotenv import load_dotenv
     load_dotenv()
 
-    from godzillabot.logging_setup import setup_logging
+    from logging_setup import setup_logging
     setup_logging()
 
-    from godzillabot.config import load_settings
-    from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
-    from godzillabot.services.backtester import Backtester
+    from config import load_settings
+    from exchange.kraken_adapter import KrakenExchangeAdapter
+    from services.backtester import Backtester
 
     settings = load_settings()
 
@@ -154,7 +154,7 @@ def main():
         return
 
     # Live trading mode
-    from godzillabot.ui.console_app import ConsoleApplication
+    from ui.console_app import ConsoleApplication
 
     # Determine mode override from CLI flags
     mode_override = None

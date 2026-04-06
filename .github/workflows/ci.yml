@@ -32,13 +32,62 @@ jobs:
 
       - name: Verify imports
         run: |
-          python -c "from godzillabot.config import load_settings; print('config OK')"
-          python -c "from godzillabot.core import Trade, Position, MarketData; print('core OK')"
-          python -c "from godzillabot.services.technical_analysis import compute_rsi, compute_macd, compute_atr, analyze_pair; print('TA OK')"
-          python -c "from godzillabot.services.fee_calculator import calculate_fees, get_fee_rates; print('fees OK')"
-          python -c "from godzillabot.services.risk_manager import RiskManager; print('risk OK')"
-          python -c "from godzillabot.services.ai_decision_engine import AIDecisionEngine, MarketContext; print('AI OK')"
-          python -c "from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter, KrakenAssetMapper; print('exchange OK')"
-          python -c "from godzillabot.services.strategy_engine import StrategyEngine; print('strategy OK')"
-          python -c "from godzillabot.services.portfolio_tracker import PortfolioTracker; print('portfolio OK')"
-          python -c "from godzillabot.services.websocket_feed import KrakenWebSocketFeed; print('websocket OK')"
+          python -c "from config import load_settings; print('config OK')"
+          python -c "from core import Trade, Position, MarketData; print('core OK')"
+          python -c "from core.value_objects import Price, Quantity, TradingPair; print('core.value_objects OK')"
+          python -c "from core.enums import TradeSide, TradeStatus, OrderType; print('core.enums OK')"
+          python -c "from services.technical_analysis import compute_rsi, compute_macd, compute_atr, analyze_pair; print('TA OK')"
+          python -c "from services.fee_calculator import calculate_fees, get_fee_rates; print('fees OK')"
+          python -c "from services.risk_manager import RiskManager; print('risk OK')"
+          python -c "from services.ai_decision_engine import AIDecisionEngine, MarketContext; print('AI OK')"
+          python -c "from services.grid_strategy import GridStrategy; print('grid OK')"
+          python -c "from services.mean_reversion_strategy import MeanReversionStrategy; print('MR OK')"
+          python -c "from services.backtester import Backtester; print('backtester OK')"
+          python -c "from services.pair_scanner import PairScanner; print('scanner OK')"
+          python -c "from services.position_monitor import PositionMonitor; print('monitor OK')"
+          python -c "from services.trade_journal import TradeJournal; print('journal OK')"
+          python -c "from services.sentiment_service import SentimentService; print('sentiment OK')"
+          python -c "from services.market_data_service import MarketDataService; print('market_data OK')"
+          python -c "from exchange.kraken_adapter import KrakenExchangeAdapter, KrakenAssetMapper; print('exchange OK')"
+          python -c "from services.strategy_engine import StrategyEngine; print('strategy OK')"
+          python -c "from services.portfolio_tracker import PortfolioTracker; print('portfolio OK')"
+          python -c "from services.websocket_feed import KrakenWebSocketFeed; print('websocket OK')"
+          python -c "from persistence.database import Database; print('database OK')"
+          python -c "from persistence.repositories import TradeRepository, PositionRepository, MarketDataRepository; print('repos OK')"
+          python -c "from bot.orchestrator import TradingOrchestrator; print('orchestrator OK')"
+          python -c "from ui.console_app import ConsoleApplication; print('ui OK')"
+          python -c "from constants import Colors; print('constants OK')"
+          python -c "from logging_setup import setup_logging; print('logging OK')"
+
+      - name: Verify old package not importable
+        run: |
+          python -c "
+          try:
+              import godzillabot
+              raise AssertionError('godzillabot package should not exist')
+          except ImportError:
+              print('confirmed: godzillabot package removed')
+          "
+
+      - name: Verify version consistency
+        run: |
+          python -c "
+          import re, sys
+          # Read version from pyproject.toml (canonical source)
+          with open('pyproject.toml') as f:
+              match = re.search(r'version\s*=\s*\"(.+?)\"', f.read())
+              version = match.group(1)
+          # Check main.py
+          with open('main.py') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'main.py missing v{version}'
+          # Check ui/console_app.py
+          with open('ui/console_app.py') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'ui/console_app.py missing v{version}'
+          # Check README.md
+          with open('README.md') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'README.md missing v{version}'
+          print(f'version v{version} consistent across all files')
+          "

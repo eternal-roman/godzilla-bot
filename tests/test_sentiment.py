@@ -2,7 +2,7 @@
 
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
-from godzillabot.services.sentiment_service import SentimentService
+from services.sentiment_service import SentimentService
 
 
 class TestClassify:

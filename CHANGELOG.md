@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-04-06
 
 ### Added
 
@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - market_data_service: dead `set_ws_feed()` method (zero callers, WS feed always injected via constructor)
 - websocket_feed: dead `register_callback()` method (zero callers, callback list always empty)
 - position_monitor: dead `reset_circuit_breaker()` method (zero callers, circuit breaker halt is intentionally permanent and requires restart)
+- godzillabot/__init__.py: removed (version already in pyproject.toml)
 
 ### Changed (Naming Standardization)
 
@@ -47,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Flattened `godzillabot/` package into project root (bot/, core/, exchange/, persistence/, services/, ui/, config.py, constants.py, logging_setup.py now at top level)
+- All imports updated from `from godzillabot.X` to `from X`
 - README.md: corrected test count (233), fixed config key names, added missing services to architecture
 - .gitignore: replaced GitHub template boilerplate with focused project-specific patterns
 - pyproject.toml: removed unused dev dependencies (factory-boy, hypothesis, pytest-benchmark, pre-commit), removed unused pytest markers (e2e, performance, security)
@@ -92,5 +95,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
-[unreleased]: https://github.com/eternal-roman/GodzillaBot/compare/v0.1.0...HEAD
+[0.2.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/eternal-roman/GodzillaBot/releases/tag/v0.1.0

@@ -8,8 +8,8 @@ import logging
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from godzillabot.core.entities import Position
-from godzillabot.persistence.repositories import TradeRepository, PositionRepository
+from core.entities import Position
+from persistence.repositories import TradeRepository, PositionRepository
 logger = logging.getLogger(__name__)
 
 

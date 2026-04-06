@@ -18,12 +18,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any, Set
 
-from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
-from godzillabot.core.value_objects import TradingPair
-from godzillabot.services.technical_analysis import (
+from exchange.kraken_adapter import KrakenExchangeAdapter
+from core.value_objects import TradingPair
+from services.technical_analysis import (
     compute_rsi, compute_macd, compute_atr, compute_volume_analysis,
 )
-from godzillabot.constants import Colors
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

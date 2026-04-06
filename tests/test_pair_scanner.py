@@ -2,10 +2,10 @@
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from godzillabot.services.pair_scanner import (
+from services.pair_scanner import (
     PairScanner, PairOpportunity, EXCLUDED_BASES, VALID_QUOTES,
 )
-from godzillabot.services.technical_analysis import IndicatorResult
+from services.technical_analysis import IndicatorResult
 
 
 # ── Excluded Bases & Valid Quotes ────────────────────────────────────

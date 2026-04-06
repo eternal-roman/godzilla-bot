@@ -17,7 +17,7 @@ from typing import Dict, Any, Optional
 
 import aiohttp
 
-from godzillabot.constants import Colors
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

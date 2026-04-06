@@ -1,4 +1,4 @@
-# GodzillaBot v0.1.0 - AI-Powered Cryptocurrency Trading Bot
+# GodzillaBot v0.2.0 - AI-Powered Cryptocurrency Trading Bot
 
 AI-driven cryptocurrency trading bot using **xAI Grok** for intelligent trading decisions on the **Kraken** exchange.
 
@@ -32,45 +32,44 @@ Fetch Market Data --> Technical Analysis --> AI Decision (Grok) --> Risk Gate --
 ## Architecture
 
 ```
-godzillabot/
-  core/                          # Domain layer
-    entities.py                  # Trade, Position, MarketData
-    value_objects.py             # Price, Quantity, Money, TradingPair
-    enums.py                     # OrderSide, TradeSide, TradeStatus, etc.
+core/                          # Domain layer
+  entities.py                  # Trade, Position, MarketData
+  value_objects.py             # Price, Quantity, Money, TradingPair
+  enums.py                     # OrderSide, TradeSide, TradeStatus, etc.
 
-  services/                      # Business logic
-    ai_decision_engine.py        # xAI Grok integration (single-agent + multi-agent debate)
-    technical_analysis.py        # RSI, MACD, ATR, Bollinger, EMA, Donchian, OBV
-    risk_manager.py              # ATR position sizing, 10 risk gates, daily limits
-    portfolio_tracker.py         # FIFO cost basis, P&L calculation
-    fee_calculator.py            # Kraken 9-tier fee structure (accurate, no inflation)
-    market_data_service.py       # REST + WebSocket hybrid price fetching
-    websocket_feed.py            # Kraken WebSocket v2 (real-time ticker + order book)
-    position_monitor.py          # SL/TP checks, trailing stops, circuit breaker
-    trade_journal.py             # AI decision recording + performance learning
-    sentiment_service.py         # Fear & Greed Index (contrarian signals)
-    backtester.py                # Walk-forward optimization, performance metrics
-    pair_scanner.py              # Dynamic USD pair discovery + ranking
-    strategy_engine.py           # Market regime detection, strategy routing
-    grid_strategy.py             # Adaptive grid trading for ranging markets
-    mean_reversion_strategy.py   # Oversold bounce scalping (RSI + Bollinger)
+services/                      # Business logic
+  ai_decision_engine.py        # xAI Grok integration (single-agent + multi-agent debate)
+  technical_analysis.py        # RSI, MACD, ATR, Bollinger, EMA, Donchian, OBV
+  risk_manager.py              # ATR position sizing, 10 risk gates, daily limits
+  portfolio_tracker.py         # FIFO cost basis, P&L calculation
+  fee_calculator.py            # Kraken 9-tier fee structure (accurate, no inflation)
+  market_data_service.py       # REST + WebSocket hybrid price fetching
+  websocket_feed.py            # Kraken WebSocket v2 (real-time ticker + order book)
+  position_monitor.py          # SL/TP checks, trailing stops, circuit breaker
+  trade_journal.py             # AI decision recording + performance learning
+  sentiment_service.py         # Fear & Greed Index (contrarian signals)
+  backtester.py                # Walk-forward optimization, performance metrics
+  pair_scanner.py              # Dynamic USD pair discovery + ranking
+  strategy_engine.py           # Market regime detection, strategy routing
+  grid_strategy.py             # Adaptive grid trading for ranging markets
+  mean_reversion_strategy.py   # Oversold bounce scalping (RSI + Bollinger)
 
-  exchange/                      # External integrations
-    kraken_adapter.py            # CCXT-based Kraken API with nonce management
+exchange/                      # External integrations
+  kraken_adapter.py            # CCXT-based Kraken API with nonce management
 
-  persistence/                   # Data storage
-    database.py                  # SQLite with WAL mode, auto-reconnect
-    repositories.py              # Trade, Position, MarketData repos
+persistence/                   # Data storage
+  database.py                  # SQLite with WAL mode, auto-reconnect
+  repositories.py              # Trade, Position, MarketData repos
 
-  bot/                           # Orchestration
-    orchestrator.py              # Dual-speed trading loop (analysis + monitoring)
+bot/                           # Orchestration
+  orchestrator.py              # Dual-speed trading loop (analysis + monitoring)
 
-  ui/                            # Presentation
-    console_app.py               # App initialization, banner, shutdown
+ui/                            # Presentation
+  console_app.py               # App initialization, banner, shutdown
 
-  config.py                      # Settings from config.json + env vars
-  constants.py                   # Colors, display constants
-  logging_setup.py               # Logging configuration
+config.py                      # Settings from config.json + env vars
+constants.py                   # Colors, display constants
+logging_setup.py               # Logging configuration
 
 main.py                          # Entry point (--dry-run, --live, --backtest, --optimize)
 config.json                      # All configuration in one place

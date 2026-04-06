@@ -10,11 +10,11 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 from decimal import Decimal
 
-from godzillabot.config import RiskConfig, TradingConfig
-from godzillabot.services.ai_decision_engine import AIDecision
-from godzillabot.services.fee_calculator import calculate_fees
-from godzillabot.services.technical_analysis import SessionContext
-from godzillabot.constants import Colors
+from config import RiskConfig, TradingConfig
+from services.ai_decision_engine import AIDecision
+from services.fee_calculator import calculate_fees
+from services.technical_analysis import SessionContext
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 
