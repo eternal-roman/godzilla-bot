@@ -85,16 +85,15 @@ class KrakenExchangeAdapter:
                 )
 
     def _generate_nonce(self) -> int:
-        """Generate a monotonically increasing nonce using microsecond precision.
+        """Generate a monotonically increasing nonce using nanosecond precision.
 
         Kraken requires each nonce to be strictly greater than the last one
-        the server saw for this API key.  Using microseconds (not milliseconds)
-        avoids "Invalid nonce" errors when another client (or a previous
-        session) already advanced the server-side counter with higher-precision
-        nonces.
+        the server saw for this API key.  Using nanoseconds ensures our
+        nonces exceed any prior client's counter regardless of what precision
+        (milliseconds, microseconds, or nanoseconds) it used.
         """
         with self._nonce_lock:
-            current_nonce = int(time.time() * 1_000_000)
+            current_nonce = int(time.time() * 1_000_000_000)
             if current_nonce <= self._last_nonce:
                 current_nonce = self._last_nonce + 1
             self._last_nonce = current_nonce
@@ -137,6 +136,13 @@ class KrakenExchangeAdapter:
                             logger.warning("[Exchange] Nonce rejected, retrying...")
                             await asyncio.sleep(1)
                             continue
+                        if "Invalid nonce" in str(auth_err):
+                            logger.error(
+                                "[Exchange] Persistent nonce error. "
+                                "Generate a new API key in Kraken settings, or "
+                                "increase the nonce window on the existing key: "
+                                "Kraken > Settings > API > Edit key > Nonce Window."
+                            )
                         if require_auth:
                             raise
                         logger.warning(

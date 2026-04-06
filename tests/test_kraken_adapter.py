@@ -122,19 +122,19 @@ class TestNonceGeneration:
             assert nonces[i] > nonces[i - 1], \
                 f"Nonce {nonces[i]} at index {i} is not greater than {nonces[i-1]}"
 
-    def test_nonce_based_on_time_us(self):
-        """First nonce should be approximately current time in microseconds."""
+    def test_nonce_based_on_time_ns(self):
+        """First nonce should be approximately current time in nanoseconds."""
         adapter = self._make_adapter()
-        before = int(time.time() * 1_000_000)
+        before = int(time.time() * 1_000_000_000)
         nonce = adapter._generate_nonce()
-        after = int(time.time() * 1_000_000)
-        assert before <= nonce <= after + 1000  # allow small margin
+        after = int(time.time() * 1_000_000_000)
+        assert before <= nonce <= after + 1_000_000  # allow small margin
 
     def test_nonce_survives_simulated_clock_rollback(self):
         """If last_nonce is in the future (clock went back), nonce still increments."""
         adapter = self._make_adapter()
         # Set _last_nonce to a future value
-        adapter._last_nonce = int(time.time() * 1_000_000) + 100_000_000
+        adapter._last_nonce = int(time.time() * 1_000_000_000) + 100_000_000_000
         old_nonce = adapter._last_nonce
         new_nonce = adapter._generate_nonce()
         assert new_nonce == old_nonce + 1
