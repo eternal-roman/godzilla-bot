@@ -18,9 +18,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
-from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
-from godzillabot.persistence.database import Database
-from godzillabot.constants import Colors
+from exchange.kraken_adapter import KrakenExchangeAdapter
+from persistence.database import Database
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

@@ -4,12 +4,12 @@ import pytest
 from decimal import Decimal
 from datetime import datetime
 
-from godzillabot.core.value_objects import (
+from core.value_objects import (
     Price, Quantity, Money, TradingPair, Percentage, TradeId, ConfidenceScore,
     InvalidValueError,
 )
-from godzillabot.core.entities import Trade, Position, MarketData
-from godzillabot.core.enums import TradeSide, TradeStatus, OrderType
+from core.entities import Trade, Position, MarketData
+from core.enums import TradeSide, TradeStatus, OrderType
 
 
 # ── Value Objects ──────────────────────────────────────────────────────

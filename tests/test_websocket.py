@@ -2,7 +2,7 @@
 
 import pytest
 from unittest.mock import MagicMock
-from godzillabot.services.websocket_feed import KrakenWebSocketFeed
+from services.websocket_feed import KrakenWebSocketFeed
 
 
 @pytest.fixture

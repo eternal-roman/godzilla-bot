@@ -3,7 +3,7 @@
 import pytest
 import time
 import base64
-from godzillabot.exchange.kraken_adapter import KrakenAssetMapper, KrakenExchangeAdapter
+from exchange.kraken_adapter import KrakenAssetMapper, KrakenExchangeAdapter
 
 
 # ── Asset Mapping ────────────────────────────────────────────────────

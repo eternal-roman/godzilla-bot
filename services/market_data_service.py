@@ -15,12 +15,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from decimal import Decimal
 
-from godzillabot.core.value_objects import TradingPair, Price, Quantity
-from godzillabot.core.entities import MarketData
-from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
-from godzillabot.persistence.repositories import MarketDataRepository
-from godzillabot.services.websocket_feed import KrakenWebSocketFeed
-from godzillabot.constants import Colors
+from core.value_objects import TradingPair, Price, Quantity
+from core.entities import MarketData
+from exchange.kraken_adapter import KrakenExchangeAdapter
+from persistence.repositories import MarketDataRepository
+from services.websocket_feed import KrakenWebSocketFeed
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

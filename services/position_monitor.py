@@ -10,14 +10,14 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 
-from godzillabot.config import RiskConfig, TradingConfig
-from godzillabot.exchange.kraken_adapter import KrakenExchangeAdapter
-from godzillabot.persistence.repositories import PositionRepository, TradeRepository
-from godzillabot.persistence.database import Database
-from godzillabot.core.value_objects import TradingPair, Price, Quantity
-from godzillabot.core.entities import Trade, Position
-from godzillabot.services.websocket_feed import KrakenWebSocketFeed
-from godzillabot.constants import Colors
+from config import RiskConfig, TradingConfig
+from exchange.kraken_adapter import KrakenExchangeAdapter
+from persistence.repositories import PositionRepository, TradeRepository
+from persistence.database import Database
+from core.value_objects import TradingPair, Price, Quantity
+from core.entities import Trade, Position
+from services.websocket_feed import KrakenWebSocketFeed
+from constants import Colors
 
 logger = logging.getLogger(__name__)
 

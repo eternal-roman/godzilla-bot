@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "godzillabot"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI-Powered Cryptocurrency Trading Bot using xAI Grok"
 authors = [{name = "GodzillaBot Team", email = "dev@godzillabot.com"}]
 license = {text = "MIT"}
@@ -46,7 +46,7 @@ godzillabot = "main:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["godzillabot*"]
+include = ["bot*", "core*", "exchange*", "persistence*", "services*", "ui*"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

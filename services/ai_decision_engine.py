@@ -19,9 +19,9 @@ from datetime import datetime
 
 from openai import AsyncOpenAI
 
-from godzillabot.config import AIConfig
-from godzillabot.constants import Colors
-from godzillabot.services.technical_analysis import SessionContext
+from config import AIConfig
+from constants import Colors
+from services.technical_analysis import SessionContext
 
 logger = logging.getLogger(__name__)
 
