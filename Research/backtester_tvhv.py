@@ -7,10 +7,19 @@ from typing import Dict, List, Optional, Any
 
 import numpy as np
 
-from technical_analysis import analyze_pair
-from strategy_engine import StrategyEngine
-from config_stub import RiskConfig
-from constants import Colors
+try:
+    from godzillabot.services.technical_analysis import analyze_pair
+    from godzillabot.services.strategy_engine import StrategyEngine
+except ImportError:
+    from technical_analysis import analyze_pair  # type: ignore
+    from strategy_engine import StrategyEngine   # type: ignore
+
+from dataclasses import dataclass as _dc
+
+@_dc
+class RiskConfig:
+    stop_loss_atr_multiplier: float = 2.0
+    risk_per_trade_pct: float = 0.02
 
 logger = logging.getLogger(__name__)
 

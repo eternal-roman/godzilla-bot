@@ -9,10 +9,21 @@ import numpy as np
 
 SEGMENT_MODES = ("trend_following", "mean_reversion", "accumulation", "grid_trading")
 
-from technical_analysis import analyze_pair
-from strategy_engine import StrategyEngine
-from mean_reversion_strategy import MeanReversionStrategy
-from config_stub import RiskConfig
+try:
+    from godzillabot.services.technical_analysis import analyze_pair
+    from godzillabot.services.strategy_engine import StrategyEngine
+    from godzillabot.services.mean_reversion_strategy import MeanReversionStrategy
+except ImportError:
+    from technical_analysis import analyze_pair           # type: ignore
+    from strategy_engine import StrategyEngine            # type: ignore
+    from mean_reversion_strategy import MeanReversionStrategy  # type: ignore
+
+from dataclasses import dataclass as _dc
+
+@_dc
+class RiskConfig:
+    stop_loss_atr_multiplier: float = 2.0
+    risk_per_trade_pct: float = 0.02
 
 logger = logging.getLogger(__name__)
 

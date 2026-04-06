@@ -1,6 +1,48 @@
 # Research and Integration
 
-Single source for research, architecture decisions, and integration history.  
+Single source for research, architecture decisions, and integration history.
+
+## How to orient (for AI or human picking this up)
+
+```
+Research/
+  backtester_core.py       Parametric backtester — hypotheses A (supply-gated), B (regime-only), C (MVRV-gated)
+  backtester_tvhv.py       True-Value High-Value: supply < 45% DCA ladder, sell at supply ≥ 60%
+  backtester_hybrid.py     Hybrid A/B/C: combines all three gating conditions
+  run_backtest.py          Entry point — python run_backtest.py --hypothesis A|B|C|TVHV|Hybrid [--all] [--save]
+  data_fetcher.py          Fetch BTC weekly OHLCV from Kraken via CCXT → data/ohlcv_4h.csv
+  build_synthetic_on_chain.py  Derive supply_in_profit_pct + mvrv from price (no Glassnode key needed)
+  fetch_glassnode_on_chain.py  Fetch real supply/MVRV from Glassnode API → data/on_chain_daily.csv
+  death_cross_truncate.py  Truncate OHLCV to last death-cross bar (7/29 SMA) — used by all camps
+  cycle_floor.py           Cycle detection + true-value floor series — used by TVHV
+  data/ohlcv_4h.csv        BTC weekly OHLCV 2014–present (last fetched run)
+  data/on_chain_daily.csv  Supply in profit + MVRV (synthetic or Glassnode)
+
+research/
+  research_archive.py      CircuitBreaker, setup_analysis_logging, PaperTradingWithLiveBalances patterns
+  satstack_engine_archive.py  Zone-weighted BTC accumulation model (SatStack Engine concept)
+```
+
+**Quickstart:**
+```bash
+# 1. Get/refresh data
+python Research/data_fetcher.py
+python Research/build_synthetic_on_chain.py
+
+# 2. Run all hypotheses
+python Research/run_backtest.py --all
+
+# 3. Add a new hypothesis
+#    - Subclass Backtester in backtester_core.py or create backtester_X.py
+#    - Add branch to run_hypothesis() in run_backtest.py
+#    - Document finding below
+```
+
+**Dependencies:** `godzillabot/services/{technical_analysis,mean_reversion_strategy,strategy_engine}.py`
+must be on `PYTHONPATH` or copied into `Research/` before running standalone.
+
+---
+
 **Supply-in-Profit vs Regime** research and winning-strategy work is recorded below in order.
 
 ---
