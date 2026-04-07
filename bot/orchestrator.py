@@ -38,8 +38,6 @@ from services.strategy_engine import StrategyEngine
 from services.grid_strategy import GridStrategy
 from services.mean_reversion_strategy import MeanReversionStrategy
 from services.sentiment_service import SentimentService
-from services.kelly_sizer import KellySizer
-from services.signal_ensemble import SignalEnsemble, SignalSourceResult
 from services.learning_agents import LearningAgentOrchestrator
 from constants import Colors
 
@@ -114,12 +112,6 @@ class TradingOrchestrator:
             param_store=self._param_store,
         )
 
-        # Kelly position sizer (replaces crude Gate 8 win-rate halving)
-        self._kelly = KellySizer()
-
-        # Signal ensemble (Sharpe-weighted blending of signal sources)
-        self._ensemble = SignalEnsemble()
-
         # Learning agents (propose parameter updates from outcome analysis)
         self._learning = LearningAgentOrchestrator(self._param_store, db)
 
@@ -188,8 +180,6 @@ class TradingOrchestrator:
         await self._param_store.initialize()
         # Inject into risk manager (created externally, so use setter)
         self._risk.set_param_store(self._param_store)
-        # Load ensemble signal history from DB
-        await self._ensemble.load_state(self._db)
 
         # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
@@ -323,10 +313,6 @@ class TradingOrchestrator:
             pass
         try:
             await self._sentiment.close()
-        except Exception:
-            pass
-        try:
-            await self._ensemble.save_state(self._db)
         except Exception:
             pass
         logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Orchestrator stopping...")
@@ -496,14 +482,6 @@ class TradingOrchestrator:
                         self._risk.update_win_rate(
                             snap.win_rate, snap.total_trades,
                         )
-
-                    # Feed per-strategy stats into risk manager for Kelly sizing
-                    try:
-                        strategy_stats = await self._journal.get_per_strategy_stats()
-                        if strategy_stats:
-                            self._risk.update_strategy_stats(strategy_stats)
-                    except Exception as e:
-                        logger.debug(f"Strategy stats update failed: {e}")
 
                     # Reset daily P&L
                     self._risk.reset_daily()

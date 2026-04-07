@@ -11,51 +11,25 @@ from exchange.kraken_adapter import KrakenAssetMapper, KrakenExchangeAdapter
 class TestKrakenAssetMapper:
     """Tests for bidirectional asset name translation."""
 
-    def test_from_kraken_xxbt_to_btc(self):
-        assert KrakenAssetMapper.from_kraken('XXBT') == 'BTC'
-
-    def test_from_kraken_xbt_to_btc(self):
-        assert KrakenAssetMapper.from_kraken('XBT') == 'BTC'
-
-    def test_from_kraken_xeth_to_eth(self):
-        assert KrakenAssetMapper.from_kraken('XETH') == 'ETH'
-
-    def test_from_kraken_zusd_to_usd(self):
-        assert KrakenAssetMapper.from_kraken('ZUSD') == 'USD'
-
-    def test_from_kraken_zeur_to_eur(self):
-        assert KrakenAssetMapper.from_kraken('ZEUR') == 'EUR'
-
-    def test_from_kraken_xada_to_ada(self):
-        assert KrakenAssetMapper.from_kraken('XADA') == 'ADA'
-
-    def test_from_kraken_unknown_passthrough(self):
-        """Unknown assets should pass through unchanged."""
-        assert KrakenAssetMapper.from_kraken('SOL') == 'SOL'
-        assert KrakenAssetMapper.from_kraken('DOT') == 'DOT'
-        assert KrakenAssetMapper.from_kraken('AVAX') == 'AVAX'
+    @pytest.mark.parametrize('kraken,standard', [
+        ('XXBT', 'BTC'), ('XBT', 'BTC'), ('XETH', 'ETH'),
+        ('ZUSD', 'USD'), ('ZEUR', 'EUR'), ('XADA', 'ADA'),
+        ('SOL', 'SOL'), ('DOT', 'DOT'),  # passthrough
+        ('XXBT.S', 'BTC'), ('XETH.M', 'ETH'),  # dotted suffix stripped
+    ])
+    def test_from_kraken(self, kraken, standard):
+        assert KrakenAssetMapper.from_kraken(kraken) == standard
 
     def test_to_kraken_btc_to_xbt(self):
-        """BTC should always map to XBT (explicit override, not dict reversal)."""
         assert KrakenAssetMapper.to_kraken('BTC') == 'XBT'
-
-    def test_to_kraken_unknown_passthrough(self):
-        """Unknown assets should pass through unchanged."""
-        assert KrakenAssetMapper.to_kraken('SOL') == 'SOL'
-
-    def test_from_kraken_dotted_suffix_stripped(self):
-        """Staked assets like 'XXBT.S' should map to 'BTC'."""
-        assert KrakenAssetMapper.from_kraken('XXBT.S') == 'BTC'
-        assert KrakenAssetMapper.from_kraken('XETH.M') == 'ETH'
+        assert KrakenAssetMapper.to_kraken('SOL') == 'SOL'  # passthrough
 
     def test_roundtrip_standard_assets(self):
-        """to_kraken(from_kraken(x)) should be stable for known assets."""
         for kraken_name, standard_name in [
             ('XBT', 'BTC'), ('XETH', 'ETH'), ('ZUSD', 'USD'),
         ]:
             mapped = KrakenAssetMapper.from_kraken(kraken_name)
             assert mapped == standard_name
-            # Note: to_kraken('BTC') -> 'XBT', to_kraken('ETH') -> 'XETH' (via dict)
             back = KrakenAssetMapper.to_kraken(mapped)
             assert back in ('XBT', 'XXBT', 'XETH', 'ZUSD', standard_name)
 
@@ -63,36 +37,18 @@ class TestKrakenAssetMapper:
 class TestParseBalanceAsset:
     """Tests for parse_balance_asset: splitting dotted balance entries."""
 
-    def test_simple_asset(self):
-        base, suffix = KrakenAssetMapper.parse_balance_asset('XXBT')
-        assert base == 'BTC'
-        assert suffix == ''
-
-    def test_staked_asset(self):
-        base, suffix = KrakenAssetMapper.parse_balance_asset('XXBT.S')
-        assert base == 'BTC'
-        assert suffix == 'S'
-
-    def test_flex_asset(self):
-        base, suffix = KrakenAssetMapper.parse_balance_asset('XETH.F')
-        assert base == 'ETH'
-        assert suffix == 'F'
-
-    def test_unknown_asset_no_suffix(self):
-        base, suffix = KrakenAssetMapper.parse_balance_asset('SOL')
-        assert base == 'SOL'
-        assert suffix == ''
-
-    def test_unknown_asset_with_suffix(self):
-        base, suffix = KrakenAssetMapper.parse_balance_asset('SOL.M')
-        assert base == 'SOL'
-        assert suffix == 'M'
-
-    def test_multiple_dots_only_first_split(self):
-        """Assets with multiple dots should only split on first dot."""
-        base, suffix = KrakenAssetMapper.parse_balance_asset('XXBT.S.M')
-        assert base == 'BTC'
-        assert suffix == 'S'  # Only second part (index 1)
+    @pytest.mark.parametrize('raw,expected_base,expected_suffix', [
+        ('XXBT', 'BTC', ''),
+        ('XXBT.S', 'BTC', 'S'),
+        ('XETH.F', 'ETH', 'F'),
+        ('SOL', 'SOL', ''),
+        ('SOL.M', 'SOL', 'M'),
+        ('XXBT.S.M', 'BTC', 'S'),  # multiple dots: first split only
+    ])
+    def test_parse_balance_asset(self, raw, expected_base, expected_suffix):
+        base, suffix = KrakenAssetMapper.parse_balance_asset(raw)
+        assert base == expected_base
+        assert suffix == expected_suffix
 
 
 # ── Nonce Generation ─────────────────────────────────────────────────

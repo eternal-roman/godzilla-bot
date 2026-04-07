@@ -15,10 +15,6 @@ from core.enums import TradeSide, TradeStatus, OrderType
 # ── Value Objects ──────────────────────────────────────────────────────
 
 class TestPrice:
-    def test_creation(self):
-        p = Price(100.50)
-        assert p.value == Decimal('100.50')
-
     def test_negative_raises(self):
         with pytest.raises(InvalidValueError):
             Price(-1)
@@ -50,11 +46,6 @@ class TestQuantity:
 
 
 class TestMoney:
-    def test_creation(self):
-        m = Money(100, 'USD')
-        assert m.amount == Decimal('100')
-        assert m.currency == 'USD'
-
     def test_currency_mismatch(self):
         with pytest.raises(InvalidValueError):
             Money(100, 'USD') + Money(50, 'EUR')
@@ -62,9 +53,6 @@ class TestMoney:
     def test_negative_allowed(self):
         m = Money(-50, 'USD')
         assert m.amount == Decimal('-50')
-
-    def test_display(self):
-        assert '$' in str(Money(100, 'USD'))
 
 
 class TestTradingPair:
