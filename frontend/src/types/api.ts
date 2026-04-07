@@ -91,6 +91,8 @@ export interface BotStatus {
   mode: string;
   cycle_count: number;
   ws_connected: boolean;
+  kraken_market_ws_connected: boolean;
+  trading_halted: boolean;
   started_at?: string;
   uptime_seconds: number;
   client_count: number;

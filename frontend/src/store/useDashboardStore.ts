@@ -30,8 +30,13 @@ interface DashboardState {
   cycleCount: number;
   mode: string;
   startedAt: string | null;
+  /** Kraken market data WebSocket from GET /api/status (not browser /ws). */
+  krakenMarketWsConnected: boolean;
+  tradingHalted: boolean;
 
   setConnected: (v: boolean) => void;
+  setBotStatusFields: (p: Partial<Pick<DashboardState,
+    'krakenMarketWsConnected' | 'tradingHalted' | 'botStatus' | 'cycleCount' | 'mode'>>) => void;
   handleWsMessage: (msg: WsMessage) => void;
   setPortfolio: (p: PortfolioSummary) => void;
   setPerformance: (p: PerformanceMetrics) => void;
@@ -55,8 +60,11 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   cycleCount: 0,
   mode: 'dry_run',
   startedAt: null,
+  krakenMarketWsConnected: false,
+  tradingHalted: false,
 
   setConnected: (v) => set({ connected: v }),
+  setBotStatusFields: (p) => set(p),
 
   handleWsMessage: (msg) => {
     const { type, data } = msg;

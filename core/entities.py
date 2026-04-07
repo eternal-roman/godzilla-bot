@@ -103,17 +103,23 @@ class Position:
     take_profit: Optional[Price] = None
     created_at: Optional[datetime] = None
     closed_at: Optional[datetime] = None
+    quote_currency: str = "USD"
+
+    @property
+    def trading_pair_symbol(self) -> str:
+        """CCXT-style symbol for orders and tickers (e.g. BTC/USD, ETH/EUR)."""
+        return f"{self.asset}/{self.quote_currency}"
 
     @property
     def cost_basis(self) -> Money:
-        return Money(self.quantity.value * self.entry_price.value, "USD")
+        return Money(self.quantity.value * self.entry_price.value, self.quote_currency)
 
     def calculate_unrealized_pnl(self, current_price: Price) -> Money:
         if self.is_closed:
-            return Money(0, "USD")
+            return Money(0, self.quote_currency)
         current_value = self.quantity.value * current_price.value
         cost = self.quantity.value * self.entry_price.value
-        return Money(current_value - cost, "USD")
+        return Money(current_value - cost, self.quote_currency)
 
     def calculate_pnl_percentage(self, current_price: Price) -> Decimal:
         """Calculate PnL as percentage points (e.g., 5.0 means 5%)."""
@@ -122,7 +128,7 @@ class Position:
         return ((current_price.value - self.entry_price.value) / self.entry_price.value) * 100
 
     def calculate_current_value(self, current_price: Price) -> Money:
-        return Money(self.quantity.value * current_price.value, "USD")
+        return Money(self.quantity.value * current_price.value, self.quote_currency)
 
     def add_to_position(self, quantity: Quantity, price: Price) -> None:
         """Add to position using weighted-average entry price.
@@ -168,7 +174,7 @@ class Position:
         self.closed_at = datetime.now(timezone.utc)
         exit_value = self.quantity.value * exit_price.value
         entry_value = self.quantity.value * self.entry_price.value
-        self.realized_pnl = Money(exit_value - entry_value, "USD")
+        self.realized_pnl = Money(exit_value - entry_value, self.quote_currency)
 
 
 @dataclass

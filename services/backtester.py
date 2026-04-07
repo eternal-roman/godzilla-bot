@@ -18,6 +18,7 @@ Usage:
 import logging
 import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any, Tuple
 
 import numpy as np
@@ -28,8 +29,11 @@ from services.technical_analysis import analyze_pair
 from services.strategy_engine import StrategyEngine
 from services.mean_reversion_strategy import MeanReversionStrategy
 from services.fee_calculator import calculate_fees
-from config import RiskConfig
+from config import RiskConfig, TradingConfig
 from constants import Colors
+from services.risk_manager import RiskManager, RiskAssessment
+from services.trade_risk_pipeline import assess_buy_like_trade
+from services.technical_analysis import compute_session_context
 
 logger = logging.getLogger(__name__)
 
@@ -109,11 +113,72 @@ class Backtester:
         strategy_engine: Optional[StrategyEngine] = None,
         risk_config: Optional[RiskConfig] = None,
         initial_capital: float = 600.0,
+        risk_manager: Optional[RiskManager] = None,
+        trading_config: Optional[TradingConfig] = None,
+        backtest_slippage_pct: float = 0.0,
+        backtest_half_spread_pct: float = 0.0,
     ):
         self._strategy_engine = strategy_engine or StrategyEngine()
         self._mean_reversion = MeanReversionStrategy()
         self._risk_config = risk_config or RiskConfig()
         self._initial_capital = initial_capital
+        self._risk_manager = risk_manager
+        self._trading_config = trading_config
+        self._slip_pct = max(0.0, float(backtest_slippage_pct))
+        self._half_spread_pct = max(0.0, float(backtest_half_spread_pct))
+
+    def _friction_buy_price(self, price: float) -> float:
+        pct = self._slip_pct + self._half_spread_pct
+        if pct <= 0:
+            return price
+        return price * (1.0 + pct / 100.0)
+
+    def _friction_sell_price(self, price: float) -> float:
+        pct = self._slip_pct + self._half_spread_pct
+        if pct <= 0:
+            return price
+        return price * (1.0 - pct / 100.0)
+
+    @staticmethod
+    def _bar_utc(bar: List[float]) -> datetime:
+        ts = float(bar[0])
+        ts_sec = ts / 1000.0 if ts > 1e12 else ts
+        return datetime.fromtimestamp(ts_sec, tz=timezone.utc)
+
+    def _assess_buy_with_risk(
+        self,
+        *,
+        pair: str,
+        current_bar: List[float],
+        entry_fill: float,
+        atr_val: float,
+        sl_distance: float,
+        tp_price: float,
+        confidence: float,
+        capital: float,
+    ) -> Optional[RiskAssessment]:
+        """Run live RiskManager gates; None means caller should use backtest-only sizing."""
+        if self._risk_manager is None:
+            return None
+        if entry_fill <= 0 or sl_distance <= 0:
+            return None
+        sl_pct = sl_distance / entry_fill
+        tp_pct = (tp_price - entry_fill) / entry_fill
+        sess = compute_session_context(utc_now=self._bar_utc(current_bar))
+        return assess_buy_like_trade(
+            self._risk_manager,
+            pair=pair,
+            confidence=confidence,
+            stop_loss_pct=sl_pct,
+            take_profit_pct=tp_pct,
+            suggested_size_pct=self._risk_config.max_position_pct,
+            current_price=entry_fill,
+            atr=atr_val,
+            portfolio_value_usd=capital,
+            cash_available=capital,
+            current_positions={},
+            session=sess,
+        )
 
     async def run(
         self,
@@ -187,10 +252,11 @@ class Backtester:
                         exit_reason = 'MR_TARGET'
 
                 if exit_price is not None:
+                    exec_exit = self._friction_sell_price(exit_price)
                     trade_value = Decimal(str(position['entry_price'])) * Decimal(str(position['qty']))
                     fees = calculate_fees(trade_value)
                     fee_cost = float(fees.round_trip_fee_usd)
-                    pnl_usd = (exit_price - position['entry_price']) * position['qty'] - fee_cost
+                    pnl_usd = (exec_exit - position['entry_price']) * position['qty'] - fee_cost
                     pnl_pct = pnl_usd / (position['entry_price'] * position['qty']) * 100
                     capital += pnl_usd
 
@@ -198,7 +264,7 @@ class Backtester:
                         entry_bar=position['bar'],
                         exit_bar=i,
                         entry_price=position['entry_price'],
-                        exit_price=exit_price,
+                        exit_price=exec_exit,
                         side='buy',
                         quantity=position['qty'],
                         strategy=position['strategy'],
@@ -226,8 +292,9 @@ class Backtester:
                     confidence = analysis.get('confidence', 0)
                     if signal == 'bullish' and confidence >= 0.60 and atr_val > 0:
                         sl_distance = atr_val * stop_loss_atr_mult
-                        sl_price = current_price - sl_distance
-                        tp_price = current_price + (sl_distance * take_profit_mult)
+                        entry_fill = self._friction_buy_price(current_price)
+                        sl_price = entry_fill - sl_distance
+                        tp_price = entry_fill + (sl_distance * take_profit_mult)
                         risk_budget = capital * risk_per_trade_pct
                         qty = risk_budget / sl_distance if sl_distance > 0 else 0
 
@@ -235,12 +302,32 @@ class Backtester:
                         # The 0.999 factor avoids float-precision edge cases
                         # where qty * price overshoots the cap by a tiny epsilon.
                         max_pos_value = capital * 0.20
-                        if qty > 0 and qty * current_price > max_pos_value:
-                            qty = (max_pos_value / current_price) * 0.999
+                        if qty > 0 and qty * entry_fill > max_pos_value:
+                            qty = (max_pos_value / entry_fill) * 0.999
 
-                        if qty > 0 and qty * current_price <= capital * 0.20:
+                        risk_res = self._assess_buy_with_risk(
+                            pair=pair,
+                            current_bar=current_bar,
+                            entry_fill=entry_fill,
+                            atr_val=atr_val,
+                            sl_distance=sl_distance,
+                            tp_price=tp_price,
+                            confidence=confidence,
+                            capital=capital,
+                        )
+                        if risk_res is not None:
+                            if not risk_res.approved:
+                                continue
+                            qty_rm = risk_res.position_size_qty
+                            if qty_rm <= 0 and risk_res.position_size_usd > 0:
+                                qty_rm = risk_res.position_size_usd / entry_fill
+                            qty = qty_rm
+                            if qty * entry_fill > max_pos_value:
+                                qty = (max_pos_value / entry_fill) * 0.999
+
+                        if qty > 0 and qty * entry_fill <= capital * 0.20:
                             position = {
-                                'entry_price': current_price,
+                                'entry_price': entry_fill,
                                 'qty': qty,
                                 'sl': sl_price,
                                 'tp': tp_price,
@@ -261,20 +348,42 @@ class Backtester:
                     )
                     if signal.action == 'BUY' and atr_val > 0:
                         sl_distance = atr_val * stop_loss_atr_mult
-                        sl_price = current_price - sl_distance
-                        tp_price = params.get('bb_middle') or (current_price + sl_distance * take_profit_mult)
+                        entry_fill = self._friction_buy_price(current_price)
+                        sl_price = entry_fill - sl_distance
+                        tp_price = params.get('bb_middle') or (entry_fill + sl_distance * take_profit_mult)
                         risk_budget = capital * risk_per_trade_pct * 0.5  # half size
                         qty = risk_budget / sl_distance if sl_distance > 0 else 0
 
                         # Cap position size to max 10% of capital.
                         # The 0.999 factor avoids float-precision edge cases.
                         max_mr_value = capital * 0.10
-                        if qty > 0 and qty * current_price > max_mr_value:
-                            qty = (max_mr_value / current_price) * 0.999
+                        if qty > 0 and qty * entry_fill > max_mr_value:
+                            qty = (max_mr_value / entry_fill) * 0.999
 
-                        if qty > 0 and qty * current_price <= capital * 0.10:
+                        mr_conf = 0.72
+                        risk_res = self._assess_buy_with_risk(
+                            pair=pair,
+                            current_bar=current_bar,
+                            entry_fill=entry_fill,
+                            atr_val=atr_val,
+                            sl_distance=sl_distance,
+                            tp_price=tp_price,
+                            confidence=mr_conf,
+                            capital=capital,
+                        )
+                        if risk_res is not None:
+                            if not risk_res.approved:
+                                continue
+                            qty_rm = risk_res.position_size_qty
+                            if qty_rm <= 0 and risk_res.position_size_usd > 0:
+                                qty_rm = risk_res.position_size_usd / entry_fill
+                            qty = qty_rm
+                            if qty * entry_fill > max_mr_value:
+                                qty = (max_mr_value / entry_fill) * 0.999
+
+                        if qty > 0 and qty * entry_fill <= capital * 0.10:
                             position = {
-                                'entry_price': current_price,
+                                'entry_price': entry_fill,
                                 'qty': qty,
                                 'sl': sl_price,
                                 'tp': tp_price,
@@ -294,8 +403,8 @@ class Backtester:
 
                         # Only profit on upward moves (grid buys dips, sells rallies)
                         if price_move >= spacing:
-                            grid_entry = prev_close
-                            grid_exit = current_price
+                            grid_entry = self._friction_buy_price(prev_close)
+                            grid_exit = self._friction_sell_price(current_price)
                             grid_profit_per_unit = grid_exit - grid_entry
 
                             risk_budget = capital * risk_per_trade_pct
@@ -343,7 +452,8 @@ class Backtester:
 
         # Close any remaining position at last bar's close
         if position is not None:
-            last_price = ohlcv_data[-1][4]
+            last_raw = ohlcv_data[-1][4]
+            last_price = self._friction_sell_price(last_raw)
             end_trade_value = Decimal(str(position['entry_price'])) * Decimal(str(position['qty']))
             end_fees = calculate_fees(end_trade_value)
             end_fee_cost = float(end_fees.round_trip_fee_usd)

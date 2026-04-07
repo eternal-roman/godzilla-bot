@@ -34,6 +34,13 @@ class RiskAssessment:
     order_type: str = 'limit'  # 'limit' for entries, 'market' for emergency exits
 
 
+@dataclass
+class GridDeploymentAssessment:
+    """Result of grid-specific risk checks (capital + shared preflight gates)."""
+    approved: bool
+    rejection_reason: Optional[str] = None
+
+
 class RiskManager:
     """Validates and sizes trades based on risk parameters with learning.
 
@@ -116,6 +123,221 @@ class RiskManager:
         """
         self._strategy_stats = stats
 
+    def _preflight_entry_gates(
+        self,
+        pair: str,
+        action: str,
+        confidence: float,
+        portfolio_value_usd: float,
+        cash_available: float,
+        current_positions: Dict[str, float],
+        session: Optional[SessionContext],
+        *,
+        grid_deploy: bool = False,
+        grid_pair_base: Optional[str] = None,
+        extra_investable_required_usd: float = 0.0,
+    ) -> Optional[RiskAssessment]:
+        """Shared gates 0-5 for new capital deployment (BUY or grid).
+
+        Returns a rejection RiskAssessment, or None if passed.
+        """
+        entry_like = grid_deploy or (action == 'BUY')
+
+        # -- Gate 0: Session-based entry restrictions --
+        if session and entry_like:
+            if (session.primary_session == 'off_hours'
+                    and confidence < self.OFF_HOURS_CONFIDENCE_FLOOR):
+                return self._reject(
+                    f"Off-hours session (21:00-00:00 UTC): "
+                    f"confidence {confidence:.0%} below "
+                    f"{self.OFF_HOURS_CONFIDENCE_FLOOR:.0%} threshold "
+                    f"for low-liquidity periods",
+                    pair=pair,
+                )
+            if session.is_weekend and confidence < self.WEEKEND_CONFIDENCE_FLOOR:
+                return self._reject(
+                    f"Weekend trading: confidence {confidence:.0%} below "
+                    f"{self.WEEKEND_CONFIDENCE_FLOOR:.0%} threshold "
+                    f"(reduced volume, wider spreads)",
+                    pair=pair,
+                )
+
+        # -- Gate 1: Confidence threshold --
+        if confidence < self._confidence_threshold:
+            return self._reject(
+                f"Confidence too low: {confidence:.0%} "
+                f"< {self._confidence_threshold:.0%}",
+                pair=pair,
+            )
+
+        # -- Gate 2: Daily loss limit --
+        if self._daily_pnl < -(portfolio_value_usd * self._config.max_daily_loss_pct):
+            return self._reject(
+                f"Daily loss limit reached: ${self._daily_pnl:,.2f} "
+                f"(limit: ${portfolio_value_usd * self._config.max_daily_loss_pct:,.2f})",
+                pair=pair,
+            )
+
+        # -- Gate 3: Max open positions --
+        if grid_deploy and grid_pair_base:
+            if (grid_pair_base not in current_positions
+                    and len(current_positions) >= self._config.max_open_positions):
+                return self._reject(
+                    f"Max positions reached: {len(current_positions)}"
+                    f"/{self._config.max_open_positions} "
+                    f"(grid would open new {grid_pair_base} exposure)",
+                    pair=pair,
+                )
+        elif action == 'BUY' and len(current_positions) >= self._config.max_open_positions:
+            return self._reject(
+                f"Max positions reached: {len(current_positions)}"
+                f"/{self._config.max_open_positions}",
+                pair=pair,
+            )
+
+        # -- Gate 4: Cash reserve + optional minimum deploy size --
+        min_cash = portfolio_value_usd * self._config.min_cash_reserve_pct
+        investable_cash = max(0, cash_available - min_cash)
+
+        if entry_like and investable_cash <= 0:
+            return self._reject(
+                f"Insufficient cash after reserve: ${cash_available:,.2f} "
+                f"(reserve: ${min_cash:,.2f})",
+                pair=pair,
+            )
+        if extra_investable_required_usd > 0 and investable_cash < extra_investable_required_usd:
+            return self._reject(
+                f"Grid needs ${extra_investable_required_usd:,.2f} investable cash "
+                f"after reserve, have ${investable_cash:,.2f}",
+                pair=pair,
+            )
+
+        # -- Gate 5: Portfolio drawdown circuit breaker --
+        effective_peak = self._portfolio_peak
+        if effective_peak > 0:
+            drawdown = (effective_peak - portfolio_value_usd) / effective_peak
+            emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
+            if entry_like and drawdown >= emergency_pct * 0.8:
+                return self._reject(
+                    f"Near drawdown limit: {drawdown:.1%} "
+                    f"(threshold: {emergency_pct:.0%}). No new positions.",
+                    pair=pair,
+                )
+
+        return None
+
+    def assess_grid_deployment(
+        self,
+        pair_symbol: str,
+        grid_allocation_usd: float,
+        grid_spacing: float,
+        current_price: float,
+        portfolio_value_usd: float,
+        cash_available: float,
+        current_positions: Dict[str, float],
+        total_grid_committed_usd: float,
+        pair_grid_committed_usd: float,
+        session: Optional[SessionContext],
+        grid_min_confidence: float,
+        fee_edge_multiplier: float = 1.5,
+    ) -> GridDeploymentAssessment:
+        """Apply the same portfolio/session gates as BUY trades plus grid caps.
+
+        Args:
+            pair_symbol: Full pair e.g. ADA/USD.
+            grid_allocation_usd: Capital assigned to this grid deployment.
+            grid_spacing: Price step between levels (quote currency).
+            total_grid_committed_usd: Sum of capital_allocated across active grids.
+            pair_grid_committed_usd: Existing grid capital on this pair (usually 0
+                for new deploy after cancel).
+        """
+        pair = pair_symbol
+        base = pair_symbol.split('/')[0] if '/' in pair_symbol else pair_symbol
+
+        rej = self._preflight_entry_gates(
+            pair, 'BUY', grid_min_confidence,
+            portfolio_value_usd, cash_available, current_positions, session,
+            grid_deploy=True,
+            grid_pair_base=base,
+            extra_investable_required_usd=grid_allocation_usd,
+        )
+        if rej:
+            return GridDeploymentAssessment(
+                approved=False, rejection_reason=rej.rejection_reason)
+
+        # Session liquidity: grids need tighter books than a single limit entry
+        if session:
+            scale = self._session_size_multiplier(session)
+            if scale < 0.75:
+                return GridDeploymentAssessment(
+                    approved=False,
+                    rejection_reason=(
+                        f"Session liquidity scale {scale:.0%} too low for grid trading"
+                    ),
+                )
+
+        # Win-rate: same spirit as Gate 8 — block new grid when losing badly
+        if (self._recent_win_rate is not None
+                and self._total_trades_tracked >= 10
+                and self._recent_win_rate < 0.40):
+            return GridDeploymentAssessment(
+                approved=False,
+                rejection_reason=(
+                    f"Win rate {self._recent_win_rate:.0%} below 40% — "
+                    f"no new grid deployment"
+                ),
+            )
+
+        positions_exposure = sum(current_positions.values())
+        total_at_risk = (
+            positions_exposure + total_grid_committed_usd + grid_allocation_usd
+        )
+        max_invested = portfolio_value_usd * self._config.max_total_invested_pct
+        if total_at_risk > max_invested:
+            return GridDeploymentAssessment(
+                approved=False,
+                rejection_reason=(
+                    f"Total at risk ${total_at_risk:,.2f} exceeds "
+                    f"max invested {self._config.max_total_invested_pct:.0%} "
+                    f"(${max_invested:,.2f})"
+                ),
+            )
+
+        pos_usd = current_positions.get(base, 0.0)
+        pair_cap = portfolio_value_usd * self._config.max_position_pct
+        pair_total = pos_usd + pair_grid_committed_usd + grid_allocation_usd
+        if pair_total > pair_cap:
+            return GridDeploymentAssessment(
+                approved=False,
+                rejection_reason=(
+                    f"Pair exposure ${pair_total:,.2f} for {base} exceeds "
+                    f"max position {self._config.max_position_pct:.0%} "
+                    f"(${pair_cap:,.2f})"
+                ),
+            )
+
+        if current_price > 0 and grid_spacing > 0:
+            spacing_pct = (grid_spacing / current_price) * 100.0
+            fees = calculate_fees(
+                Decimal(str(max(grid_allocation_usd, self.MIN_TRADE_SIZE_USD))),
+                entry_type='maker', exit_type='taker',
+            )
+            be = float(fees.break_even_pct)
+            if spacing_pct < be * fee_edge_multiplier:
+                return GridDeploymentAssessment(
+                    approved=False,
+                    rejection_reason=(
+                        f"Grid spacing {spacing_pct:.3f}% < "
+                        f"{fee_edge_multiplier}x fee break-even ~{be * fee_edge_multiplier:.3f}%"
+                    ),
+                )
+
+        logger.info(
+            f"{Colors.SUCCESS}[Risk]{Colors.RESET} "
+            f"GRID APPROVED: {pair_symbol} alloc ${grid_allocation_usd:,.2f}"
+        )
+        return GridDeploymentAssessment(approved=True)
+
     def assess_trade(
         self,
         decision: AIDecision,
@@ -156,77 +378,15 @@ class RiskManager:
                 rejection_reason="HOLD decision - no trade needed",
             )
 
-        # -- Gate 0: Session-based entry restrictions --
-        if session and decision.action == 'BUY':
-            # Block new entries during off-hours unless high confidence
-            if (session.primary_session == 'off_hours'
-                    and decision.confidence < self.OFF_HOURS_CONFIDENCE_FLOOR):
-                return self._reject(
-                    f"Off-hours session (21:00-00:00 UTC): "
-                    f"confidence {decision.confidence:.0%} below "
-                    f"{self.OFF_HOURS_CONFIDENCE_FLOOR:.0%} threshold "
-                    f"for low-liquidity periods",
-                    pair=pair,
-                )
-            # Block new entries on weekends unless high confidence
-            if session.is_weekend and decision.confidence < self.WEEKEND_CONFIDENCE_FLOOR:
-                return self._reject(
-                    f"Weekend trading: confidence {decision.confidence:.0%} below "
-                    f"{self.WEEKEND_CONFIDENCE_FLOOR:.0%} threshold "
-                    f"(reduced volume, wider spreads)",
-                    pair=pair,
-                )
+        pre = self._preflight_entry_gates(
+            pair, decision.action, decision.confidence,
+            portfolio_value_usd, cash_available, current_positions, session,
+        )
+        if pre:
+            return pre
 
-        # NOTE: Peak was already updated at the top of assess_trade.
-        # _adaptive_risk_pct uses previous_peak for profit lock-in detection.
-
-        # -- Gate 1: Confidence threshold (from trading.confidence_threshold) --
-        if decision.confidence < self._confidence_threshold:
-            return self._reject(
-                f"Confidence too low: {decision.confidence:.0%} "
-                f"< {self._confidence_threshold:.0%}",
-                pair=pair,
-            )
-
-        # -- Gate 2: Daily loss limit --
-        if self._daily_pnl < -(portfolio_value_usd * self._config.max_daily_loss_pct):
-            return self._reject(
-                f"Daily loss limit reached: ${self._daily_pnl:,.2f} "
-                f"(limit: ${portfolio_value_usd * self._config.max_daily_loss_pct:,.2f})",
-                pair=pair,
-            )
-
-        # -- Gate 3: Max open positions --
-        if decision.action == 'BUY' and len(current_positions) >= self._config.max_open_positions:
-            return self._reject(
-                f"Max positions reached: {len(current_positions)}"
-                f"/{self._config.max_open_positions}",
-                pair=pair,
-            )
-
-        # -- Gate 4: Cash reserve --
         min_cash = portfolio_value_usd * self._config.min_cash_reserve_pct
         investable_cash = max(0, cash_available - min_cash)
-
-        if decision.action == 'BUY' and investable_cash <= 0:
-            return self._reject(
-                f"Insufficient cash after reserve: ${cash_available:,.2f} "
-                f"(reserve: ${min_cash:,.2f})",
-                pair=pair,
-            )
-
-        # -- Gate 5: Portfolio drawdown circuit breaker --
-        # Peak is already updated at the top of assess_trade, so use it directly.
-        effective_peak = self._portfolio_peak
-        if effective_peak > 0:
-            drawdown = (effective_peak - portfolio_value_usd) / effective_peak
-            emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
-            if decision.action == 'BUY' and drawdown >= emergency_pct * 0.8:
-                return self._reject(
-                    f"Near drawdown limit: {drawdown:.1%} "
-                    f"(threshold: {emergency_pct:.0%}). No new positions.",
-                    pair=pair,
-                )
 
         # -- Position sizing --
         if decision.action == 'BUY':

@@ -127,7 +127,7 @@ class PositionMonitor:
     ) -> Optional[Dict[str, Any]]:
         """Check a single position for SL/TP/trailing stop triggers."""
         asset = position.asset
-        symbol = f"{asset}/USD"
+        symbol = position.trading_pair_symbol
 
         # Get current price -- prefer WebSocket for speed, fall back to REST
         current_price = None
@@ -236,7 +236,7 @@ class PositionMonitor:
     ) -> Dict[str, Any]:
         """Execute a position exit (sell)."""
         asset = position.asset
-        symbol = f"{asset}/USD"
+        symbol = position.trading_pair_symbol
         qty = float(position.quantity.value)
         entry = float(position.entry_price.value)
         pnl_usd = (current_price - entry) * qty
@@ -249,6 +249,7 @@ class PositionMonitor:
 
         result = {
             'asset': asset,
+            'pair_symbol': symbol,
             'action': 'SELL',
             'reason': reason,
             'price': current_price,
@@ -267,8 +268,11 @@ class PositionMonitor:
             )
         else:
             try:
-                order = await self._exchange.create_order(
-                    symbol=symbol, type='market', side='sell', amount=qty,
+                slip = getattr(
+                    self._trading_config, 'max_market_slippage_pct', 0.0,
+                )
+                order = await self._exchange.execute_slippage_capped_remainder(
+                    symbol, 'sell', qty, slip,
                 )
                 exec_price = order.get('average') or order.get('price') or current_price
 
@@ -346,7 +350,7 @@ class PositionMonitor:
                 # Close all positions
                 for pos in positions:
                     try:
-                        symbol = f"{pos.asset}/USD"
+                        symbol = pos.trading_pair_symbol
                         pair = TradingPair.from_symbol(symbol)
                         market_data = await self._exchange.get_market_data(pair)
                         current = float(market_data.last.value)

@@ -17,7 +17,7 @@ class TradeRepository:
     def __init__(self, db: Database):
         self._db = db
 
-    async def save(self, trade: Trade) -> None:
+    async def save(self, trade: Trade, *, commit: bool = True) -> None:
         await self._db.execute("""
             INSERT OR REPLACE INTO trades
             (id, pair_base, pair_quote, side, order_type, quantity, price,
@@ -36,7 +36,8 @@ class TradeRepository:
             trade.cancel_reason,
             float(trade.fee_cost),
         ))
-        await self._db.commit()
+        if commit:
+            await self._db.commit()
 
     async def get(self, trade_id: str) -> Optional[Trade]:
         row = await self._db.fetchone("SELECT * FROM trades WHERE id = ?", (trade_id,))
@@ -143,8 +144,8 @@ class PositionRepository:
     def __init__(self, db: Database):
         self._db = db
 
-    async def save(self, position: Position) -> None:
-        quote_currency = position.realized_pnl.currency if position.realized_pnl else 'USD'
+    async def save(self, position: Position, *, commit: bool = True) -> None:
+        quote_currency = position.quote_currency or 'USD'
         await self._db.execute("""
             INSERT INTO positions
             (asset, quantity, entry_price, is_closed, exit_price, realized_pnl,
@@ -171,7 +172,8 @@ class PositionRepository:
             position.closed_at.isoformat() if position.closed_at else None,
             quote_currency,
         ))
-        await self._db.commit()
+        if commit:
+            await self._db.commit()
 
     async def find_by_asset(self, asset: str) -> Optional[Position]:
         row = await self._db.fetchone(
@@ -182,6 +184,38 @@ class PositionRepository:
         rows = await self._db.fetchall(
             "SELECT * FROM positions WHERE is_closed = 0 ORDER BY created_at DESC")
         return [self._row_to_position(r) for r in rows]
+
+    async def infer_open_position_quotes_from_trades(self) -> int:
+        """Align quote_currency with the latest executed trade per open position.
+
+        Fixes legacy rows that defaulted to USD when the venue pair used another
+        quote (e.g. EUR).
+        """
+        rows = await self._db.fetchall(
+            "SELECT asset, quote_currency FROM positions WHERE is_closed = 0",
+        )
+        updated = 0
+        for row in rows:
+            asset = row['asset']
+            t = await self._db.fetchone(
+                """SELECT pair_quote FROM trades
+                   WHERE pair_base = ? AND status = 'EXECUTED'
+                   ORDER BY created_at DESC LIMIT 1""",
+                (asset,),
+            )
+            if not t or not t.get('pair_quote'):
+                continue
+            q = t['pair_quote']
+            if q == row['quote_currency']:
+                continue
+            await self._db.execute(
+                "UPDATE positions SET quote_currency = ? WHERE asset = ? AND is_closed = 0",
+                (q, asset),
+            )
+            updated += 1
+        if updated:
+            await self._db.commit()
+        return updated
 
     async def update(self, position: Position) -> None:
         await self.save(position)
@@ -236,6 +270,7 @@ class PositionRepository:
             take_profit=take_profit,
             created_at=created,
             closed_at=closed,
+            quote_currency=quote_currency,
         )
 
 

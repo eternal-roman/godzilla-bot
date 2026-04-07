@@ -1,4 +1,4 @@
-# GodzillaBot v0.4.0 - AI-Enhanced Cryptocurrency Trading Bot
+# GodzillaBot v0.4.1 - AI-Enhanced Cryptocurrency Trading Bot
 
 Algorithmic cryptocurrency trading bot on **Kraken** with **xAI Grok** AI signal generation, multi-strategy regime routing, and 10-gate risk management.
 
@@ -34,7 +34,7 @@ Fetch Market Data --> Technical Analysis --> Regime Detection --> Strategy Routi
 2. **Technical Analysis**: Computes RSI, MACD, ATR, Bollinger Bands, EMA (9/21/55), Donchian Channels (20, 55), OBV, and trend strength from price data. Multi-timeframe aggregation (1h + 4h)
 3. **Regime Detection & Strategy Routing**: Market regime (uptrend/ranging/downtrend) deterministically routes to strategy — trend following, grid trading, mean reversion, or cash preservation
 4. **AI Signal Generation**: For trend-following entries, xAI Grok evaluates indicators + portfolio context via multi-agent debate (Bull/Bear/Sentiment analysts + Risk Reviewer). Returns structured BUY/SELL/HOLD with confidence, reasoning, and targets. Fallback: safe HOLD on AI failure
-5. **Risk Management**: All trade decisions pass through 10 pre-trade risk gates (Gate 0-9): session restrictions, confidence threshold, daily loss limit, max positions, cash reserve, drawdown circuit breaker, reward/risk ratio, fee viability, win-rate sizing, and session scaling
+5. **Risk Management**: Discretionary BUYs and **grid deployments** pass through shared pre-trade gates (session, daily loss, max positions / invested capital, cash reserve, drawdown, R:R, fees, win-rate/session scaling). Mean reversion can skip AI after HOLD when `mean_reversion_exclusive` is true (default).
 6. **Execution**: Places limit orders (maker fee) with market fallback on timeout. Records trades, updates positions, tracks P&L with FIFO cost basis
 
 ## Architecture
@@ -81,7 +81,7 @@ dashboard/                     # Web dashboard backend
   ws_manager.py                # WebSocket connection manager (broadcast)
   log_handler.py               # Bridges Python logging to dashboard
   schemas.py                   # Pydantic response models
-  routers/                     # 10 REST endpoints (portfolio, trades, decisions, emergency-stop, etc.)
+  routers/                     # Multiple REST routers under /api (portfolio, trades, journal, learning, emergency-stop, etc.)
 
 frontend/                      # Web dashboard frontend (React + TypeScript + Vite)
   src/components/              # Dashboard, Positions, Journal, Backtest, Config, Logs pages
@@ -137,9 +137,19 @@ All settings in `config.json`:
     "provider": "xai",
     "model": "grok-4-1-fast-reasoning",
     "temperature": 0.2
+  },
+  "reconciliation": {
+    "enabled": true,
+    "auto_repair": false
+  },
+  "backtest": {
+    "slippage_pct": 0.0,
+    "half_spread_pct": 0.0
   }
 }
 ```
+
+Optional `trading` keys (see `config.py` for defaults): `max_market_slippage_pct`, `max_emergency_slippage_pct`, `mean_reversion_exclusive`, `grid_min_confidence`, `grid_fee_edge_multiplier`, `admin_bind` (e.g. `127.0.0.1:9099` for headless halt server).
 
 ## Trading Modes
 
@@ -272,9 +282,9 @@ When you **transfer funds into this Kraken account** from another (e.g. Gemini),
 
 **Stop-Losses**: SL/TP are application-level (position monitor polls every 60s and submits market exits). No exchange-side stop orders are placed. In fast-moving markets, execution price can gap through the intended SL level.
 
-**Exchange Reconciliation**: On crash/restart, the bot validates its database but does NOT fetch open orders or recent fills from Kraken. A crash between order submission and DB write can leave an orphaned position on the exchange.
+**Exchange Reconciliation**: Trade history sync on startup fills FIFO cost basis. Optional `reconciliation.enabled` runs a balance vs open-position check and logs CRITICAL on large mismatches; it does not auto-close exchange positions.
 
-**Backtest vs Live**: The backtester uses simplified strategy logic and does not exercise the AI decision path. Backtest results cannot predict AI-driven live performance. Fee accounting is included in backtests (maker entry + taker exit at tier-0 rates).
+**Backtest vs Live**: The backtester does not call xAI/Grok. When you run `main.py --backtest`, trend and mean-reversion entries are also evaluated with the same `RiskManager.assess_trade` path as live (via `services/trade_risk_pipeline.py`). Optional friction: `backtest.slippage_pct` and `backtest.half_spread_pct` in `config.json`. Grid simulation remains a simplified model. WebSocket latency, partial fills, and live order-book behavior are not replicated.
 
 **Dashboard**: No mobile-responsive CSS. Config page is a raw JSON textarea (values are validated and clamped server-side with warnings shown to the user).
 
@@ -286,7 +296,8 @@ When you **transfer funds into this Kraken account** from another (e.g. Gemini),
 - `.env` is in `.gitignore`
 - Database stored locally in `data/godzillabot.db`
 - No external data sharing beyond Kraken API and xAI API
-- Emergency stop (kill switch) available via dashboard button and `POST /api/emergency-stop` endpoint
+- Emergency stop (kill switch) via dashboard button and `POST /api/emergency-stop`
+- Optional headless halt: set `GODZILLABOT_ADMIN_TOKEN` in `.env`, set `trading.admin_bind` (e.g. `127.0.0.1:9099`), then `POST /halt` with header `X-Admin-Token: <token>`
 - Circuit breaker halts trading at 10% portfolio drawdown (requires restart to resume)
 - Config changes return clamping warnings when values are adjusted to safe ranges
 - See [SECURITY.md](SECURITY.md) for vulnerability reporting policy

@@ -54,14 +54,18 @@ async def emergency_stop(request: Request, body: EmergencyStopRequest):
                     positions_closed += 1
                 else:
                     try:
-                        ticker = await orchestrator._exchange.get_ticker(f"{pos.asset}/USD")
-                        current_price = ticker.get('last', 0)
-                        if current_price > 0:
-                            await orchestrator._exchange.create_order(
-                                symbol=f"{pos.asset}/USD",
-                                order_type='market',
-                                side='sell',
-                                amount=float(pos.quantity.value),
+                        sym = pos.trading_pair_symbol
+                        mid = await orchestrator._exchange.fetch_mid_price(sym)
+                        if mid > 0:
+                            slip = getattr(
+                                orchestrator._settings.trading,
+                                'max_emergency_slippage_pct', 0.0,
+                            ) or getattr(
+                                orchestrator._settings.trading,
+                                'max_market_slippage_pct', 0.0,
+                            )
+                            await orchestrator._exchange.execute_slippage_capped_remainder(
+                                sym, 'sell', float(pos.quantity.value), slip,
                             )
                             positions_closed += 1
                             logger.warning(
