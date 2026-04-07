@@ -1499,6 +1499,39 @@ class TradingOrchestrator:
                 f"{Colors.WARNING}[RECONCILE]{Colors.RESET} "
                 f"Reconciliation skipped: {e}"
             )
+        # Check for orphaned open orders on the exchange
+        await self._reconcile_open_orders()
+
+    async def _reconcile_open_orders(self) -> None:
+        """Detect open orders on the exchange that the bot does not track."""
+        recon = getattr(self._settings, 'reconciliation', None)
+        if recon is None or not recon.enabled:
+            return
+        try:
+            open_orders = await self._exchange.fetch_open_orders()
+            if not open_orders:
+                return
+            for order in open_orders:
+                oid = order.get('id', '?')
+                symbol = order.get('symbol', '?')
+                side = order.get('side', '?')
+                amount = order.get('amount', 0)
+                price = order.get('price', 0)
+                created = order.get('datetime', '?')
+                # Check if this order exists in our trade repo
+                trade = await self._trade_repo.get(oid)
+                if trade is None:
+                    logger.error(
+                        f"{Colors.ERROR}[RECONCILE]{Colors.RESET} "
+                        f"CRITICAL: orphaned open order on exchange — "
+                        f"id={oid} {side} {amount} {symbol} @ {price} "
+                        f"(created {created}). Not tracked by bot."
+                    )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[RECONCILE]{Colors.RESET} "
+                f"Open order reconciliation skipped: {e}"
+            )
 
     async def _sync_exchange_trade_history(self) -> None:
         """Import trade history from Kraken to populate cost basis.

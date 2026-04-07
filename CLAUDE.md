@@ -59,7 +59,7 @@ python main.py --backtest --pair BTC/USD --bars 720 --capital 600
 # Walk-forward optimization
 python main.py --backtest --optimize --pair ETH/USD --bars 2000
 
-# Tests (233 tests)
+# Tests (278 tests)
 python -m pytest tests/ -v
 ```
 

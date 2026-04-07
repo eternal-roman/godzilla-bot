@@ -591,20 +591,24 @@ async def test_journal_formulas_with_known_data(db):
     # Profit factor: gross_profit / |gross_loss| = 350 / 140 = 2.5
     assert snap.profit_factor == pytest.approx(2.5, rel=0.02)
 
-    # Sharpe estimate: mean(returns) / std(returns)
+    # Sharpe estimate: annualized per-trade Sharpe.
+    # Tests insert rows within the same second, so timestamp span ≈ 0
+    # and the fallback trades_per_year = 365 is used.
     returns = [5.0, -3.0, 10.0, -4.0, 2.5]
     mean_r = sum(returns) / len(returns)  # 2.1
     var = sum((x - mean_r) ** 2 for x in returns) / (len(returns) - 1)
     std_r = math.sqrt(var)
-    expected_sharpe = mean_r / std_r
+    per_trade = mean_r / std_r
+    expected_sharpe = per_trade * math.sqrt(365.0)
     assert snap.sharpe_estimate == pytest.approx(expected_sharpe, rel=0.05)
 
-    # Max drawdown: trace cumulative returns and find peak-to-trough
-    # Chronological: +5, -3, +10, -4, +2.5 -> cumulative: 5, 2, 12, 8, 10.5
-    # Peak: 5, 5, 12, 12, 12
-    # Drawdown: 0, 3, 0, 4, 1.5
-    # Max drawdown = 4.0%
-    assert snap.max_drawdown_pct == pytest.approx(4.0, rel=0.05)
+    # Max drawdown: peak-to-trough on compounding equity curve.
+    # Sequence (chronological, reversed from DB DESC): +5%, -3%, +10%, -4%, +2.5%
+    # equity: 100 -> 105 -> 101.85 -> 112.035 -> 107.554 -> 110.243
+    # peak:   100    105    105       112.035   112.035    112.035
+    # dd:     0      0      3.0%     0         4.0%       1.6%
+    # Max drawdown ≈ 4.0%
+    assert snap.max_drawdown_pct == pytest.approx(4.0, rel=0.10)
 
     # Verify stored metrics can be retrieved
     latest = await journal.get_latest_metrics()

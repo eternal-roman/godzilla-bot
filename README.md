@@ -205,7 +205,7 @@ python -m pytest tests/ -v
 python -m pytest tests/test_services.py -v
 ```
 
-Test coverage (233 tests):
+Test coverage (278 tests):
 - **test_core.py**: Value objects, entities, domain logic
 - **test_services.py**: Fee calculator, technical analysis (RSI, MACD, ATR, Donchian, EMA, Bollinger, OBV), risk manager, strategies, regime detection, multi-timeframe
 - **test_integration.py**: Database, portfolio tracking, FIFO cost basis, trade journal formulas, position monitor SL/TP, end-to-end flows

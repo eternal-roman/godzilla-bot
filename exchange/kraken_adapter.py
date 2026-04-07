@@ -301,20 +301,32 @@ class KrakenExchangeAdapter:
         self, symbol: str, type: str, side: str, amount: float,
         price: Optional[float] = None, params: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Create an order on the exchange."""
+        """Create an order on the exchange with nonce-error retry."""
         self._ensure_initialized()
         kraken_params = params or {}
-        order = await asyncio.wait_for(
-            self._exchange.create_order(
-                symbol=symbol, type=type, side=side, amount=amount,
-                price=price, params=kraken_params,
-            ),
-            timeout=self._timeout,
-        )
-        logger.info(
-            f"[Order] {type} {side} {amount} {symbol} | id={order.get('id')}"
-        )
-        return order
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    await asyncio.sleep(1.0 * attempt)
+                order = await asyncio.wait_for(
+                    self._exchange.create_order(
+                        symbol=symbol, type=type, side=side, amount=amount,
+                        price=price, params=kraken_params,
+                    ),
+                    timeout=self._timeout,
+                )
+                logger.info(
+                    f"[Order] {type} {side} {amount} {symbol} | id={order.get('id')}"
+                )
+                return order
+            except Exception as e:
+                if "Invalid nonce" in str(e) and attempt < max_retries - 1:
+                    logger.warning(
+                        f"[Order] Nonce error on attempt {attempt + 1}, retrying: {e}"
+                    )
+                    continue
+                raise
 
     async def create_limit_order(
         self, symbol: str, side: str, amount: float, price: float,
