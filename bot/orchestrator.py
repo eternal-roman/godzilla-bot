@@ -38,8 +38,6 @@ from services.strategy_engine import StrategyEngine
 from services.grid_strategy import GridStrategy
 from services.mean_reversion_strategy import MeanReversionStrategy
 from services.sentiment_service import SentimentService
-from services.kelly_sizer import KellySizer
-from services.signal_ensemble import SignalEnsemble, SignalSourceResult
 from services.learning_agents import LearningAgentOrchestrator
 from constants import Colors
 
@@ -114,12 +112,6 @@ class TradingOrchestrator:
             param_store=self._param_store,
         )
 
-        # Kelly position sizer (replaces crude Gate 8 win-rate halving)
-        self._kelly = KellySizer()
-
-        # Signal ensemble (Sharpe-weighted blending of signal sources)
-        self._ensemble = SignalEnsemble()
-
         # Learning agents (propose parameter updates from outcome analysis)
         self._learning = LearningAgentOrchestrator(self._param_store, db)
 
@@ -188,8 +180,6 @@ class TradingOrchestrator:
         await self._param_store.initialize()
         # Inject into risk manager (created externally, so use setter)
         self._risk.set_param_store(self._param_store)
-        # Load ensemble signal history from DB
-        await self._ensemble.load_state(self._db)
 
         # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
@@ -323,10 +313,6 @@ class TradingOrchestrator:
             pass
         try:
             await self._sentiment.close()
-        except Exception:
-            pass
-        try:
-            await self._ensemble.save_state(self._db)
         except Exception:
             pass
         logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} Orchestrator stopping...")
@@ -496,14 +482,6 @@ class TradingOrchestrator:
                         self._risk.update_win_rate(
                             snap.win_rate, snap.total_trades,
                         )
-
-                    # Feed per-strategy stats into risk manager for Kelly sizing
-                    try:
-                        strategy_stats = await self._journal.get_per_strategy_stats()
-                        if strategy_stats:
-                            self._risk.update_strategy_stats(strategy_stats)
-                    except Exception as e:
-                        logger.debug(f"Strategy stats update failed: {e}")
 
                     # Reset daily P&L
                     self._risk.reset_daily()
@@ -922,25 +900,37 @@ class TradingOrchestrator:
                     # or by stop/take-profit in the position monitor.
                     return
             elif getattr(self._settings.trading, 'mean_reversion_exclusive', True):
-                # MR HOLD: do not invoke trend-following AI in MR regime
+                # MR HOLD in exclusive mode: skip AI only when MR conditions
+                # are plausibly close (RSI < 35). If RSI is well above the
+                # threshold, MR won't fire for a long time — let AI evaluate
+                # the pair for potential SELL signals or informed HOLDs.
+                params = self._strategy_engine.get_strategy_params(strategy, analysis)
+                rsi_val = params.get('rsi', 50)
+                if rsi_val < 35:
+                    logger.info(
+                        f"{Colors.INFO}[MeanReversion]{Colors.RESET} "
+                        f"{pair_symbol}: HOLD (exclusive, RSI={rsi_val:.0f} -- "
+                        f"near entry zone, skipping AI)"
+                    )
+                    await self._journal.record_decision(
+                        pair=pair_symbol,
+                        action='HOLD',
+                        confidence=0.0,
+                        reasoning=f'Mean reversion HOLD; RSI {rsi_val:.0f} near zone, skipping AI',
+                        indicators=analysis.get('indicators', {}),
+                        price=current_price,
+                        portfolio_value_usd=portfolio.total_value_usd,
+                    )
+                    self._pair_cooldowns[pair_symbol] = (
+                        self._cycle_count + self._settings.trading.cooldown_hold
+                    )
+                    return
+                # RSI >= 35: MR conditions are far away, let AI evaluate
                 logger.info(
                     f"{Colors.INFO}[MeanReversion]{Colors.RESET} "
-                    f"{pair_symbol}: HOLD (exclusive mode -- skipping AI)"
+                    f"{pair_symbol}: HOLD (RSI={rsi_val:.0f} far from MR zone, "
+                    f"falling through to AI)"
                 )
-                await self._journal.record_decision(
-                    pair=pair_symbol,
-                    action='HOLD',
-                    confidence=0.0,
-                    reasoning='Mean reversion HOLD; mean_reversion_exclusive skips AI',
-                    indicators=analysis.get('indicators', {}),
-                    price=current_price,
-                    portfolio_value_usd=portfolio.total_value_usd,
-                )
-                self._pair_cooldowns[pair_symbol] = (
-                    self._cycle_count + self._settings.trading.cooldown_hold
-                )
-                return
-            # Legacy: MR HOLD falls through to trend-following AI
 
         # -- Trend Following / AI Decision --
         # Calculate fee break-even (maker entry, taker exit)
@@ -1498,6 +1488,39 @@ class TradingOrchestrator:
             logger.warning(
                 f"{Colors.WARNING}[RECONCILE]{Colors.RESET} "
                 f"Reconciliation skipped: {e}"
+            )
+        # Check for orphaned open orders on the exchange
+        await self._reconcile_open_orders()
+
+    async def _reconcile_open_orders(self) -> None:
+        """Detect open orders on the exchange that the bot does not track."""
+        recon = getattr(self._settings, 'reconciliation', None)
+        if recon is None or not recon.enabled:
+            return
+        try:
+            open_orders = await self._exchange.fetch_open_orders()
+            if not open_orders:
+                return
+            for order in open_orders:
+                oid = order.get('id', '?')
+                symbol = order.get('symbol', '?')
+                side = order.get('side', '?')
+                amount = order.get('amount', 0)
+                price = order.get('price', 0)
+                created = order.get('datetime', '?')
+                # Check if this order exists in our trade repo
+                trade = await self._trade_repo.get(oid)
+                if trade is None:
+                    logger.error(
+                        f"{Colors.ERROR}[RECONCILE]{Colors.RESET} "
+                        f"CRITICAL: orphaned open order on exchange — "
+                        f"id={oid} {side} {amount} {symbol} @ {price} "
+                        f"(created {created}). Not tracked by bot."
+                    )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[RECONCILE]{Colors.RESET} "
+                f"Open order reconciliation skipped: {e}"
             )
 
     async def _sync_exchange_trade_history(self) -> None:

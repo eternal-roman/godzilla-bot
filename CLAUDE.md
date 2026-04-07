@@ -8,12 +8,12 @@ GodzillaBot v0.4.1 is an AI-enhanced cryptocurrency trading bot on Kraken with x
 
 ```
 core/           -- entities.py, value_objects.py, enums.py (domain layer, immutable VOs)
-services/       -- 16 modules: AI, TA, risk, portfolio, fees, strategies, WebSocket, etc.
+services/       -- 18 modules: AI, TA, risk, portfolio, fees, strategies, WebSocket, learning, etc.
 exchange/       -- kraken_adapter.py (CCXT-based, nonce management)
 persistence/    -- database.py (SQLite/WAL), repositories.py (Trade, Position, MarketData)
 bot/            -- orchestrator.py (adaptive dual-speed trading loop: 5-30min analysis + 10-60s monitoring)
 ui/             -- console_app.py (headless console initialization, banner, shutdown)
-dashboard/      -- FastAPI backend: app.py, event_bus.py, ws_manager.py, routers/ (9 REST endpoints)
+dashboard/      -- FastAPI backend: app.py, event_bus.py, ws_manager.py, routers/ (13 REST routers)
 frontend/       -- React + TypeScript + Vite SPA (retro terminal theme, 6 pages)
 config.py       -- Settings dataclasses loaded from config.json
 constants.py    -- ANSI color codes
@@ -59,7 +59,7 @@ python main.py --backtest --pair BTC/USD --bars 720 --capital 600
 # Walk-forward optimization
 python main.py --backtest --optimize --pair ETH/USD --bars 2000
 
-# Tests (233 tests)
+# Tests (257 tests)
 python -m pytest tests/ -v
 ```
 
@@ -275,14 +275,13 @@ A full functional and product audit identified and addressed these items:
 - Mean reversion logging suppressed during walk-forward optimization (`_quiet` flag)
 
 **Known limitations (by design or awaiting future work):**
-- **AI Role**: Strategy routing is 100% deterministic (regime-based). AI (Grok) generates signals for trend-following entries only (~30% of decisions). The system prompt is static. Learning data is informational context injection, not adaptive behavior.
+- **AI Role**: Strategy routing is 100% deterministic (regime-based). AI (Grok) generates signals for trend-following entries only (~30% of decisions). The system prompt is static. Learning agents propose parameter changes but do not retrain or fine-tune the model.
 - **Agentic Tier**: Tier 1 (Scripted Automation). The bot reacts to signals but does not plan multi-step actions, adapt its own strategy, or reason about portfolio-level tradeoffs.
-- **Stop-Losses**: Application-level only (position_monitor polls every 60s). No exchange-side stop orders. Fast markets can gap through SL levels.
-- **Exchange Reconciliation**: Trade history is synced from Kraken on startup (cost basis populated). However, crash between order submission and DB write can still leave orphaned exchange positions invisible to the bot.
-- **Non-Atomic Trade Path**: Order submission → trade record → position update → journal entry are separate DB writes, not wrapped in a single transaction.
-- **Backtest ≠ Live**: Backtester uses simplified strategy logic and does not exercise the AI path. Cannot evaluate AI decision quality on historical data.
-- **Dashboard**: No mobile-responsive CSS. Config page is JSON textarea (validated server-side). No config change audit log.
-- **No Slippage Protection**: Market order fallback executes at whatever price is available with no max-slippage parameter.
+- **Stop-Losses**: Application-level only (position_monitor polls every 10-60s). No exchange-side stop orders. Fast markets can gap through SL levels.
+- **Exchange Reconciliation**: Trade history synced on startup. Open-order reconciliation logs orphaned orders but does not auto-cancel them. Crash between order submission and DB write can still leave orphaned positions.
+- **Backtest ≠ Live**: Backtester runs risk gates when RiskManager is provided (`main.py --backtest`) but does not exercise the AI path. Walk-forward optimization uses simplified sizing. Configurable slippage/spread friction available.
+- **Dashboard**: No mobile-responsive CSS. Config page is JSON textarea (validated server-side). Config changes require restart. Optional bearer-token auth via `GODZILLABOT_DASHBOARD_TOKEN`.
+- **Grid Portfolio Integration**: Grid fills persist to `grid_orders` table but do not write to `trades`/`positions`. Portfolio P&L and FIFO cost basis only reflect trend-following and mean-reversion trades. Grid profit is tracked separately via `grid.total_profit_usd`.
 - **Single Exchange**: Kraken only. No cross-exchange price comparison or arbitrage.
 
 ### Prior Audits

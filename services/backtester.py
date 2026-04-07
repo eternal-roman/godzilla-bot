@@ -253,11 +253,11 @@ class Backtester:
 
                 if exit_price is not None:
                     exec_exit = self._friction_sell_price(exit_price)
-                    trade_value = Decimal(str(position['entry_price'])) * Decimal(str(position['qty']))
-                    fees = calculate_fees(trade_value)
-                    fee_cost = float(fees.round_trip_fee_usd)
-                    pnl_usd = (exec_exit - position['entry_price']) * position['qty'] - fee_cost
-                    pnl_pct = pnl_usd / (position['entry_price'] * position['qty']) * 100
+                    exit_value = Decimal(str(exec_exit)) * Decimal(str(position['qty']))
+                    exit_fee = float(calculate_fees(exit_value, exit_type='taker').exit_fee_usd)
+                    pnl_usd = (exec_exit - position['entry_price']) * position['qty'] - exit_fee
+                    entry_cost = position['entry_price'] * position['qty']
+                    pnl_pct = pnl_usd / entry_cost * 100 if entry_cost > 0 else 0
                     capital += pnl_usd
 
                     trade = BacktestTrade(
@@ -327,6 +327,9 @@ class Backtester:
                                     qty = (max_pos_value / entry_fill) * 0.999
 
                         if qty > 0 and qty * entry_fill <= capital * 0.20:
+                            entry_value = Decimal(str(entry_fill)) * Decimal(str(qty))
+                            entry_fee = float(calculate_fees(entry_value, entry_type='maker').entry_fee_usd)
+                            capital -= entry_fee
                             position = {
                                 'entry_price': entry_fill,
                                 'qty': qty,
@@ -334,6 +337,7 @@ class Backtester:
                                 'tp': tp_price,
                                 'strategy': 'trend_following',
                                 'bar': i,
+                                'entry_fee': entry_fee,
                             }
                             strategy_counts['trend_following'] = strategy_counts.get('trend_following', 0) + 1
 
@@ -384,6 +388,9 @@ class Backtester:
                                     qty = (max_mr_value / entry_fill) * 0.999
 
                         if qty > 0 and qty * entry_fill <= capital * 0.10:
+                            entry_value = Decimal(str(entry_fill)) * Decimal(str(qty))
+                            entry_fee = float(calculate_fees(entry_value, entry_type='maker').entry_fee_usd)
+                            capital -= entry_fee
                             position = {
                                 'entry_price': entry_fill,
                                 'qty': qty,
@@ -391,6 +398,7 @@ class Backtester:
                                 'tp': tp_price,
                                 'strategy': 'mean_reversion',
                                 'bar': i,
+                                'entry_fee': entry_fee,
                             }
                             strategy_counts['mean_reversion'] = strategy_counts.get('mean_reversion', 0) + 1
 
@@ -418,9 +426,11 @@ class Backtester:
                                 grid_qty = (max_grid_value / grid_entry) * 0.999
 
                             if grid_qty > 0:
-                                grid_trade_value = Decimal(str(grid_entry * grid_qty))
-                                grid_fees = calculate_fees(grid_trade_value)
-                                fee_cost = float(grid_fees.round_trip_fee_usd)
+                                grid_entry_value = Decimal(str(grid_entry * grid_qty))
+                                grid_exit_value = Decimal(str(grid_exit * grid_qty))
+                                entry_fee = float(calculate_fees(grid_entry_value, entry_type='maker').entry_fee_usd)
+                                exit_fee = float(calculate_fees(grid_exit_value, exit_type='taker').exit_fee_usd)
+                                fee_cost = entry_fee + exit_fee
                                 gross_pnl = grid_profit_per_unit * grid_qty
                                 net_pnl = gross_pnl - fee_cost
 
@@ -456,11 +466,11 @@ class Backtester:
         if position is not None:
             last_raw = ohlcv_data[-1][4]
             last_price = self._friction_sell_price(last_raw)
-            end_trade_value = Decimal(str(position['entry_price'])) * Decimal(str(position['qty']))
-            end_fees = calculate_fees(end_trade_value)
-            end_fee_cost = float(end_fees.round_trip_fee_usd)
-            pnl_usd = (last_price - position['entry_price']) * position['qty'] - end_fee_cost
-            pnl_pct = pnl_usd / (position['entry_price'] * position['qty']) * 100
+            end_exit_value = Decimal(str(last_price)) * Decimal(str(position['qty']))
+            end_exit_fee = float(calculate_fees(end_exit_value, exit_type='taker').exit_fee_usd)
+            pnl_usd = (last_price - position['entry_price']) * position['qty'] - end_exit_fee
+            entry_cost = position['entry_price'] * position['qty']
+            pnl_pct = pnl_usd / entry_cost * 100 if entry_cost > 0 else 0
             capital += pnl_usd
             trades.append(BacktestTrade(
                 entry_bar=position['bar'],

@@ -7,10 +7,11 @@ GodzillaBot v0.4.1 is an AI-enhanced crypto trading bot on Kraken with xAI Grok 
 **File structure:**
 ```
 core/          -- entities.py, value_objects.py, enums.py (domain layer)
-services/      -- 16 modules: ai_decision_engine, technical_analysis, risk_manager,
+services/      -- 18 modules: ai_decision_engine, technical_analysis, risk_manager,
                   portfolio_tracker, fee_calculator, market_data_service, websocket_feed,
                   position_monitor, trade_journal, sentiment_service, backtester,
-                  pair_scanner, strategy_engine, grid_strategy, mean_reversion_strategy
+                  pair_scanner, strategy_engine, grid_strategy, mean_reversion_strategy,
+                  parameter_store, learning_agents, trade_risk_pipeline
 exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
 persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
 bot/           -- orchestrator.py (dual-speed trading loop)

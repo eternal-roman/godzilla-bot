@@ -20,20 +20,6 @@ async def get_strategy_performance(request: Request) -> dict:
         return {"strategies": {}, "error": str(e)}
 
 
-@router.get("/strategy/ensemble-weights")
-async def get_ensemble_weights(request: Request) -> dict:
-    """Return current signal ensemble weights."""
-    orchestrator = getattr(request.app.state, 'orchestrator', None)
-    if not orchestrator:
-        return {"weights": {}}
-
-    try:
-        weights = orchestrator._ensemble.get_weights()
-        return {"weights": weights}
-    except Exception:
-        return {"weights": {}}
-
-
 @router.get("/strategy/parameters")
 async def get_strategy_parameters(request: Request) -> dict:
     """Return current strategy-related parameters from the store."""

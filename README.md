@@ -61,6 +61,9 @@ services/                      # Business logic
   strategy_engine.py           # Market regime detection, strategy routing
   grid_strategy.py             # Adaptive grid trading for ranging markets
   mean_reversion_strategy.py   # Oversold bounce scalping (RSI + Bollinger)
+  parameter_store.py           # Centralized trading parameters with DB persistence
+  learning_agents.py           # Parameter tuning agents (indicator, strategy, regime, risk)
+  trade_risk_pipeline.py       # Shared risk assessment for live and backtest
 
 exchange/                      # External integrations
   kraken_adapter.py            # CCXT-based Kraken API with nonce management
@@ -205,15 +208,20 @@ python -m pytest tests/ -v
 python -m pytest tests/test_services.py -v
 ```
 
-Test coverage (233 tests):
-- **test_core.py**: Value objects, entities, domain logic
-- **test_services.py**: Fee calculator, technical analysis (RSI, MACD, ATR, Donchian, EMA, Bollinger, OBV), risk manager, strategies, regime detection, multi-timeframe
-- **test_integration.py**: Database, portfolio tracking, FIFO cost basis, trade journal formulas, position monitor SL/TP, end-to-end flows
+Test coverage (257 tests):
+- **test_core.py**: Value objects, entities, domain invariants
+- **test_services.py**: Fee calculator, technical analysis, risk manager (10 gates), strategies, regime detection
+- **test_integration.py**: Database, portfolio tracking, FIFO cost basis, trade journal formulas, position monitor SL/TP
+- **test_kraken_adapter.py**: Nonce monotonicity, asset mapping, base64 padding
+- **test_pair_scanner.py**: Scoring formula, pair discovery filters
+- **test_parameter_store.py**: ParameterStore CRUD, rollback, audit history
 - **test_session_context.py**: FOREX session awareness, volatility bias
-- **test_sentiment.py**: Fear & Greed classification boundaries, API fallback chain
-- **test_websocket.py**: Order book updates, bid/ask imbalance, spread calculation, depth truncation
-- **test_pair_scanner.py**: Scoring formula validation, pair discovery filters, stablecoin exclusion
-- **test_kraken_adapter.py**: Nonce monotonicity, asset mapping roundtrips, base64 padding fix
+- **test_sentiment.py**: Fear & Greed classification boundaries, API fallback
+- **test_websocket.py**: Order book updates, bid/ask imbalance, spread, depth truncation
+- **test_gate9_session_scaling.py**: Session-based position size scaling multipliers
+- **test_backtester_friction.py**: Slippage/spread friction, equity curve consistency
+- **test_trade_risk_pipeline.py**: Backtest/live risk gate parity
+- **test_admin_server.py**: Admin bind address parsing
 
 ## Requirements
 

@@ -978,7 +978,9 @@ def analyze_pair(
             regime = 'downtrend'
         else:
             regime = 'ranging'
-    if bb and bb.details.get('squeeze'):
+    # BB squeeze overrides to consolidating ONLY in non-trending regimes.
+    # A squeeze during a strong trend is a continuation pattern, not ranging.
+    if bb and bb.details.get('squeeze') and regime in ('ranging', 'unknown'):
         regime = 'consolidating'
 
     # Current price info

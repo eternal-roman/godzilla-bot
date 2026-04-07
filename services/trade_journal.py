@@ -399,9 +399,8 @@ class TradeJournal:
         gross_loss = abs(sum(r['outcome_pnl_usd'] or 0 for r in losses))
         profit_factor = gross_profit / gross_loss if gross_loss > 0 else float('inf')
 
-        # Return-to-risk ratio (mean return / std of returns).
-        # NOTE: This is NOT an annualized Sharpe ratio -- it is a simple
-        # per-trade mean/std ratio used as a rough risk-adjusted return estimate.
+        # Annualized Sharpe ratio from per-trade returns.
+        # Estimate trades/year from the data span, then scale.
         all_pnl_pcts = [r['outcome_pnl_pct'] or 0 for r in rows]
         mean_ret = sum(all_pnl_pcts) / len(all_pnl_pcts)
         if len(all_pnl_pcts) > 1:
@@ -409,17 +408,36 @@ class TradeJournal:
             std_ret = math.sqrt(variance) if variance > 0 else 0.001
         else:
             std_ret = 0.001
-        sharpe_estimate = mean_ret / std_ret if std_ret > 0 else 0.0
+        per_trade_sharpe = mean_ret / std_ret if std_ret > 0 else 0.0
+        # Annualize: estimate trades per year from timestamps
+        trades_per_year = 365.0  # default fallback
+        sorted_rows = sorted(rows, key=lambda r: r.get('timestamp') or '')
+        if len(sorted_rows) >= 2:
+            try:
+                first_ts_raw = sorted_rows[0].get('timestamp')
+                last_ts_raw = sorted_rows[-1].get('timestamp')
+                if first_ts_raw and last_ts_raw:
+                    from datetime import datetime as _dt
+                    first_ts = _dt.fromisoformat(str(first_ts_raw))
+                    last_ts = _dt.fromisoformat(str(last_ts_raw))
+                    span_days = max((last_ts - first_ts).total_seconds() / 86400, 1.0)
+                    trades_per_year = len(sorted_rows) / span_days * 365.0
+            except (ValueError, TypeError):
+                pass
+        sharpe_estimate = per_trade_sharpe * math.sqrt(trades_per_year)
 
-        # Max drawdown from sequential P&L
-        cumulative = 0.0
-        peak = 0.0
+        # Max drawdown: peak-to-trough on cumulative equity percentage
+        # Uses percentage-of-peak (consistent with backtester), not raw pp.
+        cumulative = 100.0  # start at 100%
+        peak = 100.0
         max_dd = 0.0
         for r in reversed(list(rows)):
-            cumulative += (r['outcome_pnl_pct'] or 0)
+            pct_change = (r['outcome_pnl_pct'] or 0) / 100.0
+            cumulative *= (1.0 + pct_change)
             peak = max(peak, cumulative)
-            dd = peak - cumulative
+            dd = (peak - cumulative) / peak if peak > 0 else 0.0
             max_dd = max(max_dd, dd)
+        max_dd *= 100.0  # back to percentage points for display
 
         # Per-pair breakdown
         per_pair: Dict[str, Dict[str, Any]] = defaultdict(

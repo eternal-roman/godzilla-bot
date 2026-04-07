@@ -10,12 +10,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 
+from decimal import Decimal
+
 from config import RiskConfig, TradingConfig
 from exchange.kraken_adapter import KrakenExchangeAdapter
 from persistence.repositories import PositionRepository, TradeRepository
 from persistence.database import Database
 from core.value_objects import TradingPair, Price, Quantity
 from core.entities import Trade, Position
+from services.fee_calculator import calculate_fees
 from services.websocket_feed import KrakenWebSocketFeed
 from constants import Colors
 
@@ -53,6 +56,7 @@ class PositionMonitor:
         # Circuit breaker state
         self._portfolio_peak: float = 0.0
         self._halted: bool = False
+        self._halt_peak: float = 0.0  # peak at time of halt
 
     @property
     def is_halted(self) -> bool:
@@ -130,11 +134,28 @@ class PositionMonitor:
         symbol = position.trading_pair_symbol
 
         # Get current price -- prefer WebSocket for speed, fall back to REST
+        # Reject WS prices older than MAX_PRICE_AGE_SEC to avoid stale data.
+        MAX_PRICE_AGE_SEC = 30
         current_price = None
         if self._ws_feed and self._ws_feed.connected:
             tick = await self._ws_feed.get_price(symbol)
             if tick and tick.get("last"):
-                current_price = float(tick["last"])
+                ts = tick.get("timestamp") or tick.get("ts")
+                stale = False
+                if ts:
+                    try:
+                        tick_dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+                        age = (datetime.now(timezone.utc) - tick_dt).total_seconds()
+                        if age > MAX_PRICE_AGE_SEC:
+                            stale = True
+                            logger.debug(
+                                f"WS price for {symbol} is {age:.0f}s old, "
+                                f"falling back to REST"
+                            )
+                    except (ValueError, TypeError):
+                        pass  # can't parse timestamp; use the price anyway
+                if not stale:
+                    current_price = float(tick["last"])
 
         if current_price is None:
             try:
@@ -239,8 +260,11 @@ class PositionMonitor:
         symbol = position.trading_pair_symbol
         qty = float(position.quantity.value)
         entry = float(position.entry_price.value)
-        pnl_usd = (current_price - entry) * qty
-        pnl_pct = (current_price - entry) / entry * 100 if entry > 0 else 0
+        # Deduct exit fee from P&L (maker entry fee already embedded in cost basis)
+        trade_value = Decimal(str(current_price)) * Decimal(str(qty))
+        exit_fee = float(calculate_fees(trade_value, exit_type='taker').exit_fee_usd)
+        pnl_usd = (current_price - entry) * qty - exit_fee
+        pnl_pct = pnl_usd / (entry * qty) * 100 if entry > 0 else 0
 
         # Compute hold duration from position open time
         hold_hours = 0.0
@@ -277,12 +301,17 @@ class PositionMonitor:
                 exec_price = order.get('average') or order.get('price') or current_price
 
                 # Record the trade
+                filled_qty = order.get('filled') or qty
                 trade = Trade.create_market_sell(
                     pair=TradingPair.from_symbol(symbol),
-                    quantity=Quantity(order.get('filled') or qty),
+                    quantity=Quantity(filled_qty),
                     price=Price(exec_price),
                 )
                 trade.execute(Price(exec_price))
+                exec_value = Decimal(str(exec_price)) * Decimal(str(filled_qty))
+                trade.fee_cost = float(
+                    calculate_fees(exec_value, exit_type='taker').exit_fee_usd
+                )
 
                 # Close the position
                 position.close(Price(exec_price))
@@ -291,6 +320,13 @@ class PositionMonitor:
                 async with self._db.write_transaction():
                     await self._trade_repo.save(trade, commit=False)
                     await self._position_repo.save(position, commit=False)
+
+                # Recalculate P&L with actual execution price and fee
+                actual_fee = float(trade.fee_cost)
+                pnl_usd = (exec_price - entry) * filled_qty - actual_fee
+                pnl_pct = pnl_usd / (entry * filled_qty) * 100 if entry > 0 else 0
+                result['pnl_usd'] = pnl_usd
+                result['pnl_pct'] = pnl_pct
 
                 logger.info(
                     f"{Colors.SUCCESS}[Monitor]{Colors.RESET} "
@@ -327,6 +363,20 @@ class PositionMonitor:
         """
         if portfolio_value <= 0:
             return
+
+        # Auto-reset: if halted and portfolio recovers above recovery threshold
+        recovery_pct = getattr(self._risk_config, 'circuit_breaker_recovery_pct', 0.0)
+        if (self._halted and recovery_pct > 0
+                and self._halt_peak > 0
+                and portfolio_value >= self._halt_peak * (1.0 - recovery_pct)):
+            logger.warning(
+                f"{Colors.WARNING}[CIRCUIT BREAKER]{Colors.RESET} "
+                f"Auto-reset: portfolio ${portfolio_value:,.2f} recovered above "
+                f"{1.0 - recovery_pct:.0%} of halt peak ${self._halt_peak:,.2f}. "
+                f"Resuming trading."
+            )
+            self._halted = False
+            self._portfolio_peak = portfolio_value
 
         # Track portfolio peak
         if portfolio_value > self._portfolio_peak:
@@ -366,10 +416,18 @@ class PositionMonitor:
 
             if not dry_run:
                 self._halted = True
-                logger.error(
-                    f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
-                    f"Trading HALTED. Manual intervention required."
-                )
+                self._halt_peak = self._portfolio_peak
+                if recovery_pct > 0:
+                    logger.error(
+                        f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
+                        f"Trading HALTED. Will auto-reset if portfolio recovers "
+                        f"above {1.0 - recovery_pct:.0%} of peak."
+                    )
+                else:
+                    logger.error(
+                        f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
+                        f"Trading HALTED. Manual intervention required."
+                    )
             else:
                 logger.error(
                     f"{Colors.ERROR}[CIRCUIT BREAKER][DRY RUN]{Colors.RESET} "

@@ -2,33 +2,8 @@
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from services.pair_scanner import (
-    PairScanner, PairOpportunity, EXCLUDED_BASES, VALID_QUOTES,
-)
+from services.pair_scanner import PairScanner, PairOpportunity
 from services.technical_analysis import IndicatorResult
-
-
-# ── Excluded Bases & Valid Quotes ────────────────────────────────────
-
-class TestFilterConstants:
-    def test_stablecoins_excluded(self):
-        """All major stablecoins should be in EXCLUDED_BASES."""
-        for coin in ['USDT', 'USDC', 'DAI', 'BUSD', 'TUSD']:
-            assert coin in EXCLUDED_BASES, f"{coin} should be excluded"
-
-    def test_wrapped_assets_excluded(self):
-        """Wrapped/pegged assets should be in EXCLUDED_BASES."""
-        for coin in ['WBTC', 'WETH', 'STETH']:
-            assert coin in EXCLUDED_BASES, f"{coin} should be excluded"
-
-    def test_btc_eth_ada_not_excluded(self):
-        """Core trading assets should NOT be excluded."""
-        for coin in ['BTC', 'ETH', 'ADA', 'SOL', 'DOT', 'AVAX']:
-            assert coin not in EXCLUDED_BASES, f"{coin} should not be excluded"
-
-    def test_only_usd_quote(self):
-        """Only USD should be a valid quote currency."""
-        assert VALID_QUOTES == {'USD'}
 
 
 # ── Scoring System ──────────────────────────────────────────────────

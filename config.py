@@ -73,6 +73,9 @@ class RiskConfig:
     trailing_stop_atr_multiplier: float = 1.5
     trailing_stop_base_pct: float = 0.03  # base trailing stop distance as fraction of price
     emergency_drawdown_pct: float = 0.10  # 10% circuit breaker
+    # Auto-reset: 0 = disabled (default); e.g. 0.05 = resume when portfolio
+    # recovers to within 5% of the peak at which the halt triggered.
+    circuit_breaker_recovery_pct: float = 0.0
 
 
 @dataclass
@@ -197,6 +200,7 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.risk.trailing_stop_enabled = risk.get('trailing_stop_enabled', settings.risk.trailing_stop_enabled)
             settings.risk.trailing_stop_atr_multiplier = risk.get('trailing_stop_atr_multiplier', settings.risk.trailing_stop_atr_multiplier)
             settings.risk.emergency_drawdown_pct = risk.get('emergency_drawdown_pct', settings.risk.emergency_drawdown_pct)
+            settings.risk.circuit_breaker_recovery_pct = float(risk.get('circuit_breaker_recovery_pct', settings.risk.circuit_breaker_recovery_pct))
             settings.risk.max_total_invested_pct = risk.get('max_total_invested_pct', settings.risk.max_total_invested_pct)
             settings.risk.min_cash_reserve_pct = risk.get('min_cash_reserve_pct', settings.risk.min_cash_reserve_pct)
             settings.risk.risk_per_trade_pct = risk.get('risk_per_trade_pct', settings.risk.risk_per_trade_pct)

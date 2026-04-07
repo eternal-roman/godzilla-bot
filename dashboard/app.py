@@ -171,6 +171,13 @@ def create_app(
         allow_headers=["*"],
     )
 
+    # Optional bearer-token auth on write endpoints
+    from dashboard.auth import DashboardAuthMiddleware
+    dashboard_token = os.getenv("GODZILLABOT_DASHBOARD_TOKEN", "").strip()
+    if dashboard_token:
+        app.add_middleware(DashboardAuthMiddleware, token=dashboard_token)
+        logger.info("[Dashboard] Auth enabled — write endpoints require Bearer token")
+
     # Register REST routers
     from dashboard.routers import (
         portfolio, trades, decisions, config,

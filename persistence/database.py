@@ -177,20 +177,6 @@ class Database:
             "CREATE INDEX IF NOT EXISTS idx_param_audit_ts "
             "ON parameter_audit(timestamp DESC)")
 
-        # Signal ensemble history -- tracks signal source accuracy
-        await self._connection.execute("""
-            CREATE TABLE IF NOT EXISTS signal_ensemble_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_name TEXT NOT NULL,
-                predicted_direction TEXT NOT NULL,
-                actual_return_pct REAL NOT NULL,
-                timestamp TIMESTAMP NOT NULL
-            )
-        """)
-        await self._connection.execute(
-            "CREATE INDEX IF NOT EXISTS idx_ensemble_source "
-            "ON signal_ensemble_history(source_name, timestamp DESC)")
-
         # Learning proposals -- agent-proposed parameter changes
         await self._connection.execute("""
             CREATE TABLE IF NOT EXISTS learning_proposals (
