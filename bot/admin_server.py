@@ -21,7 +21,8 @@ def _parse_bind(bind: str) -> tuple:
         try:
             return host.strip() or '127.0.0.1', int(port_s)
         except ValueError:
-            return bind, 9099
+            # Bad port token (e.g. non-numeric); still use parsed host for TCPSite
+            return host.strip() or '127.0.0.1', 9099
     return bind, 9099
 
 
