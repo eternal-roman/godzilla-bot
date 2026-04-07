@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-GodzillaBot v0.4.1 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
+GodzillaBot v0.4.2 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
 
 ## Repository Structure
 
@@ -108,7 +108,7 @@ All indicators (including ATR) return `IndicatorResult(name, value, signal, deta
 - WebSocket v2: https://docs.kraken.com/api/docs/websocket-v2/add_order
 
 ### Authentication & Nonces
-- Nonce: unsigned 64-bit integer, **microsecond precision** (`time.time() * 1_000_000`)
+- Nonce: unsigned 64-bit integer, **nanosecond precision** (`time.time() * 1_000_000_000`)
 - Each nonce must be strictly greater than the previous one seen by the server for that API key
 - Kraken offers a configurable "nonce window" per API key in account settings — increase it if seeing `EAPI:Invalid nonce` errors
 - HMAC-SHA512 signature: `SHA256(nonce + POST data)` → prepend URI path → HMAC with base64-decoded secret
@@ -294,3 +294,10 @@ A second audit (2026-04-06) identified and fixed (PR #17):
 - 3 bugs fixed (stale cache fallback, SELL fee overcalculation, donchian_55 signal not wired)
 - 1 redundant gate removed (strategy_engine RSI pre-filter duplicated MR's own gate)
 - 3 naming standardizations (portfolio_value_usd, ATR IndicatorResult, current_unrealized_pnl_pct)
+
+A third zero-skip audit (2026-04-06, 123 files / 24,658 lines) identified 72 findings. Fixed in v0.4.2:
+- 7 HIGH: ParameterStore bypass in MR/grid strategies, Sharpe annualization broken, IOC fill misreport, config write-before-validate, pair normalization for 4+ char tickers
+- 12 MEDIUM: OHLCV DESC ordering, WebSocket auth bypass, emergency halt without peak, version mismatches, trailing_stop_base_pct not loadable, grid batch truncation, WS lock inconsistency, CI version check incomplete, SECURITY.md public disclosure
+- 20 LOW: missing __rmul__, stale docs, Decimal precision, cooldown on AI exception, console_enabled wiring, singleton asserts, job eviction, slippage fallback, .env.* gitignore, pydantic dep, favicon 404
+- 6 dead code items removed, 5 test issues fixed
+- USD-equivalent stablecoin support: USDC/USDT added to trade sync, FIFO cost basis, cash balance consolidation, and market router normalization

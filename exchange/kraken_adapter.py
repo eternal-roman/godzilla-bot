@@ -454,7 +454,8 @@ class KrakenExchangeAdapter:
                 market_order = await self.execute_slippage_capped_remainder(
                     symbol, side, remaining, max_market_slippage_pct,
                 )
-                market_filled = market_order.get('filled', remaining) or remaining
+                market_filled_raw = market_order.get('filled')
+                market_filled = market_filled_raw if market_filled_raw is not None else remaining
                 market_avg = market_order.get('average') or market_order.get('price', price)
 
                 # Compute blended average price

@@ -1,8 +1,8 @@
-# GodzillaBot v0.4.1 Cursor Rules
+# GodzillaBot v0.4.2 Cursor Rules
 
 ## Architecture Overview
 
-GodzillaBot v0.4.1 is an AI-enhanced crypto trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management.
+GodzillaBot v0.4.2 is an AI-enhanced crypto trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management.
 
 **File structure:**
 ```

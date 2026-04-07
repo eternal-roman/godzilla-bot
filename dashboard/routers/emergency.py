@@ -36,7 +36,7 @@ async def emergency_stop(request: Request, body: EmergencyStopRequest):
     positions_closed = 0
 
     # Halt the position monitor (same as circuit breaker)
-    monitor._halted = True
+    monitor.halt(getattr(orchestrator, '_last_portfolio_value', 0.0))
     orchestrator._running = False
 
     logger.warning("[EMERGENCY STOP] Kill switch activated via dashboard")
@@ -63,7 +63,7 @@ async def emergency_stop(request: Request, body: EmergencyStopRequest):
                             ) or getattr(
                                 orchestrator._settings.trading,
                                 'max_market_slippage_pct', 0.0,
-                            )
+                            ) or 2.0  # 2% fallback to avoid zero-slippage failures
                             await orchestrator._exchange.execute_slippage_capped_remainder(
                                 sym, 'sell', float(pos.quantity.value), slip,
                             )

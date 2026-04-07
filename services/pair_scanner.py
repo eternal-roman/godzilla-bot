@@ -16,7 +16,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Any, Set
+from typing import Dict, List, Optional, Any
 
 from exchange.kraken_adapter import KrakenExchangeAdapter
 from core.value_objects import TradingPair

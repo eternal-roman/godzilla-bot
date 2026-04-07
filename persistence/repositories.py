@@ -55,13 +55,13 @@ class TradeRepository:
     ) -> List[Dict[str, Any]]:
         """Get trade history for an asset across USD-equivalent quotes.
 
-        Queries both USD and USDC by default. USDC is treated as
-        USD-equivalent for FIFO cost basis (1 USDC ~= 1 USD).
+        Queries USD, USDC, and USDT by default. All three are treated as
+        USD-equivalent for FIFO cost basis (1 USDC/USDT ~= 1 USD).
         Only USD-family quotes are included to avoid mixing unrelated
         currencies (e.g. BTC/EUR).
         """
         if quotes is None:
-            quotes = ['USD', 'USDC']
+            quotes = ['USD', 'USDC', 'USDT']
         placeholders = ','.join('?' * len(quotes))
         rows = await self._db.fetchall(
             f"SELECT * FROM trades WHERE pair_base = ? AND pair_quote IN ({placeholders}) "
@@ -111,7 +111,7 @@ class TradeRepository:
                 'id': r['id'] + '_quote',
                 'side': implicit_side,
                 'amount': quote_amount,
-                'price': 1.0,  # 1 USDC = 1 USD equivalent
+                'price': 1.0,  # assumes USD-pegged stablecoin (USDC, USDT, DAI)
                 'cost': quote_amount,
                 'fee': {'cost': 0},  # fee already counted on the base side
                 'timestamp': r['created_at'],
@@ -322,8 +322,8 @@ class MarketDataRepository:
 
     async def get_recent_ohlcv(self, base: str, quote: str, timeframe: str, limit: int = 100) -> List[Dict]:
         rows = await self._db.fetchall(
-            "SELECT * FROM ohlcv_data WHERE pair_base = ? AND pair_quote = ? AND timeframe = ? "
-            "ORDER BY timestamp DESC LIMIT ?", (base, quote, timeframe, limit))
+            "SELECT * FROM (SELECT * FROM ohlcv_data WHERE pair_base = ? AND pair_quote = ? AND timeframe = ? "
+            "ORDER BY timestamp DESC LIMIT ?) sub ORDER BY timestamp ASC", (base, quote, timeframe, limit))
         return [dict(r) for r in rows]
 
     def _row_to_market_data(self, row) -> MarketData:

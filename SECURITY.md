@@ -2,8 +2,10 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability, please report it via [GitHub Issues](https://github.com/eternal-roman/GodzillaBot/issues) with the `security` label.
+If you discover a security vulnerability, please report it privately via
+[GitHub Security Advisories](https://github.com/eternal-roman/GodzillaBot/security/advisories/new).
 
+- **Do not** file security vulnerabilities as public GitHub Issues.
 - Do not include proof-of-concept exploit code in public issues or PRs.
 - We will acknowledge reports within 48 hours.
 

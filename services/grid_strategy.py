@@ -183,7 +183,7 @@ class GridStrategy:
             return None
 
         # Grid spacing from ATR
-        grid_spacing = atr * self._spacing_atr_mult
+        grid_spacing = atr * self._eff_spacing_mult
         if grid_spacing <= 0:
             return None
 
@@ -192,7 +192,7 @@ class GridStrategy:
         if grid_range <= 0:
             return None
         num_levels = int(grid_range / grid_spacing)
-        num_levels = max(self._min_levels, min(self._max_levels, num_levels))
+        num_levels = max(self._eff_min_levels, min(self._eff_max_levels, num_levels))
         if num_levels <= 0:
             return None
 
@@ -215,7 +215,7 @@ class GridStrategy:
             'XRP': 1.0,
             'LINK': 0.1,
         }
-        base_asset = pair.split('/')[0] if '/' in pair else pair.replace('USD', '').replace('EUR', '')
+        base_asset = pair.split('/')[0] if '/' in pair else pair
         min_qty = MIN_ORDER_SIZES.get(base_asset)
         if min_qty is not None and qty_per_level < min_qty:
             logger.warning(
@@ -294,6 +294,13 @@ class GridStrategy:
                 ]
 
                 results = await self._exchange.create_orders_batch(order_requests)
+
+                if len(results) < len(grid.levels):
+                    logger.warning(
+                        f"[Grid] Batch returned {len(results)} results for "
+                        f"{len(grid.levels)} levels — falling back to sequential"
+                    )
+                    raise RuntimeError("Incomplete batch response")
 
                 # Map returned order IDs back to grid levels
                 for level, result in zip(grid.levels, results):

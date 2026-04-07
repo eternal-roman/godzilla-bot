@@ -199,6 +199,7 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.risk.max_open_positions = risk.get('max_open_positions', settings.risk.max_open_positions)
             settings.risk.trailing_stop_enabled = risk.get('trailing_stop_enabled', settings.risk.trailing_stop_enabled)
             settings.risk.trailing_stop_atr_multiplier = risk.get('trailing_stop_atr_multiplier', settings.risk.trailing_stop_atr_multiplier)
+            settings.risk.trailing_stop_base_pct = risk.get('trailing_stop_base_pct', settings.risk.trailing_stop_base_pct)
             settings.risk.emergency_drawdown_pct = risk.get('emergency_drawdown_pct', settings.risk.emergency_drawdown_pct)
             settings.risk.circuit_breaker_recovery_pct = float(risk.get('circuit_breaker_recovery_pct', settings.risk.circuit_breaker_recovery_pct))
             settings.risk.max_total_invested_pct = risk.get('max_total_invested_pct', settings.risk.max_total_invested_pct)
@@ -278,12 +279,14 @@ def load_settings(config_path: str = "config.json") -> Settings:
         settings.trading.grid_min_confidence, 0.0, 1.0, 'grid_min_confidence')
     settings.trading.grid_fee_edge_multiplier = _clamp(
         settings.trading.grid_fee_edge_multiplier, 1.0, 5.0, 'grid_fee_edge_multiplier')
-    settings.trading.max_market_slippage_pct = max(
-        0.0, min(50.0, settings.trading.max_market_slippage_pct))
-    settings.trading.max_emergency_slippage_pct = max(
-        0.0, min(50.0, settings.trading.max_emergency_slippage_pct))
-    settings.backtest_slippage_pct = max(0.0, min(10.0, settings.backtest_slippage_pct))
-    settings.backtest_half_spread_pct = max(0.0, min(5.0, settings.backtest_half_spread_pct))
+    settings.trading.max_market_slippage_pct = _clamp(
+        settings.trading.max_market_slippage_pct, 0.0, 50.0, 'max_market_slippage_pct')
+    settings.trading.max_emergency_slippage_pct = _clamp(
+        settings.trading.max_emergency_slippage_pct, 0.0, 50.0, 'max_emergency_slippage_pct')
+    settings.backtest_slippage_pct = _clamp(
+        settings.backtest_slippage_pct, 0.0, 10.0, 'backtest_slippage_pct')
+    settings.backtest_half_spread_pct = _clamp(
+        settings.backtest_half_spread_pct, 0.0, 5.0, 'backtest_half_spread_pct')
 
     # Attach clamping warnings to settings for API consumers
     settings._clamped_warnings = clamped  # type: ignore[attr-defined]

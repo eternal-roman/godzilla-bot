@@ -5,6 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-04-06
+
+### Fixed
+
+- **ParameterStore bypass**: mean reversion strategy now uses `_sl_pct` / `_size_mult` properties instead of hardcoded constants; grid strategy uses `_eff_*` properties for levels/spacing — learning agent parameter tuning now takes effect
+- **Sharpe annualization**: trade journal `_compute_snapshot` now SELECTs `closed_at` column; annualization uses actual trade timestamps instead of always falling back to 365 trades/year
+- **IOC fill misreport**: Kraken adapter market fallback uses explicit `None` check instead of falsy-or, preventing `filled: 0` from being treated as `remaining`
+- **Config write-before-validate**: config router now writes to temp file, validates, then atomically replaces original — corrupted JSON no longer persists on validation failure
+- **Pair normalization**: market router handles variable-length tickers (DOGE, MATIC, AVAX) using known quote currency suffix matching instead of 3-char assumption
+- **OHLCV ordering**: `get_recent_ohlcv` returns most recent N candles in chronological (ASC) order via subquery, preventing silent indicator inversion
+- **WebSocket auth**: `/ws` endpoint now requires `?token=` when dashboard auth is enabled; token comparison uses `hmac.compare_digest` (constant-time)
+- **Emergency/admin halt**: uses new `monitor.halt(portfolio_value)` method that sets `_halt_peak`, preventing immediate auto-un-halt when recovery mode is enabled
+- **Version strings**: fixed stale `v0.2.0` in `ui/console_app.py` log message and `frontend/Sidebar.tsx`
+- **Grid batch truncation**: incomplete batch responses from exchange now fall back to sequential placement instead of silently dropping unplaced levels
+- **WebSocket feed locks**: `get_bid_ask_imbalance()` and `get_spread()` now use async lock, consistent with `get_price()`
+- **Cooldown on AI error**: orchestrator sets 2-cycle cooldown when `_analyze_and_trade` raises, preventing rapid API credit burn
+- **Test fixes**: integration test asserts correct method (`execute_slippage_capped_remainder`), `RiskManager` constructed with `TradingConfig`, `session_phase='middle'` corrected to `'mid'`, session context test includes failure details
+
+### Added
+
+- `PositionMonitor.halt(portfolio_value)` public method for safe circuit breaker activation with peak tracking
+- `setup_logging()` `console_enabled` parameter — `logging.console_enabled` config now works
+- `config.py` loads `trailing_stop_base_pct` from config.json (was stuck at default 0.03)
+- Slippage config fields (`max_market_slippage_pct`, `max_emergency_slippage_pct`, `backtest_slippage_pct`, `backtest_half_spread_pct`) now emit clamping warnings via `_clamp()`
+- `Price.__rmul__` and `Quantity.__rmul__` — scalar-first multiplication (`3 * Price('5')`) now works
+- Backtest job store eviction at 50 entries to prevent unbounded memory growth
+- Emergency stop defaults to 2% slippage when no slippage config is set (was 0%, causing market order failures)
+- Learning proposals API filters by `agent` parameter for non-pending statuses
+- `.gitignore`: `.env.*` pattern covers `.env.production`, `.env.local`, etc.
+- `pydantic` added to `pyproject.toml` dashboard optional dependencies
+- CI version check now covers `CLAUDE.md` and `.cursorrules`
+
+### Changed
+
+- **USD-equivalent stablecoin support**: USDC and USDT balances now count toward portfolio cash total (previously only USD); trade history sync imports `/USDT` trades; FIFO cost basis queries include USDT; market router normalizes USDC-quoted pairs
+- Dashboard singleton guards use `RuntimeError` instead of bare `assert` (safe under `python -O`)
+- `SECURITY.md` directs vulnerability reports to GitHub Security Advisories (was public issues)
+- `fee_cost` comment on `Trade` entity corrected from "round-trip" to "single-leg"
+- CLAUDE.md nonce documentation corrected from microsecond to nanosecond precision
+- Backtester grid fee calculation uses proper Decimal arithmetic (`Decimal(str(a)) * Decimal(str(b))`)
+- Grid strategy `base_asset` extraction uses slash-split only (removed fragile `.replace('USD', '')` fallback)
+- SQLite busy timeout set to 30s (was default 5s)
+- `frontend/package.json` version synced to 0.4.2
+- `frontend/index.html` uses inline data URI favicon (was 404 for missing `/favicon.svg`)
+
+### Removed
+
+- Unused imports: `Set` (pair_scanner), `Position` (portfolio_tracker), `Decimal` (market_data_service), `asyncio` (sentiment_service), `sys` (dashboard/app), `os` (dashboard/auth)
+- Dead `get_logger()` function from `logging_setup.py`
+
+[0.4.2]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.1...v0.4.2
+
 ## [0.4.1] - 2026-04-06
 
 ### Added

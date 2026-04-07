@@ -11,7 +11,6 @@ Historical analysis shows:
   - Extreme Greed (75-100): often precedes corrections
 """
 
-import asyncio
 import logging
 from typing import Dict, Any, Optional
 

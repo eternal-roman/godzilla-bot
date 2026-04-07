@@ -8,7 +8,6 @@ import logging
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from core.entities import Position
 from persistence.repositories import TradeRepository, PositionRepository
 logger = logging.getLogger(__name__)
 
@@ -64,7 +63,8 @@ class PortfolioTracker:
         Returns:
             PortfolioSummary with all positions and P&L.
         """
-        cash = balances.get('USD', 0.0)
+        # Include USD-equivalent stablecoins in cash total
+        cash = balances.get('USD', 0.0) + balances.get('USDC', 0.0) + balances.get('USDT', 0.0)
         positions_detail = []
         total_invested = 0.0
         total_current = 0.0

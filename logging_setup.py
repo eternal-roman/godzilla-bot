@@ -19,12 +19,17 @@ class ConsoleFormatter(logging.Formatter):
         return f"[{level}] {msg}"
 
 
-def setup_logging(level: str = "INFO", log_file: Optional[str] = None) -> None:
+def setup_logging(
+    level: str = "INFO",
+    log_file: Optional[str] = None,
+    console_enabled: bool = True,
+) -> None:
     """Configure application logging.
 
     Args:
         level: Log level string (DEBUG, INFO, WARNING, ERROR).
         log_file: Optional path to log file.
+        console_enabled: Whether to add console handler (default True).
     """
     root_logger = logging.getLogger()
     root_logger.setLevel(getattr(logging, level.upper(), logging.INFO))
@@ -33,9 +38,10 @@ def setup_logging(level: str = "INFO", log_file: Optional[str] = None) -> None:
     root_logger.handlers.clear()
 
     # Console handler with clean formatting
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setFormatter(ConsoleFormatter())
-    root_logger.addHandler(console_handler)
+    if console_enabled:
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setFormatter(ConsoleFormatter())
+        root_logger.addHandler(console_handler)
 
     # File handler if specified (rotates at 10 MB, keeps 5 backups)
     if log_file:
@@ -53,13 +59,3 @@ def setup_logging(level: str = "INFO", log_file: Optional[str] = None) -> None:
         root_logger.addHandler(file_handler)
 
 
-def get_logger(name: str) -> logging.Logger:
-    """Get a named logger.
-
-    Args:
-        name: Logger name (usually __name__).
-
-    Returns:
-        Logger instance.
-    """
-    return logging.getLogger(name)

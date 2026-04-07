@@ -25,14 +25,19 @@ async def get_config(request: Request):
 async def update_config(request: Request, body: dict):
     config_path = Path(request.app.state.config_path)
 
+    import tempfile
     from config import load_settings
     try:
-        # Write the new config
-        with open(config_path, 'w') as f:
+        # Write to temp file first, validate, then replace original
+        tmp_path = config_path.with_suffix('.tmp')
+        with open(tmp_path, 'w') as f:
             json.dump(body, f, indent=2)
 
-        # Reload to validate (will clamp values and attach warnings)
-        settings = load_settings(str(config_path))
+        # Validate the temp config (will clamp values and attach warnings)
+        settings = load_settings(str(tmp_path))
+
+        # Validation passed -- replace original
+        tmp_path.replace(config_path)
         request.app.state.settings = settings
 
         # Collect clamping warnings
@@ -44,4 +49,7 @@ async def update_config(request: Request, body: dict):
 
         return ConfigResponse(config=validated, warnings=warnings)
     except Exception as e:
+        # Clean up temp file if it exists
+        if tmp_path.exists():
+            tmp_path.unlink()
         raise HTTPException(status_code=400, detail=f"Invalid config: {e}")

@@ -25,19 +25,19 @@ def test_all_sessions():
         ("Off hours", 22, 0, "off_hours", None, "low"),
     ]
 
-    all_passed = True
+    failures = []
     for label, hour, minute, exp_session, exp_overlap, exp_vol in test_cases:
         t = datetime(2026, 2, 10, hour, minute, tzinfo=timezone.utc)  # Tuesday
         ctx = compute_session_context(t)
 
-        session_ok = ctx.primary_session == exp_session
-        overlap_ok = ctx.overlap == exp_overlap
-        vol_ok = ctx.volatility_bias == exp_vol
-        passed = session_ok and overlap_ok and vol_ok
+        if ctx.primary_session != exp_session:
+            failures.append(f"{label}: session={ctx.primary_session}, expected={exp_session}")
+        if ctx.overlap != exp_overlap:
+            failures.append(f"{label}: overlap={ctx.overlap}, expected={exp_overlap}")
+        if ctx.volatility_bias != exp_vol:
+            failures.append(f"{label}: volatility_bias={ctx.volatility_bias}, expected={exp_vol}")
 
-        if not passed:
-            all_passed = False
-    assert all_passed, "One or more session context tests failed (see output above)"
+    assert not failures, "Session context failures:\n" + "\n".join(failures)
 
 
 def test_weekend():

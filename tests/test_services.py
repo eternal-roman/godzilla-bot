@@ -268,7 +268,7 @@ class TestRiskManager:
         session = SessionContext(
             timestamp_utc=datetime.now(timezone.utc),
             primary_session='off_hours', overlap=None,
-            session_phase='middle', volatility_bias='low',
+            session_phase='mid', volatility_bias='low',
             is_weekend=False,
         )
         r = self.rm.assess_trade(d, 0.65, 0.02, 60000, 20000, {}, session=session)
@@ -283,7 +283,7 @@ class TestRiskManager:
         session = SessionContext(
             timestamp_utc=datetime.now(timezone.utc),
             primary_session='off_hours', overlap=None,
-            session_phase='middle', volatility_bias='low',
+            session_phase='mid', volatility_bias='low',
             is_weekend=False,
         )
         r = self.rm.assess_trade(d, 0.65, 0.02, 60000, 20000, {}, session=session)

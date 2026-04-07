@@ -22,11 +22,18 @@ async def get_proposals(
 
     if status and status != 'pending':
         db = request.app.state.database
-        rows = await db.fetchall(
-            "SELECT * FROM learning_proposals WHERE status = ? "
-            "ORDER BY created_at DESC LIMIT ?",
-            (status, limit),
-        )
+        if agent:
+            rows = await db.fetchall(
+                "SELECT * FROM learning_proposals WHERE status = ? AND agent_name = ? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (status, agent, limit),
+            )
+        else:
+            rows = await db.fetchall(
+                "SELECT * FROM learning_proposals WHERE status = ? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (status, limit),
+            )
         return [dict(r) for r in rows]
 
     result = []
