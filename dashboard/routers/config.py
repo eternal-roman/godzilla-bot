@@ -25,7 +25,6 @@ async def get_config(request: Request):
 async def update_config(request: Request, body: dict):
     config_path = Path(request.app.state.config_path)
 
-    import tempfile
     from config import load_settings
     try:
         # Write to temp file first, validate, then replace original

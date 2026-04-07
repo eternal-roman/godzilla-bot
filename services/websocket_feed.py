@@ -8,7 +8,7 @@ monitor without additional API calls.
 
 import asyncio
 import logging
-from typing import Callable, Dict, List, Optional, Any, Awaitable
+from typing import Callable, Dict, List, Optional, Awaitable
 
 from constants import Colors
 

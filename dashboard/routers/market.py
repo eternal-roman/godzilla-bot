@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Request, HTTPException
 
+from constants import QUOTE_CURRENCIES
 from dashboard.schemas import MarketDataResponse
 
 router = APIRouter()
@@ -15,9 +16,8 @@ async def get_market_data(pair: str, request: Request):
     normalized = pair.replace("-", "/").upper()
     if "/" not in normalized and len(normalized) >= 4:
         # Try common quote currencies to split correctly.
-        # Order matters: longer suffixes first to avoid partial matches
-        # (e.g., USDT/USDC before USD).
-        for quote in ("USDC", "USDT", "USD", "EUR", "GBP", "BTC", "ETH"):
+        # QUOTE_CURRENCIES is ordered longest-first to avoid partial matches.
+        for quote in QUOTE_CURRENCIES:
             if normalized.endswith(quote):
                 normalized = normalized[:-len(quote)] + "/" + quote
                 break

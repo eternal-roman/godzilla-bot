@@ -1,10 +1,9 @@
 """Application configuration - single source of truth."""
 
 import json
-import os
 import logging
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List
 from pathlib import Path
 
 

@@ -3,6 +3,7 @@
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
+from constants import USD_EQUIVALENTS
 from core.value_objects import TradingPair, Price, Quantity, TradeId, Money
 from core.entities import Trade, Position, MarketData
 from core.enums import TradeSide, TradeStatus, OrderType
@@ -61,7 +62,7 @@ class TradeRepository:
         currencies (e.g. BTC/EUR).
         """
         if quotes is None:
-            quotes = ['USD', 'USDC', 'USDT']
+            quotes = list(USD_EQUIVALENTS)
         placeholders = ','.join('?' * len(quotes))
         rows = await self._db.fetchall(
             f"SELECT * FROM trades WHERE pair_base = ? AND pair_quote IN ({placeholders}) "

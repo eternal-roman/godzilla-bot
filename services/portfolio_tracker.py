@@ -6,8 +6,9 @@ All P&L flows through this one module to avoid the old inconsistency bugs.
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List
 
+from constants import get_cash_balance, is_cash_asset, USD_STABLECOINS
 from persistence.repositories import TradeRepository, PositionRepository
 logger = logging.getLogger(__name__)
 
@@ -63,8 +64,7 @@ class PortfolioTracker:
         Returns:
             PortfolioSummary with all positions and P&L.
         """
-        # Include USD-equivalent stablecoins in cash total
-        cash = balances.get('USD', 0.0) + balances.get('USDC', 0.0) + balances.get('USDT', 0.0)
+        cash = get_cash_balance(balances)
         positions_detail = []
         total_invested = 0.0
         total_current = 0.0
@@ -127,7 +127,7 @@ class PortfolioTracker:
 
         # Check for exchange balances not tracked in DB (create entries)
         for asset, qty in balances.items():
-            if asset == 'USD' or asset in tracked_assets or qty <= 0:
+            if is_cash_asset(asset) or asset in tracked_assets or qty <= 0:
                 continue
             if '.STAKED' in asset:
                 continue  # skip staked assets
@@ -191,7 +191,7 @@ class PortfolioTracker:
 
             # For stablecoins used as quote currency (e.g. USDC), include
             # implicit sells/buys from cross-pair trades (BUY BTC/USDC = SELL USDC)
-            if asset in ('USDC', 'USDT', 'DAI'):
+            if asset in USD_STABLECOINS:
                 implicit = await self._trade_repo.get_implicit_quote_trades(asset)
                 trades.extend(implicit)
                 trades.sort(key=lambda t: t.get('timestamp') or '')
@@ -251,3 +251,77 @@ class PortfolioTracker:
         except Exception as e:
             logger.warning(f"FIFO cost basis error for {asset}: {e}")
             return {'avg_price': 0.0, 'total_cost': 0.0}
+
+    async def calculate_fifo_realized_pnl(
+        self, asset: str, sell_qty: float, exit_price: float, exit_fee: float = 0.0,
+    ) -> Dict[str, float]:
+        """Compute realized P&L for a sale using FIFO cost basis.
+
+        Matches sell_qty against the oldest buy lots to determine the
+        actual cost of the units being sold, then computes:
+            realized_pnl = (exit_price * sell_qty) - fifo_cost - exit_fee
+
+        Returns dict with 'pnl_usd' and 'pnl_pct'.
+        """
+        try:
+            trades = await self._trade_repo.get_trade_history_for_asset(asset)
+
+            if asset in USD_STABLECOINS:
+                implicit = await self._trade_repo.get_implicit_quote_trades(asset)
+                trades.extend(implicit)
+                trades.sort(key=lambda t: t.get('timestamp') or '')
+
+            if not trades:
+                return {'pnl_usd': 0.0, 'pnl_pct': 0.0}
+
+            buys = sorted(
+                [t for t in trades if t['side'] == 'buy'],
+                key=lambda t: t['timestamp'] or '',
+            )
+            sells = sorted(
+                [t for t in trades if t['side'] == 'sell'],
+                key=lambda t: t['timestamp'] or '',
+            )
+
+            # Total previously sold (not including this new sale)
+            total_previously_sold = sum(t.get('amount', 0) or 0 for t in sells)
+
+            # Walk through buys, skipping lots consumed by prior sells
+            remaining_prior = total_previously_sold
+            fifo_cost = 0.0
+            qty_costed = 0.0
+
+            for buy in buys:
+                buy_qty = buy.get('amount', 0) or 0
+                buy_price = buy.get('price', 0) or 0
+                fee_info = buy.get('fee', {})
+                buy_fee = (fee_info.get('cost', 0) or 0) if isinstance(fee_info, dict) else 0
+
+                if remaining_prior > 0:
+                    if buy_qty <= remaining_prior:
+                        remaining_prior -= buy_qty
+                        continue
+                    else:
+                        buy_qty -= remaining_prior
+                        remaining_prior = 0
+
+                # This lot (or partial lot) is available for the current sale
+                usable = min(buy_qty, sell_qty - qty_costed)
+                if usable <= 0:
+                    continue
+                ratio = usable / (buy.get('amount', 0) or 1)
+                fifo_cost += usable * buy_price + buy_fee * ratio
+                qty_costed += usable
+
+                if qty_costed >= sell_qty:
+                    break
+
+            proceeds = exit_price * sell_qty
+            pnl_usd = proceeds - fifo_cost - exit_fee
+            pnl_pct = (pnl_usd / fifo_cost * 100) if fifo_cost > 0 else 0.0
+
+            return {'pnl_usd': pnl_usd, 'pnl_pct': pnl_pct}
+
+        except Exception as e:
+            logger.warning(f"FIFO realized P&L error for {asset}: {e}")
+            return {'pnl_usd': 0.0, 'pnl_pct': 0.0}

@@ -1,8 +1,6 @@
 """Main console application - initializes all components and runs the bot."""
 
-import asyncio
 import os
-import sys
 import logging
 from typing import Optional
 

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from .value_objects import Price, Quantity, Money, TradingPair, TradeId, Percentage
+from .value_objects import Price, Quantity, Money, TradingPair, TradeId
 from .enums import TradeSide, TradeStatus, OrderType
 
 

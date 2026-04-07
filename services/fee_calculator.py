@@ -7,7 +7,7 @@ Uses actual Kraken rates without artificial inflation.
 import logging
 from decimal import Decimal
 from dataclasses import dataclass
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
 
