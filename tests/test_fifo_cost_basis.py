@@ -99,6 +99,61 @@ class TestFifoCostBasis:
         result = await tracker._calculate_fifo_cost_basis('TEST', 1.0)
         assert result['total_cost'] == pytest.approx(1004.0)  # 1000 + 4
 
+    async def test_holding_less_than_fifo_remainder_caps_cost_basis(self, tracker):
+        """When exchange balance < FIFO remaining (e.g. withdrawal), cost basis
+        is capped to actual holding. Newest lots trimmed first (FIFO preserved).
+
+        Without this fix, a user who bought 0.16 BTC and withdrew most of it
+        would see -98% phantom loss because cost basis covered 0.16 BTC while
+        the exchange only held 0.001 BTC.
+        """
+        tracker._trade_repo.get_trade_history_for_asset.return_value = [
+            _make_trade('buy', 5.0, 100.0, fee=0.0, timestamp='2026-01-01'),
+            _make_trade('buy', 5.0, 200.0, fee=0.0, timestamp='2026-01-02'),
+            _make_trade('buy', 5.0, 300.0, fee=0.0, timestamp='2026-01-03'),
+        ]
+        # FIFO remaining = 15 units, but exchange only has 7
+        result = await tracker._calculate_fifo_cost_basis('TEST', 7.0)
+        # Trim newest first: remove 5@300 entirely (excess=8), then 3@200 partial
+        # Remaining: 5@100 = 500, 2@200 = 400 -> total 900, avg 900/7 = ~128.57
+        assert result['total_cost'] == pytest.approx(900.0)
+        assert result['avg_price'] == pytest.approx(900.0 / 7.0)
+
+    async def test_holding_cap_with_sells_and_withdrawal(self, tracker):
+        """Combination: sells consume oldest lots, then holding cap trims newest."""
+        tracker._trade_repo.get_trade_history_for_asset.return_value = [
+            _make_trade('buy', 5.0, 100.0, fee=0.0, timestamp='2026-01-01'),
+            _make_trade('buy', 5.0, 200.0, fee=0.0, timestamp='2026-01-02'),
+            _make_trade('buy', 5.0, 300.0, fee=0.0, timestamp='2026-01-03'),
+            _make_trade('sell', 5.0, 150.0, fee=0.0, timestamp='2026-01-04'),
+        ]
+        # FIFO after sell: 5@100 consumed. Remaining: 5@200 + 5@300 = 10 units
+        # Exchange only has 3 -> trim newest: remove 5@300, then 2@200 partial
+        # Remaining: 3@200 = 600
+        result = await tracker._calculate_fifo_cost_basis('TEST', 3.0)
+        assert result['total_cost'] == pytest.approx(600.0)
+        assert result['avg_price'] == pytest.approx(200.0)
+
+    async def test_holding_cap_preserves_fees(self, tracker):
+        """Holding cap correctly scales fees when partially trimming a lot."""
+        tracker._trade_repo.get_trade_history_for_asset.return_value = [
+            _make_trade('buy', 10.0, 100.0, fee=20.0, timestamp='2026-01-01'),
+        ]
+        # FIFO remaining = 10, exchange has 4 -> trim 6 from the lot
+        result = await tracker._calculate_fifo_cost_basis('TEST', 4.0)
+        # Ratio kept = 4/10 = 0.4. Cost = (10*100 + 20) * 0.4 = 408
+        assert result['total_cost'] == pytest.approx(408.0)
+        assert result['avg_price'] == pytest.approx(102.0)  # 408 / 4
+
+    async def test_holding_matches_fifo_remainder_no_trim(self, tracker):
+        """When holding == FIFO remainder, no trimming occurs (regression guard)."""
+        tracker._trade_repo.get_trade_history_for_asset.return_value = [
+            _make_trade('buy', 10.0, 50.0, fee=1.0),
+        ]
+        result = await tracker._calculate_fifo_cost_basis('TEST', 10.0)
+        assert result['total_cost'] == pytest.approx(501.0)
+        assert result['avg_price'] == pytest.approx(50.1)
+
 
 class TestFifoRealizedPnl:
     """Test calculate_fifo_realized_pnl accuracy."""

@@ -242,6 +242,26 @@ class PortfolioTracker:
                         'cost': buy_cost + fee_cost,
                     })
 
+            # Cap remaining buys to actual exchange holding.
+            # Without this, withdrawals/transfers not recorded as sells
+            # inflate the cost basis (e.g. FIFO thinks you hold 0.16 BTC
+            # but the exchange only has 0.001 BTC -> -98% phantom loss).
+            # Trim from the newest lots first to preserve FIFO ordering.
+            total_qty = sum(b['qty'] for b in remaining_buys)
+            if current_holding > 0 and total_qty > current_holding:
+                excess = total_qty - current_holding
+                # Remove excess from newest (last) lots first
+                while excess > 1e-12 and remaining_buys:
+                    last = remaining_buys[-1]
+                    if last['qty'] <= excess + 1e-12:
+                        excess -= last['qty']
+                        remaining_buys.pop()
+                    else:
+                        ratio = (last['qty'] - excess) / last['qty']
+                        last['cost'] *= ratio
+                        last['qty'] -= excess
+                        excess = 0
+
             total_cost = sum(b['cost'] for b in remaining_buys)
             total_qty = sum(b['qty'] for b in remaining_buys)
             avg_price = total_cost / total_qty if total_qty > 0 else 0
