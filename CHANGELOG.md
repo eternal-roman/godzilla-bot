@@ -36,23 +36,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (Agentic Platform Infrastructure)
 
 - **ParameterStore** (`services/parameter_store.py`): centralized store for all ~35 hardcoded trading parameters with DB persistence, audit trail, get/set/rollback, and snapshot export — foundation for learning agents
-- **KellySizer** (`services/kelly_sizer.py`): per-strategy Kelly criterion position sizing replacing crude Gate 8 win-rate halving — uses half-Kelly with sample-size discount and max-fraction clamping
-- **SignalEnsemble** (`services/signal_ensemble.py`): Sharpe-weighted blending of signal sources (technical, AI, sentiment) — sources with negative rolling Sharpe get zero weight, accurate sources upweighted via softmax
 - **Learning Agents** (`services/learning_agents.py`): four agents (IndicatorLearning, StrategyAdaptation, RegimeLearning, RiskFramework) that audit trade outcomes and propose ParameterStore updates — auto-apply at >=85% confidence, human review at 65-85%
-- **ContinuousRegimeDetector** (`services/strategy_engine.py`): probability-based regime detection replacing 6 discrete labels — enables strategy blending based on regime probabilities instead of binary routing
-- **Dashboard APIs**: 3 new router files (learning proposals, parameter management, strategy performance) with 10 new REST endpoints for the agentic system
-- **Database**: 4 new tables (`parameter_store`, `parameter_audit`, `signal_ensemble_history`, `learning_proposals`) + `strategy` column on `decision_journal`
-- **Tests**: 26 new tests covering ParameterStore CRUD/rollback/history, Kelly formula edge cases, SignalEnsemble Sharpe weighting, and ContinuousRegimeDetector probabilities
+- **Dashboard APIs**: 3 new router files (learning proposals, parameter management, strategy performance) with REST endpoints for the agentic system
+- **Database**: 3 new tables (`parameter_store`, `parameter_audit`, `learning_proposals`) + `strategy` column on `decision_journal`
+- **Tests**: ParameterStore CRUD/rollback/history tests
 
 ### Changed
 
 - `services/technical_analysis.py`: `analyze_pair()` and `multi_timeframe_analysis()` accept optional `params` dict to read indicator periods, thresholds, and signal weights from ParameterStore instead of hardcoded constants
 - `services/mean_reversion_strategy.py`: constructor accepts `param_store`, all entry thresholds (RSI, BB%B, volume ratio) read from store with fallback to compiled defaults
 - `services/grid_strategy.py`: constructor accepts `param_store`, grid spacing/levels read from store
-- `services/risk_manager.py`: `set_param_store()` setter for late injection, `update_strategy_stats()` for Kelly-based sizing, hardcoded R:R minimum and fee viability threshold read from store
-- `services/strategy_engine.py`: constructor accepts `param_store`, volatility threshold read from store, new `select_strategy_v2()` returns `(strategy, allocation, regime_probs)` tuple
-- `services/trade_journal.py`: `record_decision()` accepts `strategy` parameter, new `get_per_strategy_stats()` method for Kelly sizing
-- `bot/orchestrator.py`: creates ParameterStore, KellySizer, SignalEnsemble, LearningAgentOrchestrator; passes param snapshot to technical analysis; runs learning agents in daily reset loop
+- `services/risk_manager.py`: `set_param_store()` setter for late injection, hardcoded R:R minimum and fee viability threshold read from store
+- `services/strategy_engine.py`: constructor accepts `param_store`, volatility threshold read from store
+- `services/trade_journal.py`: `record_decision()` accepts `strategy` parameter, new `get_per_strategy_stats()` method for per-strategy performance
+- `bot/orchestrator.py`: creates ParameterStore and LearningAgentOrchestrator; passes param snapshot to technical analysis; runs learning agents in daily reset loop
 - `dashboard/app.py`: registers 3 new routers (learning, parameters, strategy_perf), stores param_store and learning on app.state
 
 ## [0.3.0] - 2026-04-06
