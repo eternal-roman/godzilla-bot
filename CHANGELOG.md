@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-04-06
+
+### Added
+
+- `Position.quote_currency` / `trading_pair_symbol` with persistence and emergency/position-monitor exits using stored quote (no hardcoded `/USD`)
+- `RiskManager.assess_grid_deployment` and orchestrator wiring so grid deploy shares economic gates with discretionary entries
+- Configurable max slippage on market/IOC legs (`max_market_slippage_pct`, `max_emergency_slippage_pct`) in Kraken adapter, orchestrator, emergency router, and position monitor
+- `strategy.mean_reversion_exclusive` (default true): MR HOLD skips Grok
+- `Database.write_transaction` + atomic trade/position/journal writes in `_execute_trade`
+- Startup reconciliation pass (`reconciliation.enabled`): logs CRITICAL when exchange balance is far below DB open qty
+- `GET /api/status`: `kraken_market_ws_connected`, `trading_halted`; dashboard status bar labels Dashboard vs Kraken WS
+- Optional headless admin halt: `trading.admin_bind` + `GODZILLABOT_ADMIN_TOKEN`, `POST /halt`
+- `services/trade_risk_pipeline.py`; backtester uses `RiskManager` + optional `backtest.slippage_pct` / `half_spread_pct` when run via `main.py --backtest`
+- Tests: trade-risk pipeline parity, backtester friction; integration mocks for slippage exit path
+
+### Changed
+
+- Parameter audit history ordering uses `id DESC` for stable newest-first rows when timestamps collide
+- README: accurate REST description, backtest limitations, reconciliation and admin halt documentation
+
+### Fixed
+
+- SELL realized P&L path uses `Decimal` for fee subtraction at the journal boundary
+
+[0.4.1]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.0...v0.4.1
+
 ## [0.4.0] - 2026-04-06
 
 ### Added (Agentic Platform Infrastructure)

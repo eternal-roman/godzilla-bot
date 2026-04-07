@@ -259,12 +259,12 @@ class ParameterStore:
         if key:
             rows = await self._db.fetchall(
                 "SELECT * FROM parameter_audit WHERE parameter_key = ? "
-                "ORDER BY timestamp DESC LIMIT ?",
+                "ORDER BY id DESC LIMIT ?",
                 (key, limit),
             )
         else:
             rows = await self._db.fetchall(
-                "SELECT * FROM parameter_audit ORDER BY timestamp DESC LIMIT ?",
+                "SELECT * FROM parameter_audit ORDER BY id DESC LIMIT ?",
                 (limit,),
             )
         return [

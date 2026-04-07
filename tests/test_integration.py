@@ -725,8 +725,8 @@ async def test_position_monitor_stop_loss(db, trade_repo, position_repo):
         bid=Price(0.54), ask=Price(0.55), last=Price(0.54),
         volume=Quantity(500000), timestamp=datetime.now(),
     ))
-    # Mock sell order
-    mock_exchange.create_order = AsyncMock(return_value={
+    # Mock sell order (monitor uses slippage-capped path, not create_order)
+    mock_exchange.execute_slippage_capped_remainder = AsyncMock(return_value={
         'id': 'test-order-1', 'filled': 1000, 'average': 0.54,
         'price': 0.54, 'status': 'closed',
     })
@@ -775,7 +775,7 @@ async def test_position_monitor_take_profit(db, trade_repo, position_repo):
         bid=Price(61000), ask=Price(61100), last=Price(61000),
         volume=Quantity(500), timestamp=datetime.now(),
     ))
-    mock_exchange.create_order = AsyncMock(return_value={
+    mock_exchange.execute_slippage_capped_remainder = AsyncMock(return_value={
         'id': 'test-order-2', 'filled': 0.5, 'average': 61000,
         'price': 61000, 'status': 'closed',
     })

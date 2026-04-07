@@ -39,5 +39,13 @@
     "level": "INFO",
     "console_enabled": true,
     "file_enabled": true
+  },
+  "reconciliation": {
+    "enabled": true,
+    "auto_repair": false
+  },
+  "backtest": {
+    "slippage_pct": 0.0,
+    "half_spread_pct": 0.0
   }
 }

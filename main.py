@@ -1,4 +1,4 @@
-"""GodzillaBot v0.4.0 - AI-Enhanced Cryptocurrency Trading Bot.
+"""GodzillaBot v0.4.1 - AI-Enhanced Cryptocurrency Trading Bot.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -18,7 +18,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v0.4.0 - AI-Enhanced Cryptocurrency Trading Bot',
+        description='GodzillaBot v0.4.1 - AI-Enhanced Cryptocurrency Trading Bot',
     )
     parser.add_argument(
         '--backtest', action='store_true',
@@ -78,6 +78,7 @@ async def run_backtest(args: argparse.Namespace) -> None:
     from config import load_settings
     from exchange.kraken_adapter import KrakenExchangeAdapter
     from services.backtester import Backtester
+    from services.risk_manager import RiskManager
 
     settings = load_settings()
 
@@ -112,9 +113,14 @@ async def run_backtest(args: argparse.Namespace) -> None:
 
         print(f"  Received {len(ohlcv_data)} candles. Running analysis...\n")
 
+        risk_mgr = RiskManager(settings.risk, settings.trading)
         backtester = Backtester(
             risk_config=settings.risk,
             initial_capital=args.capital,
+            risk_manager=risk_mgr,
+            trading_config=settings.trading,
+            backtest_slippage_pct=settings.backtest_slippage_pct,
+            backtest_half_spread_pct=settings.backtest_half_spread_pct,
         )
 
         if args.optimize:

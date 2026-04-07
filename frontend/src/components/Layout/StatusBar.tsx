@@ -6,6 +6,8 @@ export function StatusBar() {
   const connected = useDashboardStore((s) => s.connected);
   const mode = useDashboardStore((s) => s.mode);
   const botStatus = useDashboardStore((s) => s.botStatus);
+  const krakenWs = useDashboardStore((s) => s.krakenMarketWsConnected);
+  const tradingHalted = useDashboardStore((s) => s.tradingHalted);
   const cycleCount = useDashboardStore((s) => s.cycleCount);
   const startedAt = useDashboardStore((s) => s.startedAt);
   const [uptime, setUptime] = useState('0m');
@@ -55,11 +57,23 @@ export function StatusBar() {
   return (
     <footer className="status-bar">
       <span className={`status-dot ${connected ? 'connected' : 'disconnected'}`} />
-      <span>{connected ? 'WS Connected' : 'Disconnected'}</span>
+      <span>{connected ? 'Dashboard live' : 'Dashboard offline'}</span>
+      <span className="status-divider">|</span>
+      <span>
+        Kraken data:{' '}
+        <strong className={krakenWs ? '' : 'text-loss'}>
+          {krakenWs ? 'WS OK' : 'WS down / REST'}
+        </strong>
+      </span>
       <span className="status-divider">|</span>
       <span>Mode: <strong>{mode}</strong></span>
       <span className="status-divider">|</span>
-      <span>Status: <strong className={botStatus === 'halted' ? 'text-loss' : ''}>{botStatus}</strong></span>
+      <span>
+        Status:{' '}
+        <strong className={botStatus === 'halted' || tradingHalted ? 'text-loss' : ''}>
+          {tradingHalted || botStatus === 'halted' ? 'halted' : botStatus}
+        </strong>
+      </span>
       <span className="status-divider">|</span>
       <span>Cycle: #{cycleCount}</span>
       <span className="status-divider">|</span>

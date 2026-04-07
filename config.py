@@ -47,6 +47,16 @@ class TradingConfig:
     limit_order_timeout: float = 120.0  # seconds to wait for limit fill
     # Trade history sync
     sync_trade_history: bool = True  # import Kraken trade history on startup
+    # Grid risk (must meet same confidence floor as discretionary trades)
+    grid_min_confidence: float = 0.70
+    grid_fee_edge_multiplier: float = 1.5
+    # Max adverse price move vs reference for market / market-fallback legs (0 = disabled)
+    max_market_slippage_pct: float = 0.0
+    max_emergency_slippage_pct: float = 0.0
+    # Optional localhost admin API for headless halt (empty = disabled)
+    admin_bind: str = ""
+    # Mean reversion: when True, MR HOLD does not fall through to AI
+    mean_reversion_exclusive: bool = True
 
 
 @dataclass
@@ -98,6 +108,13 @@ class LoggingConfig:
 
 
 @dataclass
+class ReconciliationConfig:
+    """Startup exchange vs DB reconciliation."""
+    enabled: bool = True
+    auto_repair: bool = False
+
+
+@dataclass
 class Settings:
     """Main application settings."""
     trading: TradingConfig = field(default_factory=TradingConfig)
@@ -105,6 +122,10 @@ class Settings:
     exchange: ExchangeConfig = field(default_factory=ExchangeConfig)
     ai: AIConfig = field(default_factory=AIConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
+    reconciliation: ReconciliationConfig = field(default_factory=ReconciliationConfig)
+    # Backtest friction (optional)
+    backtest_slippage_pct: float = 0.0
+    backtest_half_spread_pct: float = 0.0
 
 
 def load_settings(config_path: str = "config.json") -> Settings:
@@ -153,6 +174,17 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.trading.regime_stability_required = trading.get('regime_stability_required', settings.trading.regime_stability_required)
             settings.trading.limit_order_timeout = trading.get('limit_order_timeout', settings.trading.limit_order_timeout)
             settings.trading.sync_trade_history = trading.get('sync_trade_history', settings.trading.sync_trade_history)
+            settings.trading.grid_min_confidence = trading.get(
+                'grid_min_confidence', settings.trading.grid_min_confidence)
+            settings.trading.grid_fee_edge_multiplier = trading.get(
+                'grid_fee_edge_multiplier', settings.trading.grid_fee_edge_multiplier)
+            settings.trading.max_market_slippage_pct = float(trading.get(
+                'max_market_slippage_pct', settings.trading.max_market_slippage_pct))
+            settings.trading.max_emergency_slippage_pct = float(trading.get(
+                'max_emergency_slippage_pct', settings.trading.max_emergency_slippage_pct))
+            settings.trading.admin_bind = trading.get('admin_bind', settings.trading.admin_bind)
+            settings.trading.mean_reversion_exclusive = trading.get(
+                'mean_reversion_exclusive', settings.trading.mean_reversion_exclusive)
 
             # Risk
             risk = data.get('risk', {})
@@ -195,6 +227,18 @@ def load_settings(config_path: str = "config.json") -> Settings:
             settings.logging.file_enabled = log_cfg.get('file_enabled', settings.logging.file_enabled)
             settings.logging.log_file = log_cfg.get('log_file', settings.logging.log_file)
 
+            recon = data.get('reconciliation', {})
+            settings.reconciliation.enabled = recon.get(
+                'enabled', settings.reconciliation.enabled)
+            settings.reconciliation.auto_repair = recon.get(
+                'auto_repair', settings.reconciliation.auto_repair)
+
+            backtest_cfg = data.get('backtest', {})
+            settings.backtest_slippage_pct = float(backtest_cfg.get(
+                'slippage_pct', settings.backtest_slippage_pct))
+            settings.backtest_half_spread_pct = float(backtest_cfg.get(
+                'half_spread_pct', settings.backtest_half_spread_pct))
+
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
             logger.error(f"Error parsing config file {config_path}: {e} — using defaults for unparsed fields")
         except Exception as e:
@@ -226,6 +270,16 @@ def load_settings(config_path: str = "config.json") -> Settings:
     settings.risk.max_open_positions = max(1, settings.risk.max_open_positions)
     settings.risk.stop_loss_atr_multiplier = _clamp(settings.risk.stop_loss_atr_multiplier, 0.5, 10.0, 'stop_loss_atr_multiplier')
     settings.trading.confidence_threshold = _clamp(settings.trading.confidence_threshold, 0.0, 1.0, 'confidence_threshold')
+    settings.trading.grid_min_confidence = _clamp(
+        settings.trading.grid_min_confidence, 0.0, 1.0, 'grid_min_confidence')
+    settings.trading.grid_fee_edge_multiplier = _clamp(
+        settings.trading.grid_fee_edge_multiplier, 1.0, 5.0, 'grid_fee_edge_multiplier')
+    settings.trading.max_market_slippage_pct = max(
+        0.0, min(50.0, settings.trading.max_market_slippage_pct))
+    settings.trading.max_emergency_slippage_pct = max(
+        0.0, min(50.0, settings.trading.max_emergency_slippage_pct))
+    settings.backtest_slippage_pct = max(0.0, min(10.0, settings.backtest_slippage_pct))
+    settings.backtest_half_spread_pct = max(0.0, min(5.0, settings.backtest_half_spread_pct))
 
     # Attach clamping warnings to settings for API consumers
     settings._clamped_warnings = clamped  # type: ignore[attr-defined]

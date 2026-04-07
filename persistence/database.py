@@ -2,6 +2,7 @@
 
 import aiosqlite
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -365,6 +366,17 @@ class Database:
 
     async def commit(self) -> None:
         await self.connection.commit()
+
+    @asynccontextmanager
+    async def write_transaction(self):
+        """Serialize trade + position writes with rollback on failure."""
+        await self.execute("BEGIN IMMEDIATE")
+        try:
+            yield self
+            await self.commit()
+        except BaseException:
+            await self.connection.rollback()
+            raise
 
     async def close(self) -> None:
         if self._connection:

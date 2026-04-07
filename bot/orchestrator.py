@@ -150,6 +150,8 @@ class TradingOrchestrator:
         self._trades_since_last_wr_update: int = 0
         self._last_pair_volatility: float = 0.0
 
+        self._admin_runner = None  # optional aiohttp AppRunner
+
     async def _emit(self, event_type: str, data: dict) -> None:
         """Publish an event to the dashboard if a callback is configured."""
         if self._event_callback:
@@ -161,6 +163,19 @@ class TradingOrchestrator:
     async def start(self) -> None:
         """Start the trading loop with concurrent monitoring."""
         self._running = True
+
+        admin_bind = getattr(self._settings.trading, 'admin_bind', '') or ''
+        if admin_bind.strip():
+            from bot.admin_server import start_admin_server
+            try:
+                self._admin_runner = await start_admin_server(
+                    admin_bind, self,
+                )
+            except Exception as e:
+                logger.warning(
+                    f"{Colors.WARNING}[Admin]{Colors.RESET} "
+                    f"Could not start admin server: {e}"
+                )
 
         logger.info(
             f"{Colors.SYSTEM}[System]{Colors.RESET} "
@@ -238,6 +253,18 @@ class TradingOrchestrator:
                     f"Trade history sync failed: {e}. Cost basis may be incomplete."
                 )
 
+        try:
+            n = await self._position_repo.infer_open_position_quotes_from_trades()
+            if n:
+                logger.info(
+                    f"{Colors.INFO}[System]{Colors.RESET} "
+                    f"Inferred quote_currency for {n} open position(s) from trade history"
+                )
+        except Exception as e:
+            logger.debug(f"Quote currency inference skipped: {e}")
+
+        await self._reconcile_positions_with_exchange()
+
         # Start WebSocket feed for real-time data
         try:
             await self._ws_feed.start(
@@ -269,6 +296,13 @@ class TradingOrchestrator:
     async def stop(self) -> None:
         """Stop the trading loop, cancel grid orders, and close WebSocket feed."""
         self._running = False
+        if self._admin_runner:
+            from bot.admin_server import stop_admin_server
+            try:
+                await stop_admin_server(self._admin_runner)
+            except Exception:
+                pass
+            self._admin_runner = None
         # Cancel all active grid orders on the exchange before shutting down
         try:
             dry_run = self._settings.trading.mode == 'dry_run'
@@ -381,7 +415,7 @@ class TradingOrchestrator:
                 for action in actions:
                     if action.get('reason') in ('STOP_LOSS', 'TAKE_PROFIT',
                                                  'TRAILING_STOP', 'CIRCUIT_BREAKER'):
-                        pair = f"{action['asset']}/USD"
+                        pair = action.get('pair_symbol') or f"{action['asset']}/USD"
                         journal_id = await self._journal.link_open_buy_to_journal(pair)
                         if journal_id:
                             await self._journal.record_outcome(
@@ -707,7 +741,7 @@ class TradingOrchestrator:
             try:
                 # Get currently held assets to avoid excluding them
                 positions = await self._position_repo.find_open_positions()
-                held_pairs = {f"{p.asset}/USD" for p in positions}
+                held_pairs = {p.trading_pair_symbol for p in positions}
 
                 freq = self._settings.trading.scanner_cycle_frequency
                 cycles_since = self._cycle_count - self._last_scanner_cycle
@@ -887,7 +921,26 @@ class TradingOrchestrator:
                     # will be handled by the next cycle's MR SELL signal
                     # or by stop/take-profit in the position monitor.
                     return
-            # If MR says HOLD, fall through to trend following AI
+            elif getattr(self._settings.trading, 'mean_reversion_exclusive', True):
+                # MR HOLD: do not invoke trend-following AI in MR regime
+                logger.info(
+                    f"{Colors.INFO}[MeanReversion]{Colors.RESET} "
+                    f"{pair_symbol}: HOLD (exclusive mode -- skipping AI)"
+                )
+                await self._journal.record_decision(
+                    pair=pair_symbol,
+                    action='HOLD',
+                    confidence=0.0,
+                    reasoning='Mean reversion HOLD; mean_reversion_exclusive skips AI',
+                    indicators=analysis.get('indicators', {}),
+                    price=current_price,
+                    portfolio_value_usd=portfolio.total_value_usd,
+                )
+                self._pair_cooldowns[pair_symbol] = (
+                    self._cycle_count + self._settings.trading.cooldown_hold
+                )
+                return
+            # Legacy: MR HOLD falls through to trend-following AI
 
         # -- Trend Following / AI Decision --
         # Calculate fee break-even (maker entry, taker exit)
@@ -1136,6 +1189,33 @@ class TradingOrchestrator:
         )
 
         if grid:
+            session_ctx = compute_session_context()
+            current_positions = {
+                p.asset: p.current_value_usd for p in portfolio.positions
+            }
+            total_grid = self._grid_strategy.total_committed_capital_usd()
+            pair_grid = self._grid_strategy.committed_capital_for_pair(pair_symbol)
+            ga = self._risk.assess_grid_deployment(
+                pair_symbol=pair_symbol,
+                grid_allocation_usd=grid.capital_allocated,
+                grid_spacing=grid.grid_spacing,
+                current_price=current_price,
+                portfolio_value_usd=portfolio.total_value_usd,
+                cash_available=portfolio.cash_usd,
+                current_positions=current_positions,
+                total_grid_committed_usd=total_grid,
+                pair_grid_committed_usd=pair_grid,
+                session=session_ctx,
+                grid_min_confidence=self._settings.trading.grid_min_confidence,
+                fee_edge_multiplier=self._settings.trading.grid_fee_edge_multiplier,
+            )
+            if not ga.approved:
+                logger.warning(
+                    f"{Colors.WARNING}[Grid]{Colors.RESET} "
+                    f"{pair_symbol}: Grid deployment rejected — {ga.rejection_reason}"
+                )
+                return
+
             dry_run = self._settings.trading.mode == 'dry_run'
             if dry_run:
                 logger.info(
@@ -1182,6 +1262,7 @@ class TradingOrchestrator:
                     price=limit_price,
                     timeout_sec=self._settings.trading.limit_order_timeout,
                     fallback_to_market=True,
+                    max_market_slippage_pct=self._settings.trading.max_market_slippage_pct,
                 )
 
                 # Check if order was actually filled
@@ -1204,9 +1285,9 @@ class TradingOrchestrator:
 
             elif decision.action == 'SELL' and existing_position:
                 sell_qty = float(existing_position.quantity.value)
-                order = await self._exchange.create_order(
-                    symbol=symbol, type='market', side='sell',
-                    amount=sell_qty,
+                slip = self._settings.trading.max_market_slippage_pct
+                order = await self._exchange.execute_slippage_capped_remainder(
+                    symbol, 'sell', sell_qty, slip,
                 )
                 filled_qty = order.get('filled', 0) or 0
                 if filled_qty <= 0:
@@ -1278,24 +1359,24 @@ class TradingOrchestrator:
             except Exception:
                 trade.fee_cost = 0.0
 
-            await self._trade_repo.save(trade)
-
-            # Update position
             if decision.action == 'BUY':
                 if existing_position and not existing_position.is_closed:
                     existing_position.add_to_position(
                         Quantity(filled_qty), Price(exec_price))
-                    await self._position_repo.save(existing_position)
+                    pos_to_save = existing_position
                 else:
-                    new_pos = Position(
+                    pos_to_save = Position(
                         asset=pair.base,
                         quantity=Quantity(filled_qty),
                         entry_price=Price(exec_price),
                         stop_loss=Price(assessment.stop_loss_price) if assessment.stop_loss_price > 0 else None,
                         take_profit=Price(assessment.take_profit_price) if assessment.take_profit_price > 0 else None,
                         created_at=datetime.now(timezone.utc),
+                        quote_currency=pair.quote,
                     )
-                    await self._position_repo.save(new_pos)
+                async with self._db.write_transaction():
+                    await self._trade_repo.save(trade, commit=False)
+                    await self._position_repo.save(pos_to_save, commit=False)
 
             elif decision.action == 'SELL' and existing_position:
                 sell_qty = float(existing_position.quantity.value)
@@ -1304,8 +1385,6 @@ class TradingOrchestrator:
                 if is_full_exit:
                     existing_position.close(Price(exec_price))
                 else:
-                    # Partial fill -- reduce position through the entity
-                    # method (preserves invariants; F-16).
                     remaining = sell_qty - filled_qty
                     existing_position.reduce(Quantity(filled_qty))
                     logger.warning(
@@ -1314,28 +1393,29 @@ class TradingOrchestrator:
                         f"{filled_qty:.6f}/{sell_qty:.6f} filled, "
                         f"{remaining:.6f} remaining"
                     )
-                await self._position_repo.save(existing_position)
 
-                # Record P&L (net of realised round-trip fees; F-14)
                 realized_pnl = 0.0
                 pnl_pct = 0.0
                 hold_hours = 0.0
-                # Estimate fees for this exit slice: half of the stored
-                # round-trip fee scaled by the exit fraction of the lot.
                 try:
-                    # trade.fee_cost was set earlier in the SELL path by
-                    # calculate_fees on the full-qty trade; use it directly.
                     slice_fee = float(getattr(trade, 'fee_cost', 0.0) or 0.0)
                 except Exception:
                     slice_fee = 0.0
 
                 if is_full_exit and existing_position.realized_pnl:
-                    realized_pnl = float(existing_position.realized_pnl.amount) - slice_fee
+                    realized_pnl = float(
+                        Decimal(str(existing_position.realized_pnl.amount))
+                        - Decimal(str(slice_fee))
+                    )
                     self._risk.record_pnl(realized_pnl)
                 elif not is_full_exit:
                     entry = float(existing_position.entry_price.value)
                     if entry > 0:
-                        realized_pnl = filled_qty * (exec_price - entry) - slice_fee
+                        realized_pnl = float(
+                            Decimal(str(filled_qty))
+                            * (Decimal(str(exec_price)) - Decimal(str(entry)))
+                            - Decimal(str(slice_fee))
+                        )
                         self._risk.record_pnl(realized_pnl)
                 entry = float(existing_position.entry_price.value)
                 if entry > 0:
@@ -1347,25 +1427,30 @@ class TradingOrchestrator:
                         created = created.replace(tzinfo=timezone.utc)
                     hold_hours = (now_utc - created).total_seconds() / 3600
 
-                # Record outcome in journal
-                if journal_id:
-                    await self._journal.record_outcome(
-                        journal_id=journal_id,
-                        pnl_usd=realized_pnl,
-                        pnl_pct=pnl_pct,
-                        hold_duration_hours=hold_hours,
-                    )
-                else:
-                    # Try to find the matching BUY journal entry
+                buy_journal_id = None
+                if not journal_id:
                     buy_journal_id = await self._journal.link_open_buy_to_journal(
                         f"{pair.base}/{pair.quote}"
                     )
-                    if buy_journal_id:
+
+                async with self._db.write_transaction():
+                    await self._trade_repo.save(trade, commit=False)
+                    await self._position_repo.save(existing_position, commit=False)
+                    if journal_id:
+                        await self._journal.record_outcome(
+                            journal_id=journal_id,
+                            pnl_usd=realized_pnl,
+                            pnl_pct=pnl_pct,
+                            hold_duration_hours=hold_hours,
+                            commit=False,
+                        )
+                    elif buy_journal_id:
                         await self._journal.record_outcome(
                             journal_id=buy_journal_id,
                             pnl_usd=realized_pnl,
                             pnl_pct=pnl_pct,
                             hold_duration_hours=hold_hours,
+                            commit=False,
                         )
 
             logger.info(
@@ -1389,6 +1474,31 @@ class TradingOrchestrator:
     # ------------------------------------------------------------------
     # Trade history sync (Kraken -> local DB for cost basis)
     # ------------------------------------------------------------------
+
+    async def _reconcile_positions_with_exchange(self) -> None:
+        """Log CRITICAL when DB open position qty exceeds exchange balance."""
+        recon = getattr(self._settings, 'reconciliation', None)
+        if recon is None or not recon.enabled:
+            return
+        try:
+            balances = await self._exchange.get_balance()
+            open_positions = await self._position_repo.find_open_positions()
+            for pos in open_positions:
+                bal = balances.get(pos.asset)
+                if bal is None:
+                    bal = 0.0
+                qty = float(pos.quantity.value)
+                if qty > 0 and bal < qty * 0.95:
+                    logger.error(
+                        f"{Colors.ERROR}[RECONCILE]{Colors.RESET} "
+                        f"CRITICAL: exchange {pos.asset} balance {bal:.8f} "
+                        f"below DB open position qty {qty:.8f}"
+                    )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[RECONCILE]{Colors.RESET} "
+                f"Reconciliation skipped: {e}"
+            )
 
     async def _sync_exchange_trade_history(self) -> None:
         """Import trade history from Kraken to populate cost basis.

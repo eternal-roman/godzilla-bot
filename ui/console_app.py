@@ -27,7 +27,7 @@ BANNER = f"""
 ██    ██ ██    ██ ██   ██  ███    ██ ██      ██      ██   ██ ██   ██ ██    ██    ██
  ██████   ██████  ██████  ███████ ██ ███████ ███████ ██   ██ ██████   ██████     ██
 {Colors.RESET}
-{Colors.SYSTEM} v0.4.0 | AI-Enhanced Crypto Trading | Kraken Exchange{Colors.RESET}
+{Colors.SYSTEM} v0.4.1 | AI-Enhanced Crypto Trading | Kraken Exchange{Colors.RESET}
 {'=' * 70}
 """
 

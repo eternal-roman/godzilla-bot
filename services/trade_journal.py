@@ -86,6 +86,8 @@ class TradeJournal:
         pnl_usd: float,
         pnl_pct: float,
         hold_duration_hours: float,
+        *,
+        commit: bool = True,
     ) -> None:
         """Update a journal entry with the trade outcome."""
         outcome = 'WIN' if pnl_usd >= 0 else 'LOSS'
@@ -97,7 +99,8 @@ class TradeJournal:
                WHERE id = ?""",
             (outcome, pnl_usd, pnl_pct, hold_duration_hours, now, journal_id),
         )
-        await self._db.commit()
+        if commit:
+            await self._db.commit()
 
     async def link_open_buy_to_journal(self, pair: str) -> Optional[int]:
         """Find the most recent OPEN BUY journal entry for a pair."""

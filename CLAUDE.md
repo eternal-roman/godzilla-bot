@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-GodzillaBot v0.4.0 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
+GodzillaBot v0.4.1 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
 
 ## Repository Structure
 
@@ -221,7 +221,7 @@ All read via `os.getenv()` after `load_dotenv()`. Never hardcode keys.
 
 ## Web Dashboard
 
-- **Backend**: `dashboard/` package — FastAPI app with 10 REST endpoints + WebSocket
+- **Backend**: `dashboard/` package — FastAPI app with multiple REST routers under `/api` + WebSocket
 - **Frontend**: `frontend/` — React 18 + TypeScript + Vite + Zustand + Recharts
 - **Pages**: Dashboard, Positions, Journal, Backtest, Config, Logs
 - **Real-time**: WebSocket pushes portfolio, prices, decisions, logs to browser (all events include `ts` timestamp)

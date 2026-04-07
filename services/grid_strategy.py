@@ -115,6 +115,19 @@ class GridStrategy:
         grid = self._active_grids.get(pair)
         return grid is not None and grid.is_active
 
+    def total_committed_capital_usd(self) -> float:
+        """Sum of capital_allocated across active grids (for risk caps)."""
+        return sum(
+            g.capital_allocated for g in self._active_grids.values() if g.is_active
+        )
+
+    def committed_capital_for_pair(self, pair: str) -> float:
+        """Capital already allocated to an active grid on this pair."""
+        g = self._active_grids.get(pair)
+        if g and g.is_active:
+            return g.capital_allocated
+        return 0.0
+
     async def initialize_db(self) -> None:
         """Create grid_orders table if it does not exist."""
         await self._db.execute("""

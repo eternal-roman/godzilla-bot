@@ -249,6 +249,54 @@ class KrakenExchangeAdapter:
             vwap_24h=Price(ticker.get('vwap') or last),
         )
 
+    async def fetch_mid_price(self, symbol: str) -> float:
+        """Bid/ask mid from public ticker (reference for slippage checks)."""
+        self._ensure_initialized()
+        ticker = await asyncio.wait_for(
+            self._exchange.fetch_ticker(symbol), timeout=self._timeout,
+        )
+        bid = ticker.get('bid')
+        ask = ticker.get('ask')
+        last = ticker.get('last')
+        if bid and ask and float(bid) > 0 and float(ask) > 0:
+            return (float(bid) + float(ask)) / 2.0
+        if last:
+            return float(last)
+        raise ValueError(f"No usable price in ticker for {symbol}")
+
+    async def execute_slippage_capped_remainder(
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        max_slippage_pct: float,
+    ) -> Dict[str, Any]:
+        """Market fill, or IOC limit at worst acceptable price when slippage cap set.
+
+        When ``max_slippage_pct`` <= 0, submits a plain market order.
+        """
+        self._ensure_initialized()
+        if amount <= 0:
+            raise ValueError(f"Invalid amount: {amount}")
+        side_l = side.lower()
+        if max_slippage_pct <= 0:
+            return await self.create_order(
+                symbol=symbol, type='market', side=side_l, amount=amount,
+            )
+        ref = await self.fetch_mid_price(symbol)
+        tol = max_slippage_pct / 100.0
+        if side_l == 'buy':
+            cap_price = ref * (1.0 + tol)
+            return await self.create_order(
+                symbol=symbol, type='limit', side='buy', amount=amount,
+                price=cap_price, params={'timeInForce': 'IOC'},
+            )
+        floor_price = ref * (1.0 - tol)
+        return await self.create_order(
+            symbol=symbol, type='limit', side='sell', amount=amount,
+            price=floor_price, params={'timeInForce': 'IOC'},
+        )
+
     async def create_order(
         self, symbol: str, type: str, side: str, amount: float,
         price: Optional[float] = None, params: Optional[Dict[str, Any]] = None,
@@ -299,6 +347,7 @@ class KrakenExchangeAdapter:
         self, symbol: str, side: str, amount: float, price: float,
         timeout_sec: float = 30.0, poll_interval: float = 2.0,
         fallback_to_market: bool = False,
+        max_market_slippage_pct: float = 0.0,
     ) -> Dict[str, Any]:
         """Place a limit order and wait for fill, with timeout and fallback.
 
@@ -331,11 +380,11 @@ class KrakenExchangeAdapter:
                 "[Order] Limit order rejected (no id), likely post-only cross"
             )
             if fallback_to_market:
-                market_order = await self.create_order(
-                    symbol=symbol, type='market', side=side, amount=amount,
+                mo = await self.execute_slippage_capped_remainder(
+                    symbol, side, amount, max_market_slippage_pct,
                 )
-                market_order['order_type'] = 'market_fallback'
-                return market_order
+                mo['order_type'] = 'market_fallback'
+                return mo
             order['order_type'] = 'limit'
             order['status'] = order.get('status', 'canceled')
             return order
@@ -388,10 +437,10 @@ class KrakenExchangeAdapter:
                 'order_type': 'limit',
             }
 
-            # Fallback to market for unfilled portion
+            # Fallback: market or IOC limit capped by max_market_slippage_pct
             if fallback_to_market and remaining > 0:
-                market_order = await self.create_order(
-                    symbol=symbol, type='market', side=side, amount=remaining,
+                market_order = await self.execute_slippage_capped_remainder(
+                    symbol, side, remaining, max_market_slippage_pct,
                 )
                 market_filled = market_order.get('filled', remaining) or remaining
                 market_avg = market_order.get('average') or market_order.get('price', price)

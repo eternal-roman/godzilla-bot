@@ -3,14 +3,25 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class StatusResponse(BaseModel):
     bot_status: str
     mode: str
     cycle_count: int
-    ws_connected: bool
+    ws_connected: bool = Field(
+        ...,
+        description="Browser connected to dashboard /ws (not Kraken).",
+    )
+    kraken_market_ws_connected: bool = Field(
+        default=False,
+        description="Kraken Spot WebSocket ticker/book feed for the bot.",
+    )
+    trading_halted: bool = Field(
+        default=False,
+        description="Circuit breaker or emergency stop active.",
+    )
     started_at: Optional[str] = None
     uptime_seconds: float = 0.0
     client_count: int = 0
