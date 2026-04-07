@@ -315,10 +315,18 @@ class PositionMonitor:
                     price=Price(exec_price),
                 )
                 trade.execute(Price(exec_price))
-                exec_value = Decimal(str(exec_price)) * Decimal(str(filled_qty))
-                trade.fee_cost = float(
-                    calculate_fees(exec_value, exit_type='taker').exit_fee_usd
-                )
+                # Prefer actual Kraken fee from order response; fall back to estimate
+                actual_fee = 0.0
+                fee_info = order.get('fee', {})
+                if isinstance(fee_info, dict):
+                    actual_fee = float(fee_info.get('cost', 0) or 0)
+                if actual_fee > 0:
+                    trade.fee_cost = actual_fee
+                else:
+                    exec_value = Decimal(str(exec_price)) * Decimal(str(filled_qty))
+                    trade.fee_cost = float(
+                        calculate_fees(exec_value, exit_type='taker').exit_fee_usd
+                    )
 
                 # Close the position
                 position.close(Price(exec_price))

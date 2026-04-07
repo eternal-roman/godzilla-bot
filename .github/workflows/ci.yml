@@ -100,6 +100,10 @@ jobs:
           with open('.cursorrules') as f:
               content = f.read()
               assert f'v{version}' in content or version in content, f'.cursorrules missing v{version}'
+          # Check dashboard/app.py
+          with open('dashboard/app.py') as f:
+              content = f.read()
+              assert f'version=\"{version}\"' in content or version in content, f'dashboard/app.py missing {version}'
           # Check frontend/package.json
           import json
           with open('frontend/package.json') as f:
