@@ -317,13 +317,14 @@ class Backtester:
                         )
                         if risk_res is not None:
                             if not risk_res.approved:
-                                continue
-                            qty_rm = risk_res.position_size_qty
-                            if qty_rm <= 0 and risk_res.position_size_usd > 0:
-                                qty_rm = risk_res.position_size_usd / entry_fill
-                            qty = qty_rm
-                            if qty * entry_fill > max_pos_value:
-                                qty = (max_pos_value / entry_fill) * 0.999
+                                qty = 0.0
+                            else:
+                                qty_rm = risk_res.position_size_qty
+                                if qty_rm <= 0 and risk_res.position_size_usd > 0:
+                                    qty_rm = risk_res.position_size_usd / entry_fill
+                                qty = qty_rm
+                                if qty * entry_fill > max_pos_value:
+                                    qty = (max_pos_value / entry_fill) * 0.999
 
                         if qty > 0 and qty * entry_fill <= capital * 0.20:
                             position = {
@@ -373,13 +374,14 @@ class Backtester:
                         )
                         if risk_res is not None:
                             if not risk_res.approved:
-                                continue
-                            qty_rm = risk_res.position_size_qty
-                            if qty_rm <= 0 and risk_res.position_size_usd > 0:
-                                qty_rm = risk_res.position_size_usd / entry_fill
-                            qty = qty_rm
-                            if qty * entry_fill > max_mr_value:
-                                qty = (max_mr_value / entry_fill) * 0.999
+                                qty = 0.0
+                            else:
+                                qty_rm = risk_res.position_size_qty
+                                if qty_rm <= 0 and risk_res.position_size_usd > 0:
+                                    qty_rm = risk_res.position_size_usd / entry_fill
+                                qty = qty_rm
+                                if qty * entry_fill > max_mr_value:
+                                    qty = (max_mr_value / entry_fill) * 0.999
 
                         if qty > 0 and qty * entry_fill <= capital * 0.10:
                             position = {
