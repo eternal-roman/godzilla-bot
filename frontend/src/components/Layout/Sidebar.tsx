@@ -15,7 +15,7 @@ export function Sidebar() {
       <div className="sidebar-brand">
         <span className="brand-text">GODZILLA</span>
         <span className="brand-sub">BOT</span>
-        <span className="brand-ver">v0.2.0</span>
+        <span className="brand-ver">v0.4.2</span>
       </div>
       <div className="sidebar-links">
         {links.map((link) => (

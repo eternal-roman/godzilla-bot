@@ -63,6 +63,14 @@ class PositionMonitor:
         """Check if trading is halted by circuit breaker."""
         return self._halted
 
+    def halt(self, portfolio_value: float = 0.0) -> None:
+        """Halt trading via circuit breaker.
+
+        Sets _halt_peak so auto-recovery (if enabled) works correctly.
+        """
+        self._halted = True
+        self._halt_peak = portfolio_value or self._portfolio_peak
+
     async def check_positions(self, dry_run: bool = True) -> List[Dict[str, Any]]:
         """Check all open positions against current prices.
 
@@ -84,7 +92,7 @@ class PositionMonitor:
 
             # Fetch current balances for portfolio value
             balances = await self._exchange.get_balance()
-            cash = balances.get('USD', 0.0)
+            cash = balances.get('USD', 0.0) + balances.get('USDC', 0.0) + balances.get('USDT', 0.0)
 
             total_position_value = 0.0
 

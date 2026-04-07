@@ -361,7 +361,7 @@ class TradeJournal:
     async def _compute_snapshot(self, lookback: int = 100) -> PerformanceSnapshot:
         """Compute performance snapshot from recent closed trades."""
         rows = await self._db.fetchall(
-            """SELECT pair, outcome, outcome_pnl_usd, outcome_pnl_pct
+            """SELECT pair, outcome, outcome_pnl_usd, outcome_pnl_pct, closed_at
                FROM decision_journal
                WHERE outcome IN ('WIN', 'LOSS')
                ORDER BY closed_at DESC, id DESC LIMIT ?""",
@@ -411,11 +411,11 @@ class TradeJournal:
         per_trade_sharpe = mean_ret / std_ret if std_ret > 0 else 0.0
         # Annualize: estimate trades per year from timestamps
         trades_per_year = 365.0  # default fallback
-        sorted_rows = sorted(rows, key=lambda r: r.get('timestamp') or '')
+        sorted_rows = sorted(rows, key=lambda r: r.get('closed_at') or '')
         if len(sorted_rows) >= 2:
             try:
-                first_ts_raw = sorted_rows[0].get('timestamp')
-                last_ts_raw = sorted_rows[-1].get('timestamp')
+                first_ts_raw = sorted_rows[0].get('closed_at')
+                last_ts_raw = sorted_rows[-1].get('closed_at')
                 if first_ts_raw and last_ts_raw:
                     from datetime import datetime as _dt
                     first_ts = _dt.fromisoformat(str(first_ts_raw))

@@ -16,59 +16,59 @@ def feed():
 # ── Bid/Ask Imbalance ────────────────────────────────────────────────
 
 class TestBidAskImbalance:
-    def test_no_book_returns_neutral(self, feed):
+    async def test_no_book_returns_neutral(self, feed):
         """No cached book data should return 1.0 (neutral)."""
-        assert feed.get_bid_ask_imbalance('BTC/USD') == 1.0
+        assert await feed.get_bid_ask_imbalance('BTC/USD') == 1.0
 
-    def test_equal_volume_returns_one(self, feed):
+    async def test_equal_volume_returns_one(self, feed):
         """Equal bid and ask volume should return 1.0."""
         feed._book_cache['BTC/USD'] = {
             'bids': [{'price': 100, 'qty': 10}] * 5,
             'asks': [{'price': 101, 'qty': 10}] * 5,
         }
-        assert feed.get_bid_ask_imbalance('BTC/USD', depth=5) == pytest.approx(1.0)
+        assert await feed.get_bid_ask_imbalance('BTC/USD', depth=5) == pytest.approx(1.0)
 
-    def test_heavy_bid_pressure(self, feed):
+    async def test_heavy_bid_pressure(self, feed):
         """More bid volume than ask should return > 1.0."""
         feed._book_cache['BTC/USD'] = {
             'bids': [{'price': 100, 'qty': 100}],
             'asks': [{'price': 101, 'qty': 10}],
         }
-        result = feed.get_bid_ask_imbalance('BTC/USD', depth=5)
+        result = await feed.get_bid_ask_imbalance('BTC/USD', depth=5)
         assert result == pytest.approx(10.0)
 
-    def test_heavy_ask_pressure(self, feed):
+    async def test_heavy_ask_pressure(self, feed):
         """More ask volume than bid should return < 1.0."""
         feed._book_cache['BTC/USD'] = {
             'bids': [{'price': 100, 'qty': 10}],
             'asks': [{'price': 101, 'qty': 100}],
         }
-        result = feed.get_bid_ask_imbalance('BTC/USD', depth=5)
+        result = await feed.get_bid_ask_imbalance('BTC/USD', depth=5)
         assert result == pytest.approx(0.1)
 
-    def test_zero_ask_volume_returns_neutral(self, feed):
+    async def test_zero_ask_volume_returns_neutral(self, feed):
         """Zero ask volume should return 1.0 (not division by zero)."""
         feed._book_cache['BTC/USD'] = {
             'bids': [{'price': 100, 'qty': 50}],
             'asks': [{'price': 101, 'qty': 0}],
         }
-        assert feed.get_bid_ask_imbalance('BTC/USD') == 1.0
+        assert await feed.get_bid_ask_imbalance('BTC/USD') == 1.0
 
-    def test_empty_book_returns_neutral(self, feed):
+    async def test_empty_book_returns_neutral(self, feed):
         """Empty bids/asks lists should return 1.0."""
         feed._book_cache['BTC/USD'] = {'bids': [], 'asks': []}
-        assert feed.get_bid_ask_imbalance('BTC/USD') == 1.0
+        assert await feed.get_bid_ask_imbalance('BTC/USD') == 1.0
 
-    def test_depth_limit_respected(self, feed):
+    async def test_depth_limit_respected(self, feed):
         """Only 'depth' levels should be summed, not the entire book."""
         feed._book_cache['BTC/USD'] = {
             'bids': [{'price': 100 - i, 'qty': 10} for i in range(20)],
             'asks': [{'price': 101 + i, 'qty': 10} for i in range(20)],
         }
         # depth=3 -> 30 bid vol / 30 ask vol = 1.0
-        assert feed.get_bid_ask_imbalance('BTC/USD', depth=3) == pytest.approx(1.0)
+        assert await feed.get_bid_ask_imbalance('BTC/USD', depth=3) == pytest.approx(1.0)
 
-    def test_missing_qty_field_treated_as_zero(self, feed):
+    async def test_missing_qty_field_treated_as_zero(self, feed):
         """Levels without 'qty' key should contribute 0 volume."""
         feed._book_cache['BTC/USD'] = {
             'bids': [{'price': 100}],  # no qty
@@ -77,20 +77,20 @@ class TestBidAskImbalance:
         # bid_vol=0, ask_vol=10 -> but bid_vol/ask_vol would be 0/10=0, not 1.0
         # Actually: bid_vol = sum(float(lvl.get('qty', 0))) = 0, ask_vol = 10
         # 0 / 10 = 0.0
-        assert feed.get_bid_ask_imbalance('BTC/USD') == pytest.approx(0.0)
+        assert await feed.get_bid_ask_imbalance('BTC/USD') == pytest.approx(0.0)
 
 
 # ── Spread Calculation ───────────────────────────────────────────────
 
 class TestSpread:
-    def test_no_ticker_returns_none(self, feed):
+    async def test_no_ticker_returns_none(self, feed):
         """No cached ticker data should return None."""
-        assert feed.get_spread('BTC/USD') is None
+        assert await feed.get_spread('BTC/USD') is None
 
-    def test_normal_spread(self, feed):
+    async def test_normal_spread(self, feed):
         """Standard bid/ask spread calculation."""
         feed._price_cache['BTC/USD'] = {'bid': 100000, 'ask': 100100}
-        result = feed.get_spread('BTC/USD')
+        result = await feed.get_spread('BTC/USD')
         assert result is not None
         assert result['bid'] == 100000.0
         assert result['ask'] == 100100.0
@@ -98,20 +98,20 @@ class TestSpread:
         mid = (100000 + 100100) / 2
         assert result['spread_pct'] == pytest.approx(100 / mid * 100)
 
-    def test_zero_bid_returns_none(self, feed):
+    async def test_zero_bid_returns_none(self, feed):
         """Bid = 0 should return None (prevents bad calculations)."""
         feed._price_cache['BTC/USD'] = {'bid': 0, 'ask': 100}
-        assert feed.get_spread('BTC/USD') is None
+        assert await feed.get_spread('BTC/USD') is None
 
-    def test_zero_ask_returns_none(self, feed):
+    async def test_zero_ask_returns_none(self, feed):
         """Ask = 0 should return None."""
         feed._price_cache['BTC/USD'] = {'bid': 100, 'ask': 0}
-        assert feed.get_spread('BTC/USD') is None
+        assert await feed.get_spread('BTC/USD') is None
 
-    def test_tight_spread(self, feed):
+    async def test_tight_spread(self, feed):
         """Very tight spread (0.01%) should calculate correctly."""
         feed._price_cache['BTC/USD'] = {'bid': 99999, 'ask': 100001}
-        result = feed.get_spread('BTC/USD')
+        result = await feed.get_spread('BTC/USD')
         assert result is not None
         assert result['spread'] == pytest.approx(2.0)
         assert result['spread_pct'] < 0.01  # less than 0.01%

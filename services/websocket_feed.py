@@ -225,7 +225,7 @@ class KrakenWebSocketFeed:
         async with self._lock:
             return self._book_cache.get(symbol)
 
-    def get_bid_ask_imbalance(self, symbol: str, depth: int = 10) -> float:
+    async def get_bid_ask_imbalance(self, symbol: str, depth: int = 10) -> float:
         """Compute bid/ask volume imbalance from L2 order book.
 
         Values > 1.0 indicate buy pressure (more bid volume than ask).
@@ -239,7 +239,8 @@ class KrakenWebSocketFeed:
         Returns:
             Bid/ask volume ratio.
         """
-        book = self._book_cache.get(symbol)
+        async with self._lock:
+            book = self._book_cache.get(symbol)
         if not book:
             return 1.0
 
@@ -253,13 +254,14 @@ class KrakenWebSocketFeed:
             return 1.0
         return bid_vol / ask_vol
 
-    def get_spread(self, symbol: str) -> Optional[dict]:
+    async def get_spread(self, symbol: str) -> Optional[dict]:
         """Get current bid/ask spread from cached ticker.
 
         Returns:
             Dict with 'bid', 'ask', 'spread', 'spread_pct', or None.
         """
-        tick = self._price_cache.get(symbol)
+        async with self._lock:
+            tick = self._price_cache.get(symbol)
         if not tick:
             return None
         bid = float(tick.get("bid", 0))

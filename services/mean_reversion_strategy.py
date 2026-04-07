@@ -162,7 +162,7 @@ class MeanReversionStrategy:
                 )
 
             # Calculate entry/exit levels
-            stop_loss_price = current_price * (1 - self.STOP_LOSS_PCT)
+            stop_loss_price = current_price * (1 - self._sl_pct)
             take_profit_price = bb_middle
 
             # Confidence based on how extreme the oversold condition is.
@@ -199,7 +199,7 @@ class MeanReversionStrategy:
                 stop_loss_price=stop_loss_price,
                 take_profit_price=take_profit_price,
                 reasoning=reasoning,
-                position_size_multiplier=self.POSITION_SIZE_MULT,
+                position_size_multiplier=self._size_mult,
             )
 
         else:
@@ -230,7 +230,7 @@ class MeanReversionStrategy:
         """
         # Stop loss check: exit if price dropped STOP_LOSS_PCT below entry
         if entry_price > 0:
-            stop_loss_price = entry_price * (1 - self.STOP_LOSS_PCT)
+            stop_loss_price = entry_price * (1 - self._sl_pct)
             if current_price <= stop_loss_price:
                 loss_pct = (current_price - entry_price) / entry_price * 100
                 reasoning = (

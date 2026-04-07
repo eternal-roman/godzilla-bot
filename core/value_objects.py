@@ -67,6 +67,8 @@ class Price:
     def __mul__(self, other: Union[int, float, Decimal]) -> 'Price':
         return Price(self.value * Decimal(str(other)))
 
+    __rmul__ = __mul__
+
     def __truediv__(self, other: Union[int, float, Decimal]) -> 'Price':
         return Price(self.value / Decimal(str(other)))
 
@@ -121,6 +123,8 @@ class Quantity:
 
     def __mul__(self, other: Union[int, float, Decimal]) -> 'Quantity':
         return Quantity(self.value * Decimal(str(other)))
+
+    __rmul__ = __mul__
 
     def __truediv__(self, other: Union[int, float, Decimal]) -> 'Quantity':
         return Quantity(self.value / Decimal(str(other)))

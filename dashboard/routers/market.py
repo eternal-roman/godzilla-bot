@@ -11,10 +11,16 @@ router = APIRouter()
 async def get_market_data(pair: str, request: Request):
     state = request.app.state.event_bus.state
 
-    # Normalize pair format (URL may use BTC-USD or BTCUSD)
+    # Normalize pair format (URL may use BTC-USD, BTCUSD, or BTC/USD)
     normalized = pair.replace("-", "/").upper()
-    if "/" not in normalized and len(normalized) >= 6:
-        normalized = normalized[:3] + "/" + normalized[3:]
+    if "/" not in normalized and len(normalized) >= 4:
+        # Try common quote currencies to split correctly.
+        # Order matters: longer suffixes first to avoid partial matches
+        # (e.g., USDT/USDC before USD).
+        for quote in ("USDC", "USDT", "USD", "EUR", "GBP", "BTC", "ETH"):
+            if normalized.endswith(quote):
+                normalized = normalized[:-len(quote)] + "/" + quote
+                break
 
     price_data = state.prices.get(normalized)
     if not price_data:

@@ -13,7 +13,6 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
-from decimal import Decimal
 
 from core.value_objects import TradingPair, Price, Quantity
 from core.entities import MarketData
@@ -119,7 +118,7 @@ class MarketDataService:
                 return stale_data
             return None
 
-    def get_order_book_imbalance(self, symbol: str, depth: int = 10) -> float:
+    async def get_order_book_imbalance(self, symbol: str, depth: int = 10) -> float:
         """Get bid/ask imbalance from WebSocket order book.
 
         Args:
@@ -130,17 +129,17 @@ class MarketDataService:
             Imbalance ratio (>1 = buy pressure, <1 = sell pressure, 1.0 = neutral/no data).
         """
         if self._ws_feed and self._ws_feed.connected:
-            return self._ws_feed.get_bid_ask_imbalance(symbol, depth)
+            return await self._ws_feed.get_bid_ask_imbalance(symbol, depth)
         return 1.0  # neutral when no WS data
 
-    def get_spread_info(self, symbol: str) -> Optional[dict]:
+    async def get_spread_info(self, symbol: str) -> Optional[dict]:
         """Get current bid/ask spread from WebSocket ticker.
 
         Returns:
             Dict with bid, ask, spread, spread_pct, or None.
         """
         if self._ws_feed and self._ws_feed.connected:
-            return self._ws_feed.get_spread(symbol)
+            return await self._ws_feed.get_spread(symbol)
         return None
 
     async def fetch_prices(self, pairs: List[str]) -> Dict[str, MarketData]:

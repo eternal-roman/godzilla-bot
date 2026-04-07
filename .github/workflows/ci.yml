@@ -92,5 +92,13 @@ jobs:
           with open('README.md') as f:
               content = f.read()
               assert f'v{version}' in content, f'README.md missing v{version}'
+          # Check CLAUDE.md
+          with open('CLAUDE.md') as f:
+              content = f.read()
+              assert f'v{version}' in content or version in content, f'CLAUDE.md missing v{version}'
+          # Check .cursorrules
+          with open('.cursorrules') as f:
+              content = f.read()
+              assert f'v{version}' in content or version in content, f'.cursorrules missing v{version}'
           print(f'version v{version} consistent across all files')
           "

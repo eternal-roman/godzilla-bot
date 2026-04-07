@@ -184,12 +184,12 @@ class TradingOrchestrator:
         # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
             balances = await self._market_data.get_balances()
-            cash = balances.get('USD', 0.0)
+            cash = balances.get('USD', 0.0) + balances.get('USDC', 0.0) + balances.get('USDT', 0.0)
 
             # Estimate total portfolio value including position market values
             total_value = cash
             for asset, qty in balances.items():
-                if asset == 'USD' or qty <= 0 or '.STAKED' in asset:
+                if asset in ('USD', 'USDC', 'USDT') or qty <= 0 or '.STAKED' in asset:
                     continue
                 symbol = f"{asset}/USD"
                 try:
@@ -616,7 +616,7 @@ class TradingOrchestrator:
         priced_assets = {sym.split('/')[0] for sym in price_map if '/' in sym}
         missing_pairs = []
         for asset in balances:
-            if asset == 'USD' or '.staked' in asset.lower() or asset in priced_assets:
+            if asset in ('USD', 'USDC', 'USDT') or '.staked' in asset.lower() or asset in priced_assets:
                 continue
             # Strip suffix labels (.margin, .funding, .bonus) for price lookup
             base = asset.split('.')[0] if '.' in asset else asset
@@ -692,6 +692,7 @@ class TradingOrchestrator:
                 logger.error(
                     f"{Colors.ERROR}[Trade]{Colors.RESET} Error on {pair_symbol}: {e}"
                 )
+                self._pair_cooldowns[pair_symbol] = 2  # cooldown to avoid rapid retries
 
         # Update average volatility for adaptive cycle interval
         if volatilities:
@@ -965,7 +966,7 @@ class TradingOrchestrator:
             await self._emit("sentiment_updated", sentiment_data)
 
         # Get order book imbalance from WebSocket (1.0 = neutral if no data)
-        ob_imbalance = self._market_data.get_order_book_imbalance(pair_symbol)
+        ob_imbalance = await self._market_data.get_order_book_imbalance(pair_symbol)
 
         # Build AI context with full learning data + session + sentiment
         context = MarketContext(
@@ -1566,8 +1567,9 @@ class TradingOrchestrator:
             )
             return
 
-        # Filter to USD and USDC-quoted trades (USDC ~= USD for cost basis)
-        supported_quotes = ('/USD', '/USDC')
+        # Filter to USD-equivalent-quoted trades for cost basis.
+        # USDC and USDT are treated as 1:1 USD for FIFO calculations.
+        supported_quotes = ('/USD', '/USDC', '/USDT')
         usd_trades = [
             t for t in all_trades
             if any(t.get('symbol', '').endswith(q) for q in supported_quotes)

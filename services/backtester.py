@@ -426,8 +426,8 @@ class Backtester:
                                 grid_qty = (max_grid_value / grid_entry) * 0.999
 
                             if grid_qty > 0:
-                                grid_entry_value = Decimal(str(grid_entry * grid_qty))
-                                grid_exit_value = Decimal(str(grid_exit * grid_qty))
+                                grid_entry_value = Decimal(str(grid_entry)) * Decimal(str(grid_qty))
+                                grid_exit_value = Decimal(str(grid_exit)) * Decimal(str(grid_qty))
                                 entry_fee = float(calculate_fees(grid_entry_value, entry_type='maker').entry_fee_usd)
                                 exit_fee = float(calculate_fees(grid_exit_value, exit_type='taker').exit_fee_usd)
                                 fee_cost = entry_fee + exit_fee

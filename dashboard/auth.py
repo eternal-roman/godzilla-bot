@@ -1,10 +1,10 @@
-"""Optional bearer-token authentication for dashboard write endpoints.
+"""Optional bearer-token authentication for dashboard endpoints.
 
 Set ``GODZILLABOT_DASHBOARD_TOKEN`` in ``.env`` to enable.  When the env
 var is empty or unset, all requests are allowed (open access).
 """
 
-import os
+import hmac
 import logging
 
 from fastapi import Request
@@ -18,7 +18,7 @@ _PROTECTED_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 class DashboardAuthMiddleware(BaseHTTPMiddleware):
-    """Reject mutating API requests that lack a valid bearer token."""
+    """Reject mutating API requests and WebSocket connections that lack a valid bearer token."""
 
     def __init__(self, app, token: str = ""):
         super().__init__(app)
@@ -29,14 +29,27 @@ class DashboardAuthMiddleware(BaseHTTPMiddleware):
         if not self._token:
             return await call_next(request)
 
-        # Only protect mutating requests to /api paths
+        # Protect mutating requests to /api paths
         if (request.method in _PROTECTED_METHODS
                 and request.url.path.startswith("/api")):
-            auth = request.headers.get("Authorization", "")
-            if auth != f"Bearer {self._token}":
+            if not self._check_token(request):
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "Unauthorized — set Authorization: Bearer <token>"},
                 )
 
+        # Protect WebSocket endpoint
+        if request.url.path == "/ws":
+            token_param = request.query_params.get("token", "")
+            if not hmac.compare_digest(token_param, self._token):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Unauthorized — pass ?token=<token> for WebSocket"},
+                )
+
         return await call_next(request)
+
+    def _check_token(self, request: Request) -> bool:
+        auth = request.headers.get("Authorization", "")
+        expected = f"Bearer {self._token}"
+        return hmac.compare_digest(auth, expected)

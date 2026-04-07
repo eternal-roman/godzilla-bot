@@ -13,13 +13,18 @@ from dashboard.schemas import BacktestRequest, BacktestStatusResponse
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# In-memory job store (job_id -> status/result)
+# In-memory job store (job_id -> status/result), capped at 50 entries
+_MAX_JOBS = 50
 _jobs: Dict[str, dict] = {}
 
 
 @router.post("/backtest", response_model=BacktestStatusResponse)
 async def launch_backtest(request: Request, body: BacktestRequest):
     job_id = str(uuid.uuid4())[:8]
+    # Evict oldest jobs if at capacity
+    while len(_jobs) >= _MAX_JOBS:
+        oldest = next(iter(_jobs))
+        del _jobs[oldest]
     _jobs[job_id] = {"status": "pending", "result": None, "error": None}
 
     settings = request.app.state.settings

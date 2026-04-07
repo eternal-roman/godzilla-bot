@@ -8,7 +8,6 @@ React build as static files.
 import asyncio
 import logging
 import os
-import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,12 +30,14 @@ _ws_manager: Optional[WebSocketManager] = None
 
 
 def get_event_bus() -> EventBus:
-    assert _event_bus is not None
+    if _event_bus is None:
+        raise RuntimeError("EventBus not initialized — call create_app() first")
     return _event_bus
 
 
 def get_ws_manager() -> WebSocketManager:
-    assert _ws_manager is not None
+    if _ws_manager is None:
+        raise RuntimeError("WebSocketManager not initialized — call create_app() first")
     return _ws_manager
 
 

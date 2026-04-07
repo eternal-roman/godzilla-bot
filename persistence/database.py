@@ -23,6 +23,7 @@ class Database:
         self._connection.row_factory = aiosqlite.Row
         await self._connection.execute("PRAGMA foreign_keys = ON")
         await self._connection.execute("PRAGMA journal_mode = WAL")
+        await self._connection.execute("PRAGMA busy_timeout = 30000")  # 30s wait under contention
         await self._create_tables()
         await self._apply_migrations()
 
