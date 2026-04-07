@@ -243,6 +243,9 @@ This project follows [Semantic Versioning](https://semver.org/). The current ver
 - `README.md` — title heading
 - `CLAUDE.md` — Project Overview line
 - `.cursorrules` — title and Architecture Overview line
+- `dashboard/app.py` — FastAPI app version
+- `frontend/package.json` — npm package version
+- `frontend/src/components/Layout/Sidebar.tsx` — sidebar brand display
 
 **CHANGELOG.md rules:**
 - Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)

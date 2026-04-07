@@ -80,6 +80,13 @@ class RiskManager:
         # Parameter store (injected after construction via set_param_store)
         self._param_store = None
 
+    @property
+    def _session_confidence_floor(self) -> float:
+        """Session confidence floor from ParameterStore, with class constant fallback."""
+        if self._param_store:
+            return self._param_store.get_float('risk.session_floor')
+        return self.OFF_HOURS_CONFIDENCE_FLOOR
+
     def set_param_store(self, store) -> None:
         """Inject ParameterStore after construction.
 
@@ -132,19 +139,20 @@ class RiskManager:
 
         # -- Gate 0: Session-based entry restrictions --
         if session and entry_like:
+            session_floor = self._session_confidence_floor
             if (session.primary_session == 'off_hours'
-                    and confidence < self.OFF_HOURS_CONFIDENCE_FLOOR):
+                    and confidence < session_floor):
                 return self._reject(
                     f"Off-hours session (21:00-00:00 UTC): "
                     f"confidence {confidence:.0%} below "
-                    f"{self.OFF_HOURS_CONFIDENCE_FLOOR:.0%} threshold "
+                    f"{session_floor:.0%} threshold "
                     f"for low-liquidity periods",
                     pair=pair,
                 )
-            if session.is_weekend and confidence < self.WEEKEND_CONFIDENCE_FLOOR:
+            if session.is_weekend and confidence < session_floor:
                 return self._reject(
                     f"Weekend trading: confidence {confidence:.0%} below "
-                    f"{self.WEEKEND_CONFIDENCE_FLOOR:.0%} threshold "
+                    f"{session_floor:.0%} threshold "
                     f"(reduced volume, wider spreads)",
                     pair=pair,
                 )
