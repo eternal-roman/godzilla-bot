@@ -6,7 +6,6 @@ import time
 import threading
 import logging
 from typing import Dict, Any, Optional, List
-from decimal import Decimal
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
@@ -447,6 +446,7 @@ class KrakenExchangeAdapter:
                 'average': final_status.get('average') or price,
                 'status': 'partial' if filled > 0 else 'canceled',
                 'order_type': 'limit',
+                'fee': final_status.get('fee', {}),
             }
 
             # Fallback: market or IOC limit capped by max_market_slippage_pct
@@ -468,6 +468,13 @@ class KrakenExchangeAdapter:
                 else:
                     blended_avg = price
 
+                # Sum fees from both limit and market legs
+                limit_fee = final_status.get('fee', {}).get('cost', 0) or 0
+                market_fee = market_order.get('fee', {}).get('cost', 0) or 0
+                fee_currency = (
+                    final_status.get('fee', {}).get('currency')
+                    or market_order.get('fee', {}).get('currency', '')
+                )
                 result = {
                     'id': order_id,
                     'filled': total_filled,
@@ -477,6 +484,7 @@ class KrakenExchangeAdapter:
                     'order_type': 'market_fallback',
                     'limit_filled': filled,
                     'market_filled': market_filled,
+                    'fee': {'cost': limit_fee + market_fee, 'currency': fee_currency},
                 }
                 logger.info(
                     f"[Order] Market fallback: {market_filled} {symbol} filled, "

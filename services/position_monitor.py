@@ -5,9 +5,8 @@ to protect open positions between the slower trading analysis cycles.
 Uses WebSocket real-time prices when available, falling back to REST.
 """
 
-import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
 from decimal import Decimal
@@ -20,7 +19,7 @@ from core.value_objects import TradingPair, Price, Quantity
 from core.entities import Trade, Position
 from services.fee_calculator import calculate_fees
 from services.websocket_feed import KrakenWebSocketFeed
-from constants import Colors
+from constants import Colors, get_cash_balance
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +91,7 @@ class PositionMonitor:
 
             # Fetch current balances for portfolio value
             balances = await self._exchange.get_balance()
-            cash = balances.get('USD', 0.0) + balances.get('USDC', 0.0) + balances.get('USDT', 0.0)
+            cash = get_cash_balance(balances)
 
             total_position_value = 0.0
 

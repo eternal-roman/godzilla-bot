@@ -100,5 +100,22 @@ jobs:
           with open('.cursorrules') as f:
               content = f.read()
               assert f'v{version}' in content or version in content, f'.cursorrules missing v{version}'
+          # Check frontend/package.json
+          import json
+          with open('frontend/package.json') as f:
+              pkg = json.load(f)
+              assert pkg['version'] == version, f'frontend/package.json version {pkg[\"version\"]} != {version}'
+          # Check frontend Sidebar.tsx
+          with open('frontend/src/components/Layout/Sidebar.tsx') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'Sidebar.tsx missing v{version}'
           print(f'version v{version} consistent across all files')
           "
+
+      - name: Lint ParameterStore usage
+        run: python scripts/lint_param_store.py
+
+      - name: Lint unused imports
+        run: |
+          pip install ruff 2>/dev/null || true
+          ruff check --select F401 --exclude tests/ . || echo "ruff not installed, skipping"

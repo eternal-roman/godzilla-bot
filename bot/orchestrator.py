@@ -39,7 +39,7 @@ from services.grid_strategy import GridStrategy
 from services.mean_reversion_strategy import MeanReversionStrategy
 from services.sentiment_service import SentimentService
 from services.learning_agents import LearningAgentOrchestrator
-from constants import Colors
+from constants import Colors, get_cash_balance, is_cash_asset, USD_QUOTE_SUFFIXES
 
 logger = logging.getLogger(__name__)
 
@@ -184,12 +184,12 @@ class TradingOrchestrator:
         # Initialize portfolio peak for circuit breaker (use full portfolio value)
         try:
             balances = await self._market_data.get_balances()
-            cash = balances.get('USD', 0.0) + balances.get('USDC', 0.0) + balances.get('USDT', 0.0)
+            cash = get_cash_balance(balances)
 
             # Estimate total portfolio value including position market values
             total_value = cash
             for asset, qty in balances.items():
-                if asset in ('USD', 'USDC', 'USDT') or qty <= 0 or '.STAKED' in asset:
+                if is_cash_asset(asset) or qty <= 0 or '.STAKED' in asset:
                     continue
                 symbol = f"{asset}/USD"
                 try:
@@ -616,7 +616,7 @@ class TradingOrchestrator:
         priced_assets = {sym.split('/')[0] for sym in price_map if '/' in sym}
         missing_pairs = []
         for asset in balances:
-            if asset in ('USD', 'USDC', 'USDT') or '.staked' in asset.lower() or asset in priced_assets:
+            if is_cash_asset(asset) or '.staked' in asset.lower() or asset in priced_assets:
                 continue
             # Strip suffix labels (.margin, .funding, .bonus) for price lookup
             base = asset.split('.')[0] if '.' in asset else asset
@@ -1324,31 +1324,28 @@ class TradingOrchestrator:
                 )
             trade.execute(Price(exec_price))
 
-            # Calculate and record the fee for this trade.
-            # BUY: entry fee only (exit fee charged when SELL executes).
-            # SELL: exit fee only (entry fee was charged on the original BUY).
-            try:
-                trade_size_usd = Decimal(str(filled_qty * exec_price))
-                if decision.action == 'BUY':
-                    order_fee_type = 'maker' if order_type_used != 'market_fallback' else 'taker'
+            # Record the fee for this trade.
+            # Prefer the actual fee from the exchange response (Kraken-reported).
+            # Fall back to our fee schedule estimate only if exchange didn't report.
+            actual_fee = 0.0
+            fee_info = order.get('fee', {})
+            if isinstance(fee_info, dict):
+                actual_fee = float(fee_info.get('cost', 0) or 0)
+
+            if actual_fee > 0:
+                trade.fee_cost = actual_fee
+            else:
+                try:
+                    trade_size_usd = Decimal(str(filled_qty * exec_price))
+                    fee_type = 'maker' if order_type_used == 'limit' else 'taker'
                     fee_result = calculate_fees(
                         trade_amount_usd=trade_size_usd,
-                        entry_type=order_fee_type,
-                        exit_type=order_fee_type,  # same type for single-leg
+                        entry_type=fee_type,
+                        exit_type=fee_type,
                     )
-                    # Half of round-trip = single-leg entry fee
-                    trade.fee_cost = float(fee_result.round_trip_fee_usd) / 2
-                else:
-                    # SELL: always taker (market order)
-                    fee_result = calculate_fees(
-                        trade_amount_usd=trade_size_usd,
-                        entry_type='taker',
-                        exit_type='taker',
-                    )
-                    # Half of round-trip = single-leg exit fee
-                    trade.fee_cost = float(fee_result.round_trip_fee_usd) / 2
-            except Exception:
-                trade.fee_cost = 0.0
+                    trade.fee_cost = float(fee_result.entry_fee_usd)
+                except Exception:
+                    trade.fee_cost = 0.0
 
             if decision.action == 'BUY':
                 if existing_position and not existing_position.is_closed:
@@ -1385,32 +1382,26 @@ class TradingOrchestrator:
                         f"{remaining:.6f} remaining"
                     )
 
-                realized_pnl = 0.0
-                pnl_pct = 0.0
                 hold_hours = 0.0
                 try:
                     slice_fee = float(getattr(trade, 'fee_cost', 0.0) or 0.0)
                 except Exception:
                     slice_fee = 0.0
 
-                if is_full_exit and existing_position.realized_pnl:
-                    realized_pnl = float(
-                        Decimal(str(existing_position.realized_pnl.amount))
-                        - Decimal(str(slice_fee))
-                    )
+                # Compute realized P&L using FIFO cost basis (consistent with
+                # portfolio display) instead of Position.realized_pnl which
+                # uses weighted-average entry price.
+                fifo_result = await self._portfolio.calculate_fifo_realized_pnl(
+                    asset=pair.base,
+                    sell_qty=filled_qty,
+                    exit_price=exec_price,
+                    exit_fee=slice_fee,
+                )
+                realized_pnl = fifo_result['pnl_usd']
+                pnl_pct = fifo_result['pnl_pct']
+
+                if realized_pnl != 0:
                     self._risk.record_pnl(realized_pnl)
-                elif not is_full_exit:
-                    entry = float(existing_position.entry_price.value)
-                    if entry > 0:
-                        realized_pnl = float(
-                            Decimal(str(filled_qty))
-                            * (Decimal(str(exec_price)) - Decimal(str(entry)))
-                            - Decimal(str(slice_fee))
-                        )
-                        self._risk.record_pnl(realized_pnl)
-                entry = float(existing_position.entry_price.value)
-                if entry > 0:
-                    pnl_pct = (exec_price - entry) / entry * 100
                 if existing_position.created_at:
                     now_utc = datetime.now(timezone.utc)
                     created = existing_position.created_at
@@ -1569,7 +1560,7 @@ class TradingOrchestrator:
 
         # Filter to USD-equivalent-quoted trades for cost basis.
         # USDC and USDT are treated as 1:1 USD for FIFO calculations.
-        supported_quotes = ('/USD', '/USDC', '/USDT')
+        supported_quotes = USD_QUOTE_SUFFIXES
         usd_trades = [
             t for t in all_trades
             if any(t.get('symbol', '').endswith(q) for q in supported_quotes)
@@ -1590,7 +1581,7 @@ class TradingOrchestrator:
             base, quote = symbol.split('/')
             side = t['side'].upper()
             amount = float(t.get('amount', 0))
-            price = float(t.get('price', 0))
+            price = float(t.get('average') or t.get('price', 0))
             fee_cost = 0.0
             fee_info = t.get('fee', {})
             if isinstance(fee_info, dict):

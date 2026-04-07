@@ -12,7 +12,6 @@ Grid is recalibrated when:
   - Market regime shifts from ranging to trending
 """
 
-import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone

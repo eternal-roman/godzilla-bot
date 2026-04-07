@@ -9,17 +9,15 @@ returns instant data from the in-memory cache. When unavailable, the
 service transparently falls back to REST polling.
 """
 
-import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional
 
 from core.value_objects import TradingPair, Price, Quantity
 from core.entities import MarketData
 from exchange.kraken_adapter import KrakenExchangeAdapter
 from persistence.repositories import MarketDataRepository
 from services.websocket_feed import KrakenWebSocketFeed
-from constants import Colors
 
 logger = logging.getLogger(__name__)
 

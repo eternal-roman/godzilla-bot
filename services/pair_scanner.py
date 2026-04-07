@@ -15,7 +15,6 @@ then fetches OHLCV only for the top candidates by volume/spread.
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
 from exchange.kraken_adapter import KrakenExchangeAdapter
