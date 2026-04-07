@@ -281,6 +281,7 @@ A full functional and product audit identified and addressed these items:
 - **Exchange Reconciliation**: Trade history synced on startup. Open-order reconciliation logs orphaned orders but does not auto-cancel them. Crash between order submission and DB write can still leave orphaned positions.
 - **Backtest ≠ Live**: Backtester runs risk gates when RiskManager is provided (`main.py --backtest`) but does not exercise the AI path. Walk-forward optimization uses simplified sizing. Configurable slippage/spread friction available.
 - **Dashboard**: No mobile-responsive CSS. Config page is JSON textarea (validated server-side). Config changes require restart. Optional bearer-token auth via `GODZILLABOT_DASHBOARD_TOKEN`.
+- **Grid Portfolio Integration**: Grid fills persist to `grid_orders` table but do not write to `trades`/`positions`. Portfolio P&L and FIFO cost basis only reflect trend-following and mean-reversion trades. Grid profit is tracked separately via `grid.total_profit_usd`.
 - **Single Exchange**: Kraken only. No cross-exchange price comparison or arbitrage.
 
 ### Prior Audits
