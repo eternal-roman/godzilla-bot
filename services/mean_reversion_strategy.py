@@ -165,10 +165,13 @@ class MeanReversionStrategy:
             stop_loss_price = current_price * (1 - self.STOP_LOSS_PCT)
             take_profit_price = bb_middle
 
-            # Confidence based on how extreme the oversold condition is
+            # Confidence based on how extreme the oversold condition is.
+            # Floor at 0.70 so all-conditions-met signals always clear the
+            # default confidence gate (0.65) and session gates (0.80) only
+            # block the weakest setups, not deterministic rule-based entries.
             rsi_depth = max(0, (self._rsi_entry - rsi) / self._rsi_entry)
             bb_depth = max(0, (self._bb_entry - bb_pct_b) / self._bb_entry)
-            confidence = 0.60 + (rsi_depth * 0.20) + (bb_depth * 0.20)
+            confidence = 0.70 + (rsi_depth * 0.15) + (bb_depth * 0.15)
             confidence = min(0.95, confidence)
 
             # Calculate expected return

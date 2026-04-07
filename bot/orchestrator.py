@@ -900,25 +900,37 @@ class TradingOrchestrator:
                     # or by stop/take-profit in the position monitor.
                     return
             elif getattr(self._settings.trading, 'mean_reversion_exclusive', True):
-                # MR HOLD: do not invoke trend-following AI in MR regime
+                # MR HOLD in exclusive mode: skip AI only when MR conditions
+                # are plausibly close (RSI < 35). If RSI is well above the
+                # threshold, MR won't fire for a long time — let AI evaluate
+                # the pair for potential SELL signals or informed HOLDs.
+                params = self._strategy_engine.get_strategy_params(strategy, analysis)
+                rsi_val = params.get('rsi', 50)
+                if rsi_val < 35:
+                    logger.info(
+                        f"{Colors.INFO}[MeanReversion]{Colors.RESET} "
+                        f"{pair_symbol}: HOLD (exclusive, RSI={rsi_val:.0f} -- "
+                        f"near entry zone, skipping AI)"
+                    )
+                    await self._journal.record_decision(
+                        pair=pair_symbol,
+                        action='HOLD',
+                        confidence=0.0,
+                        reasoning=f'Mean reversion HOLD; RSI {rsi_val:.0f} near zone, skipping AI',
+                        indicators=analysis.get('indicators', {}),
+                        price=current_price,
+                        portfolio_value_usd=portfolio.total_value_usd,
+                    )
+                    self._pair_cooldowns[pair_symbol] = (
+                        self._cycle_count + self._settings.trading.cooldown_hold
+                    )
+                    return
+                # RSI >= 35: MR conditions are far away, let AI evaluate
                 logger.info(
                     f"{Colors.INFO}[MeanReversion]{Colors.RESET} "
-                    f"{pair_symbol}: HOLD (exclusive mode -- skipping AI)"
+                    f"{pair_symbol}: HOLD (RSI={rsi_val:.0f} far from MR zone, "
+                    f"falling through to AI)"
                 )
-                await self._journal.record_decision(
-                    pair=pair_symbol,
-                    action='HOLD',
-                    confidence=0.0,
-                    reasoning='Mean reversion HOLD; mean_reversion_exclusive skips AI',
-                    indicators=analysis.get('indicators', {}),
-                    price=current_price,
-                    portfolio_value_usd=portfolio.total_value_usd,
-                )
-                self._pair_cooldowns[pair_symbol] = (
-                    self._cycle_count + self._settings.trading.cooldown_hold
-                )
-                return
-            # Legacy: MR HOLD falls through to trend-following AI
 
         # -- Trend Following / AI Decision --
         # Calculate fee break-even (maker entry, taker exit)

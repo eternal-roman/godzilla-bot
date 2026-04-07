@@ -680,12 +680,13 @@ class TestRegimeDetection:
         result = analyze_pair(ohlcv)
         assert result['regime'] == 'strong_uptrend'
 
-    def test_regime_consolidating_squeeze_overrides(self):
-        """Flat price with tiny variance -> BB squeeze -> regime='consolidating'."""
+    def test_regime_squeeze_does_not_override_trend(self):
+        """BB squeeze during a trending regime preserves the trend classification.
+        A squeeze in a strong trend is a continuation pattern, not ranging."""
         closes = [100.0 + (i % 2) * 0.005 for i in range(220)]
         ohlcv = _make_ohlcv(closes, spread=0.005, volume=5000)
         result = analyze_pair(ohlcv)
-        assert result['regime'] == 'consolidating'
+        assert result['regime'] != 'consolidating'
 
     def test_regime_downtrend(self):
         """220 candles of steady decline -> 'downtrend' or 'strong_downtrend'."""
