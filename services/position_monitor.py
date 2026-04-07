@@ -283,11 +283,14 @@ class PositionMonitor:
                     price=Price(exec_price),
                 )
                 trade.execute(Price(exec_price))
-                await self._trade_repo.save(trade)
 
                 # Close the position
                 position.close(Price(exec_price))
-                await self._position_repo.save(position)
+
+                # Atomic write: trade + position in one transaction
+                async with self._db.write_transaction():
+                    await self._trade_repo.save(trade, commit=False)
+                    await self._position_repo.save(position, commit=False)
 
                 logger.info(
                     f"{Colors.SUCCESS}[Monitor]{Colors.RESET} "

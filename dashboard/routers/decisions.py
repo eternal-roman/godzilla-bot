@@ -35,7 +35,7 @@ async def get_decisions(
         where = "WHERE " + " AND ".join(where_clauses)
 
     query = f"""
-        SELECT rowid, * FROM decision_journal
+        SELECT * FROM decision_journal
         {where}
         ORDER BY timestamp DESC
         LIMIT ? OFFSET ?
@@ -60,7 +60,7 @@ async def get_decisions(
                 pass
 
         result.append(DecisionResponse(
-            id=r["rowid"],
+            id=r["id"],
             timestamp=r["timestamp"],
             pair=r["pair"],
             action=r["action"],
