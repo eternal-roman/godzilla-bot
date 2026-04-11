@@ -54,7 +54,6 @@ class RiskManager:
     # Session gates require higher confidence than the base threshold to
     # compensate for lower liquidity / wider spreads.
     OFF_HOURS_CONFIDENCE_FLOOR = 0.80
-    WEEKEND_CONFIDENCE_FLOOR = 0.80
 
     def __init__(
         self,
@@ -63,10 +62,10 @@ class RiskManager:
     ):
         self._config = config
         # Pull the user-configurable confidence threshold from TradingConfig
-        # so config.json changes actually take effect. Fall back to 0.6 when
+        # so config.json changes actually take effect. Fall back to 0.65 when
         # the orchestrator does not inject a TradingConfig (unit tests).
         self._confidence_threshold: float = (
-            trading_config.confidence_threshold if trading_config is not None else 0.6
+            trading_config.confidence_threshold if trading_config is not None else 0.65
         )
         self._daily_pnl: float = 0.0
         self._portfolio_peak: float = 0.0
@@ -212,6 +211,8 @@ class RiskManager:
         if effective_peak > 0:
             drawdown = (effective_peak - portfolio_value_usd) / effective_peak
             emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
+            # Pre-trigger at 80% of configured circuit-breaker (e.g., 8% if
+            # emergency_drawdown_pct=10%) to block new entries before full halt.
             if entry_like and drawdown >= emergency_pct * 0.8:
                 return self._reject(
                     f"Near drawdown limit: {drawdown:.1%} "
@@ -272,14 +273,18 @@ class RiskManager:
                 )
 
         # Win-rate: same spirit as Gate 8 — block new grid when losing badly
+        wr_halve = (
+            self._param_store.get_float('risk.win_rate_halve_threshold')
+            if self._param_store else 0.40
+        )
         if (self._recent_win_rate is not None
                 and self._total_trades_tracked >= 10
-                and self._recent_win_rate < 0.40):
+                and self._recent_win_rate < wr_halve):
             return GridDeploymentAssessment(
                 approved=False,
                 rejection_reason=(
-                    f"Win rate {self._recent_win_rate:.0%} below 40% — "
-                    f"no new grid deployment"
+                    f"Win rate {self._recent_win_rate:.0%} below "
+                    f"{wr_halve:.0%} — no new grid deployment"
                 ),
             )
 
@@ -408,15 +413,25 @@ class RiskManager:
         reward_usd = position_size_usd * take_profit_pct
         rr_ratio = (reward_usd / risk_usd) if risk_usd > 0 else 0
 
-        if decision.action == 'BUY' and rr_ratio < 1.5:
-            return self._reject(f"R:R ratio too low: {rr_ratio:.1f} < 1.5", pair=pair)
+        rr_min = (
+            self._param_store.get_float('risk.rr_min')
+            if self._param_store else 1.5
+        )
+        if decision.action == 'BUY' and rr_ratio < rr_min:
+            return self._reject(
+                f"R:R ratio too low: {rr_ratio:.1f} < {rr_min:.1f}", pair=pair
+            )
 
         # -- Gate 7: Fee viability (maker entry, taker exit for SL/TP) --
         fees = calculate_fees(
             Decimal(str(position_size_usd)),
             entry_type='maker', exit_type='taker',
         )
-        if float(fees.break_even_pct) > take_profit_pct * 100 * 0.3:
+        fee_viability_pct = (
+            self._param_store.get_float('risk.fee_viability_pct')
+            if self._param_store else 0.30
+        )
+        if float(fees.break_even_pct) > take_profit_pct * 100 * fee_viability_pct:
             return self._reject(
                 f"Fees eat too much of profit: break-even {float(fees.break_even_pct):.2f}% "
                 f"vs target {take_profit_pct * 100:.2f}%",
@@ -424,9 +439,13 @@ class RiskManager:
             )
 
         # -- Gate 8: Win-rate adjusted sizing (reduce if losing) --
+        wr_halve = (
+            self._param_store.get_float('risk.win_rate_halve_threshold')
+            if self._param_store else 0.40
+        )
         if (self._recent_win_rate is not None
                 and self._total_trades_tracked >= 10
-                and self._recent_win_rate < 0.40
+                and self._recent_win_rate < wr_halve
                 and decision.action == 'BUY'):
             original_size = position_size_usd
             position_size_usd = position_size_usd * 0.5
@@ -455,6 +474,14 @@ class RiskManager:
                 # Recalculate risk/reward after session adjustment
                 risk_usd = position_size_usd * stop_loss_pct
                 reward_usd = position_size_usd * take_profit_pct
+
+        # Post-gate floor: reject if final size is below minimum after scaling
+        if decision.action == 'BUY' and position_size_usd < self.MIN_TRADE_SIZE_USD:
+            return self._reject(
+                f"Position size below minimum after gates: "
+                f"${position_size_usd:,.2f} < ${self.MIN_TRADE_SIZE_USD:,.2f}",
+                pair=pair,
+            )
 
         position_size_qty = position_size_usd / current_price if current_price > 0 else 0
 
@@ -514,7 +541,11 @@ class RiskManager:
         size_usd = min(size_usd, investable_cash)
 
         # Profit lock-in: reduce size if approaching the floor
-        if self._portfolio_floor > 0 and portfolio_value_usd < self._portfolio_floor * 1.05:
+        floor_low = (
+            self._param_store.get_float('risk.profit_lock_floor_low')
+            if self._param_store else 1.05
+        )
+        if self._portfolio_floor > 0 and portfolio_value_usd < self._portfolio_floor * floor_low:
             original_size = size_usd
             size_usd = size_usd * 0.50  # halve size near floor
             logger.info(
@@ -551,14 +582,23 @@ class RiskManager:
             self._initial_capital = portfolio_value_usd
 
         # Win-rate boost/reduction
+        boost_thresholds = (
+            self._param_store.get_list('risk.boost_thresholds')
+            if self._param_store else [0.60, 0.55, 0.45]
+        )
+        strong_t, good_t, marginal_t = (
+            float(boost_thresholds[0]),
+            float(boost_thresholds[1]),
+            float(boost_thresholds[2]),
+        )
         if (self._recent_win_rate is not None
                 and self._total_trades_tracked >= 10):
-            if self._recent_win_rate >= 0.60:
+            if self._recent_win_rate >= strong_t:
                 # Strong performance -- boost to 3% max
                 base_risk = min(0.03, base_risk * 1.25)
-            elif self._recent_win_rate >= 0.55:
+            elif self._recent_win_rate >= good_t:
                 pass  # Good performance -- use full risk budget (no adjustment)
-            elif self._recent_win_rate >= 0.45:
+            elif self._recent_win_rate >= marginal_t:
                 # Marginal -- use 75% risk budget
                 base_risk = base_risk * 0.75
             else:
@@ -570,11 +610,19 @@ class RiskManager:
 
         # Profit lock-in: tighten drawdown limit after meaningful growth
         # Use previous_peak (before this cycle's update) so detection works correctly
+        floor_high = (
+            self._param_store.get_float('risk.profit_lock_floor_high')
+            if self._param_store else 1.10
+        )
+        floor_low = (
+            self._param_store.get_float('risk.profit_lock_floor_low')
+            if self._param_store else 1.05
+        )
         check_peak = previous_peak if previous_peak > 0 else self._portfolio_peak
         if (check_peak > 0
-                and portfolio_value_usd > check_peak * 1.10):
-            # Portfolio grew 10%+ from peak -- raise floor to lock in 5% of gains
-            new_floor = check_peak * 1.05
+                and portfolio_value_usd > check_peak * floor_high):
+            # Portfolio grew past floor_high from peak -- raise floor by floor_low
+            new_floor = check_peak * floor_low
             if new_floor > self._portfolio_floor:
                 self._portfolio_floor = new_floor
                 logger.info(
@@ -595,31 +643,44 @@ class RiskManager:
         Returns:
             Multiplier between 0.0 and 1.0 (1.0 = full size, 0.5 = half size).
         """
+        defaults = {
+            'weekend': 0.50, 'off_hours': 0.60,
+            'asian_close': 0.75, 'asian': 0.80,
+            'london_open': 0.90, 'default': 1.0,
+        }
+        mults = (
+            self._param_store.get_dict('risk.session_multipliers')
+            if self._param_store else defaults
+        )
+
+        def _m(name: str) -> float:
+            return float(mults.get(name, defaults.get(name, 1.0)))
+
         if session.is_weekend:
-            return 0.50  # 50% size on weekends
+            return _m('weekend')
 
         if session.primary_session == 'off_hours':
-            return 0.60  # 60% size during off-hours
+            return _m('off_hours')
 
         if session.primary_session == 'asian':
             if session.session_phase == 'close':
-                return 0.75  # Tapering into London transition
-            return 0.80  # Asian session: lower volume/conviction
+                return _m('asian_close')  # Tapering into London transition
+            return _m('asian')  # Asian session: lower volume/conviction
 
         if session.primary_session == 'london_new_york_overlap':
-            return 1.0  # Peak session: full size
+            return _m('default')  # Peak session: full size
 
         if session.primary_session == 'london':
             if session.session_phase == 'open':
-                return 0.90  # Slightly cautious at open (transition noise)
-            return 1.0  # London mid/close: full size
+                return _m('london_open')  # Slightly cautious at open (transition noise)
+            return _m('default')  # London mid/close: full size
 
         if session.primary_session == 'new_york':
             if session.session_phase == 'close':
-                return 0.75  # Tapering volume in late NY
-            return 1.0  # NY open/mid: full size
+                return _m('asian_close')  # Tapering volume in late NY (reuse 0.75 slot)
+            return _m('default')  # NY open/mid: full size
 
-        return 1.0  # Default: no adjustment
+        return _m('default')  # Default: no adjustment
 
     def _default_stop_loss_pct(self, atr: Optional[float], current_price: float) -> float:
         """Calculate default stop loss percentage from ATR."""
