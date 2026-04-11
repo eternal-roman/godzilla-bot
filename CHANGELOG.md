@@ -5,6 +5,76 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-04-10
+
+### Fixed (Risk Manager)
+- Wired 6 ParameterStore bypasses: `risk.rr_min`, `risk.fee_viability_pct`, `risk.win_rate_halve_threshold`, `risk.profit_lock_floor_low/high`, `risk.boost_thresholds`, `risk.session_multipliers`
+- Gate 1 confidence threshold fallback corrected from 0.6 to 0.65
+- Reject trades with post-gate position size below `MIN_TRADE_SIZE_USD` instead of approving zero-sized trades
+- `parameter_store.set()` and `bulk_set()` are now atomic (single transaction)
+
+### Fixed (Exchange)
+- Nonce precision now uses `time.time_ns()` (no float-precision loss)
+- OHLCV pagination walks backward from computed start timestamp (was broken — returned only first batch)
+- Auth retry count consistent with other methods (3 attempts)
+- Retry backoff is now exponential (was linear)
+- IOC limit prices rounded via `price_to_precision` (was raw float)
+- Fee currency reconciliation in limit-with-timeout fallback
+- `fetch_ohlcv` returns `[]` instead of `None`
+
+### Fixed (Persistence)
+- Retention purges (48h orphan journal, 7d market_data, 90d ohlcv) use Python-computed UTC ISO thresholds — timezone/format mismatch with SQLite `datetime('now', ...)` resolved
+- Cursor leaks removed via `async with connection.execute(...)` pattern
+- `write_transaction` no longer collides with aiosqlite implicit transactions
+- Truthy-zero data loss fixed: `realized_pnl=0`, `executed_price=0`, etc. no longer coerced to `None`
+- `get_usd_trades` guards against empty quote lists
+- `infer_open_position_quotes_from_trades` is now atomic
+- Non-stablecoin quote assertion added to `get_implicit_quote_trades`
+
+### Fixed (Orchestrator)
+- Cooldown on AI exception now uses `cycle_count + cooldown_rejected` instead of literal `2`
+- `_last_portfolio_value` attribute now set every cycle (admin halt no longer records peak=0.0)
+- Zero-fill BUY and unrecognized-action branches now record journal outcomes (no more orphaned decisions)
+- Admin server uses `hmac.compare_digest` for token comparison
+- Admin server warns on non-loopback bind
+
+### Fixed (Position Monitor + Grid)
+- Circuit breaker halt is now permanent (auto-reset removed) — matches documented behavior
+- Trailing stop base percent and ATR multiplier now read via ParameterStore
+- Exit P&L optionally uses FIFO cost basis from PortfolioTracker (setter injection)
+- Grid strategy now reloads active grids from `grid_orders` on restart (paired_buy_price, total_profit_usd restored)
+- Grid counter-order uses actual fill average (not limit price)
+- Removed dead `_cash_reserve_pct` field
+
+### Fixed (Core + Config)
+- `TradingPair` regex accepts digit-containing tickers (e.g., 1INCH/USD)
+- `config._clamp` now handles `None` values without silently defaulting to lower bound
+- `max_open_positions` clamping now records warnings
+- Backtest mode honors `settings.logging` configuration
+- SIGBREAK handler raises `KeyboardInterrupt` for graceful shutdown (instead of `sys.exit`)
+- `logging_setup.setup_logging` closes file handlers on reinvocation
+
+### Fixed (Dashboard backend)
+- `/api/config` GET now requires auth (was exposing config contents)
+- `/ws` WebSocket auth check moved into handler (middleware does not reliably intercept WS scopes)
+- `event_bus.add_log` uses `run_coroutine_threadsafe` for thread safety
+- `ws_manager.disconnect` calls `ws.close()`
+- `strategy_perf.py` awaits `param_store.snapshot()` correctly
+- Learning router returns consistent response shape; exception text no longer leaked
+
+### Fixed (Frontend)
+- `useApi` sends `Authorization: Bearer <token>` (from localStorage) on all requests
+- `useWebSocket` reconnect timer is tracked and cleared on unmount
+- `useDashboardStore` now handles `performance_updated` and `ws_status` WS events
+- `JournalPage` uses `AbortController` to prevent stale-response races
+- Emergency stop POST now includes auth header
+- Dead code removed (`colors.ts`, `DinoAscii.tsx` placeholder)
+
+### Fixed (CI + Docs)
+- CI ruff lint step now propagates failures (was silently swallowed)
+- README config.json example updated to include SOL/USD pair and logging section
+- Bumped version to 0.4.3 across all 10 canonical sources
+
 ## [0.4.2] - 2026-04-06
 
 ### Fixed
@@ -55,6 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unused imports: `Set` (pair_scanner), `Position` (portfolio_tracker), `Decimal` (market_data_service), `asyncio` (sentiment_service), `sys` (dashboard/app), `os` (dashboard/auth)
 - Dead `get_logger()` function from `logging_setup.py`
 
+[0.4.3]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.1...v0.4.2
 
 ## [0.4.1] - 2026-04-06

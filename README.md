@@ -1,4 +1,4 @@
-# GodzillaBot v0.4.2 - AI-Enhanced Cryptocurrency Trading Bot
+# GodzillaBot v0.4.3 - AI-Enhanced Cryptocurrency Trading Bot
 
 Algorithmic cryptocurrency trading bot on **Kraken** with **xAI Grok** AI signal generation, multi-strategy regime routing, and 10-gate risk management.
 
@@ -107,7 +107,7 @@ All settings in `config.json`:
 {
   "trading": {
     "mode": "dry_run",                  // "dry_run" or "live"
-    "pairs": ["BTC/USD", "ETH/USD", "ADA/USD"],
+    "pairs": ["BTC/USD", "ETH/USD", "ADA/USD", "SOL/USD"],
     "excluded_pairs": [],
     "intervals": ["1h", "4h"],
     "confidence_threshold": 0.65,       // minimum AI confidence to act
@@ -148,6 +148,12 @@ All settings in `config.json`:
   "backtest": {
     "slippage_pct": 0.0,
     "half_spread_pct": 0.0
+  },
+  "logging": {
+    "level": "INFO",
+    "file_enabled": true,
+    "console_enabled": true,
+    "log_file": "logs/godzillabot.log"
   }
 }
 ```
@@ -228,7 +234,7 @@ Test coverage (257 tests):
 - Python >= 3.11
 - Kraken API key with trading permissions
 - xAI API key for Grok access
-- Dependencies: ccxt, numpy, aiosqlite, openai, python-dotenv, fastapi, uvicorn
+- Dependencies: ccxt, numpy, aiosqlite, openai, python-dotenv, python-kraken-sdk, fastapi, uvicorn
 - Frontend: Node.js 18+ (for building the React dashboard)
 
 ## Troubleshooting
@@ -288,7 +294,7 @@ When you **transfer funds into this Kraken account** from another (e.g. Gemini),
 
 **AI Role**: Strategy selection (regime routing) is fully deterministic. AI (xAI Grok) generates signals for trend-following entries only (~30% of decisions). The system prompt is static — "learning" injects past performance into context but does not adapt AI behavior or trading parameters.
 
-**Stop-Losses**: SL/TP are application-level (position monitor polls every 60s and submits market exits). No exchange-side stop orders are placed. In fast-moving markets, execution price can gap through the intended SL level.
+**Stop-Losses**: SL/TP are application-level (position monitor polls every 10-60s (adaptive) and submits market exits). No exchange-side stop orders are placed. In fast-moving markets, execution price can gap through the intended SL level.
 
 **Exchange Reconciliation**: Trade history sync on startup fills FIFO cost basis. Optional `reconciliation.enabled` runs a balance vs open-position check and logs CRITICAL on large mismatches; it does not auto-close exchange positions.
 
