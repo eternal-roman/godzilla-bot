@@ -1,5 +1,6 @@
 """Optional localhost admin HTTP endpoint for headless halt (POST /halt)."""
 
+import hmac
 import logging
 import os
 from typing import TYPE_CHECKING, Optional
@@ -41,10 +42,18 @@ async def start_admin_server(
 
     host, port = _parse_bind(bind)
 
+    if host not in ('127.0.0.1', 'localhost', '::1'):
+        logger.warning(
+            "[Admin] admin server bound to %s — this exposes the halt "
+            "endpoint beyond loopback; ensure firewall/auth are in place",
+            host,
+        )
+
     async def halt(request: web.Request) -> web.Response:
-        if request.headers.get('X-Admin-Token') != token:
+        provided = request.headers.get('X-Admin-Token', '')
+        if not hmac.compare_digest(provided, token):
             return web.Response(status=403, text='Forbidden')
-        orchestrator._monitor.halt(getattr(orchestrator, '_last_portfolio_value', 0.0))
+        orchestrator._monitor.halt(orchestrator._last_portfolio_value)
         orchestrator._running = False
         logger.warning("[Admin] Halt requested via localhost admin API")
         return web.json_response({'status': 'halted', 'message': 'Trading halted'})
