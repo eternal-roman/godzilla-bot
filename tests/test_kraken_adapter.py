@@ -81,9 +81,9 @@ class TestNonceGeneration:
     def test_nonce_based_on_time_ns(self):
         """First nonce should be approximately current time in nanoseconds."""
         adapter = self._make_adapter()
-        before = int(time.time() * 1_000_000_000)
+        before = time.time_ns()
         nonce = adapter._generate_nonce()
-        after = int(time.time() * 1_000_000_000)
+        after = time.time_ns()
         assert before <= nonce <= after + 1_000_000  # allow small margin
 
     def test_nonce_survives_simulated_clock_rollback(self):

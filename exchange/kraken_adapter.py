@@ -83,6 +83,13 @@ class KrakenExchangeAdapter:
                     "Invalid Kraken API secret: not valid base64 encoding"
                 )
 
+    def _is_nonce_error(self, e: Exception) -> bool:
+        """Detect Kraken 'Invalid nonce' errors via exception type and message."""
+        invalid_nonce_cls = getattr(ccxt, 'InvalidNonce', tuple())
+        if invalid_nonce_cls and isinstance(e, invalid_nonce_cls):
+            return True
+        return "Invalid nonce" in str(e)
+
     def _generate_nonce(self) -> int:
         """Generate a monotonically increasing nonce using nanosecond precision.
 
@@ -92,7 +99,7 @@ class KrakenExchangeAdapter:
         (milliseconds, microseconds, or nanoseconds) it used.
         """
         with self._nonce_lock:
-            current_nonce = int(time.time() * 1_000_000_000)
+            current_nonce = time.time_ns()
             if current_nonce <= self._last_nonce:
                 current_nonce = self._last_nonce + 1
             self._last_nonce = current_nonce
@@ -119,10 +126,11 @@ class KrakenExchangeAdapter:
             # Load markets (public endpoint -- always required)
             await asyncio.wait_for(self._exchange.load_markets(), timeout=self._timeout)
 
-            # Verify auth with balance fetch (retry once on nonce error)
+            # Verify auth with balance fetch (retry on nonce error)
             if self._api_key and self._api_secret:
                 auth_ok = False
-                for attempt in range(2):
+                max_attempts = 3
+                for attempt in range(max_attempts):
                     try:
                         await asyncio.wait_for(
                             self._exchange.fetch_balance(), timeout=self._timeout,
@@ -131,11 +139,11 @@ class KrakenExchangeAdapter:
                         auth_ok = True
                         break
                     except Exception as auth_err:
-                        if "Invalid nonce" in str(auth_err) and attempt == 0:
+                        if self._is_nonce_error(auth_err) and attempt < max_attempts - 1:
                             logger.warning("[Exchange] Nonce rejected, retrying...")
-                            await asyncio.sleep(1)
+                            await asyncio.sleep(2 ** attempt)
                             continue
-                        if "Invalid nonce" in str(auth_err):
+                        if self._is_nonce_error(auth_err):
                             logger.error(
                                 "[Exchange] Persistent nonce error. "
                                 "Generate a new API key in Kraken settings, or "
@@ -184,7 +192,7 @@ class KrakenExchangeAdapter:
         for attempt in range(max_retries):
             try:
                 if attempt > 0:
-                    await asyncio.sleep(1.0 * attempt)
+                    await asyncio.sleep(2 ** attempt)
                 balances = await asyncio.wait_for(
                     self._exchange.fetch_balance(), timeout=self._timeout
                 )
@@ -201,7 +209,13 @@ class KrakenExchangeAdapter:
                 }
                 for asset, amount in balances.get('total', {}).items():
                     if isinstance(amount, (int, float)) and amount > 0:
-                        base, suffix = KrakenAssetMapper.parse_balance_asset(asset)
+                        # Defensive: CCXT may have already normalized the key,
+                        # so only attempt suffix parsing when a '.' is present.
+                        if '.' in asset:
+                            base, suffix = KrakenAssetMapper.parse_balance_asset(asset)
+                        else:
+                            base = KrakenAssetMapper.from_kraken(asset)
+                            suffix = ''
                         if suffix in _SUFFIX_KEY:
                             suffix_label = _SUFFIX_KEY[suffix]
                             asset_key = f"{base}.{suffix_label}" if suffix_label else base
@@ -210,8 +224,8 @@ class KrakenExchangeAdapter:
                     return {currency: result.get(currency, 0.0)}
                 return result
             except Exception as e:
-                if "Invalid nonce" in str(e) and attempt < max_retries - 1:
-                    await asyncio.sleep(1.0 * (attempt + 1))
+                if self._is_nonce_error(e) and attempt < max_retries - 1:
+                    await asyncio.sleep(2 ** (attempt + 1))
                     continue
                 raise
 
@@ -286,11 +300,23 @@ class KrakenExchangeAdapter:
         tol = max_slippage_pct / 100.0
         if side_l == 'buy':
             cap_price = ref * (1.0 + tol)
+            try:
+                cap_price = float(self._exchange.price_to_precision(symbol, cap_price))
+            except Exception as prec_err:
+                logger.warning(
+                    f"[Order] price_to_precision failed for {symbol}: {prec_err}; using raw value"
+                )
             return await self.create_order(
                 symbol=symbol, type='limit', side='buy', amount=amount,
                 price=cap_price, params={'timeInForce': 'IOC'},
             )
         floor_price = ref * (1.0 - tol)
+        try:
+            floor_price = float(self._exchange.price_to_precision(symbol, floor_price))
+        except Exception as prec_err:
+            logger.warning(
+                f"[Order] price_to_precision failed for {symbol}: {prec_err}; using raw value"
+            )
         return await self.create_order(
             symbol=symbol, type='limit', side='sell', amount=amount,
             price=floor_price, params={'timeInForce': 'IOC'},
@@ -307,7 +333,7 @@ class KrakenExchangeAdapter:
         for attempt in range(max_retries):
             try:
                 if attempt > 0:
-                    await asyncio.sleep(1.0 * attempt)
+                    await asyncio.sleep(2 ** attempt)
                 order = await asyncio.wait_for(
                     self._exchange.create_order(
                         symbol=symbol, type=type, side=side, amount=amount,
@@ -320,7 +346,7 @@ class KrakenExchangeAdapter:
                 )
                 return order
             except Exception as e:
-                if "Invalid nonce" in str(e) and attempt < max_retries - 1:
+                if self._is_nonce_error(e) and attempt < max_retries - 1:
                     logger.warning(
                         f"[Order] Nonce error on attempt {attempt + 1}, retrying: {e}"
                     )
@@ -408,7 +434,7 @@ class KrakenExchangeAdapter:
                 filled = status.get('filled', 0) or 0
                 remaining = status.get('remaining')
                 if remaining is None:
-                    remaining = amount
+                    remaining = max(0.0, amount - filled) if filled else amount
                 order_status = status.get('status', 'open')
 
                 if order_status == 'closed':
@@ -468,13 +494,27 @@ class KrakenExchangeAdapter:
                 else:
                     blended_avg = price
 
-                # Sum fees from both limit and market legs
-                limit_fee = final_status.get('fee', {}).get('cost', 0) or 0
-                market_fee = market_order.get('fee', {}).get('cost', 0) or 0
-                fee_currency = (
-                    final_status.get('fee', {}).get('currency')
-                    or market_order.get('fee', {}).get('currency', '')
-                )
+                # Sum fees from both limit and market legs, but only when
+                # they are denominated in the same currency. If mismatched,
+                # fall back to the entry-side (limit) fee alone to avoid
+                # adding costs across currencies.
+                limit_fee_obj = final_status.get('fee', {}) or {}
+                market_fee_obj = market_order.get('fee', {}) or {}
+                limit_fee = limit_fee_obj.get('cost', 0) or 0
+                market_fee = market_fee_obj.get('cost', 0) or 0
+                limit_fee_ccy = limit_fee_obj.get('currency')
+                market_fee_ccy = market_fee_obj.get('currency')
+                if limit_fee_ccy and market_fee_ccy and limit_fee_ccy != market_fee_ccy:
+                    logger.warning(
+                        f"[Order] Fee currency mismatch on fallback: "
+                        f"limit={limit_fee_ccy} market={market_fee_ccy}; "
+                        f"using limit-leg fee only"
+                    )
+                    total_fee_cost = limit_fee
+                    fee_currency = limit_fee_ccy
+                else:
+                    total_fee_cost = limit_fee + market_fee
+                    fee_currency = limit_fee_ccy or market_fee_ccy or ''
                 result = {
                     'id': order_id,
                     'filled': total_filled,
@@ -484,7 +524,7 @@ class KrakenExchangeAdapter:
                     'order_type': 'market_fallback',
                     'limit_filled': filled,
                     'market_filled': market_filled,
-                    'fee': {'cost': limit_fee + market_fee, 'currency': fee_currency},
+                    'fee': {'cost': total_fee_cost, 'currency': fee_currency},
                 }
                 logger.info(
                     f"[Order] Market fallback: {market_filled} {symbol} filled, "
@@ -653,7 +693,7 @@ class KrakenExchangeAdapter:
         for attempt in range(max_retries):
             try:
                 if attempt > 0:
-                    await asyncio.sleep(1.0 * attempt)
+                    await asyncio.sleep(2 ** attempt)
                 ohlcv = await asyncio.wait_for(
                     self._exchange.fetch_ohlcv(
                         symbol=symbol, timeframe=timeframe,
@@ -661,11 +701,28 @@ class KrakenExchangeAdapter:
                     ),
                     timeout=self._timeout,
                 )
-                return ohlcv
+                return ohlcv or []
             except Exception as e:
-                if "Invalid nonce" in str(e) and attempt < max_retries - 1:
+                if self._is_nonce_error(e) and attempt < max_retries - 1:
                     continue
                 raise
+
+    @staticmethod
+    def _timeframe_to_ms(timeframe: str) -> int:
+        """Return the millisecond duration of a Kraken timeframe code."""
+        mapping = {
+            '1m': 60_000,
+            '5m': 300_000,
+            '15m': 900_000,
+            '30m': 1_800_000,
+            '1h': 3_600_000,
+            '4h': 14_400_000,
+            '1d': 86_400_000,
+            '1w': 604_800_000,
+        }
+        if timeframe not in mapping:
+            raise ValueError(f"Unsupported timeframe: {timeframe}")
+        return mapping[timeframe]
 
     async def fetch_ohlcv_paginated(
         self, symbol: str, timeframe: str = '1h',
@@ -674,8 +731,9 @@ class KrakenExchangeAdapter:
         """Fetch OHLCV with pagination for longer histories.
 
         Kraken's per-request maximum is ~720 candles. This method paginates
-        automatically when more bars are requested, using the ``since``
-        parameter to walk forward through history.
+        automatically when more bars are requested. The start timestamp is
+        computed BEFORE the first fetch so that walking forward through
+        history lands on ``now`` rather than past it.
 
         Args:
             symbol: Trading pair (e.g., 'BTC/USD').
@@ -687,10 +745,15 @@ class KrakenExchangeAdapter:
         """
         self._ensure_initialized()
         all_candles: List[List[float]] = []
-        since = None
         limit = 720  # Kraken max per request
 
-        while len(all_candles) < total_bars:
+        tf_ms = self._timeframe_to_ms(timeframe)
+        now_ms = int(time.time() * 1000)
+        # Add a small buffer of extra bars so indicators have warm-up data.
+        buffer_bars = max(5, total_bars // 20)
+        since = now_ms - (total_bars + buffer_bars) * tf_ms
+
+        while len(all_candles) < (total_bars + buffer_bars):
             batch = await self.fetch_ohlcv(
                 symbol, timeframe, since=since, limit=limit,
             )
@@ -700,6 +763,9 @@ class KrakenExchangeAdapter:
             # Advance to just after the last candle's timestamp
             since = int(batch[-1][0]) + 1
             if len(batch) < limit:
+                break
+            # Stop once we've walked past 'now'
+            if since >= now_ms:
                 break
             await asyncio.sleep(1.0)  # rate limit courtesy
 
@@ -712,7 +778,8 @@ class KrakenExchangeAdapter:
                 seen.add(ts)
                 unique.append(c)
         unique.sort(key=lambda x: x[0])
-        return unique[:total_bars]
+        # Return the most recent ``total_bars`` candles.
+        return unique[-total_bars:]
 
     async def get_trade_history(
         self, symbol: Optional[str] = None,
@@ -724,7 +791,7 @@ class KrakenExchangeAdapter:
         for attempt in range(max_retries):
             try:
                 if attempt > 0:
-                    await asyncio.sleep(2.0 * attempt)
+                    await asyncio.sleep(2 ** attempt)
                 trades = await asyncio.wait_for(
                     self._exchange.fetch_my_trades(symbol, since, limit),
                     timeout=self._timeout,
@@ -747,7 +814,7 @@ class KrakenExchangeAdapter:
                     })
                 return standardized
             except Exception as e:
-                if "Invalid nonce" in str(e) and attempt < max_retries - 1:
+                if self._is_nonce_error(e) and attempt < max_retries - 1:
                     continue
                 raise
 
