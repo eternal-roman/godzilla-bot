@@ -1,5 +1,6 @@
 import { useDashboardStore } from '../../store/useDashboardStore';
 import { formatUptime } from '../../utils/formatters';
+import { apiFetch } from '../../hooks/useApi';
 import { useEffect, useState, useCallback } from 'react';
 
 export function StatusBar() {
@@ -37,17 +38,12 @@ export function StatusBar() {
 
     setStopping(true);
     try {
-      const res = await fetch('/api/emergency-stop', {
+      await apiFetch('/emergency-stop', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ close_positions: closePositions }),
       });
-      if (!res.ok) {
-        const err = await res.text();
-        alert(`Emergency stop failed: ${err}`);
-      }
     } catch (e) {
-      alert(`Emergency stop error: ${e}`);
+      alert(`Emergency stop failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setStopping(false);
     }

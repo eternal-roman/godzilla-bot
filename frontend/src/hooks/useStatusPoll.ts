@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '../store/useDashboardStore';
+import { apiFetch } from './useApi';
 import type { BotStatus } from '../types/api';
 
 const INTERVAL_MS = 8000;
@@ -11,9 +12,8 @@ export function useStatusPoll() {
   useEffect(() => {
     const fetchStatus = async () => {
       try {
-        const res = await fetch('/api/status');
-        if (!res.ok) return;
-        const data = (await res.json()) as BotStatus;
+        const data = await apiFetch<BotStatus>('/status');
+        if (!data) return;
         setBotStatusFields({
           krakenMarketWsConnected: data.kraken_market_ws_connected,
           tradingHalted: data.trading_halted,

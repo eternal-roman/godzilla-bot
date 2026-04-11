@@ -15,9 +15,18 @@ export function JournalPage() {
     if (filterPair) params.set('pair', filterPair);
     if (filterAction) params.set('action', filterAction);
 
-    apiFetch<Decision[]>(`/decisions?${params}`)
-      .then(setDecisions)
-      .catch(() => {});
+    const controller = new AbortController();
+    apiFetch<Decision[]>(`/decisions?${params}`, { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted && data) setDecisions(data);
+      })
+      .catch((err) => {
+        // Swallow aborts; they are expected when filters change rapidly.
+        if (err?.name === 'AbortError') return;
+      });
+    return () => {
+      controller.abort();
+    };
   }, [filterPair, filterAction]);
 
   return (
