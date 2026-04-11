@@ -1,8 +1,11 @@
 """Parameter store management endpoints."""
 
+import logging
 from typing import Any, Optional
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -63,6 +66,10 @@ async def update_parameter(
     if not param_store:
         raise HTTPException(status_code=503, detail="Parameter store not available")
     try:
+        # `changed_by` is hardcoded: the optional bearer-token auth has no
+        # per-user identity, so we attribute all dashboard writes to a
+        # single synthetic actor. Add real user tracking if/when a login
+        # system is introduced.
         change = await param_store.set(
             key, body.value,
             changed_by='dashboard_user',
@@ -76,7 +83,8 @@ async def update_parameter(
             'change_id': change.change_id,
         }
     except KeyError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        logger.warning(f"Parameter update failed for key={key!r}: {e}")
+        raise HTTPException(status_code=404, detail="Parameter not found")
 
 
 @router.post("/parameters/rollback/{change_id}")
@@ -94,4 +102,5 @@ async def rollback_parameter(request: Request, change_id: int) -> dict:
             'change_id': change.change_id,
         }
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        logger.warning(f"Parameter rollback failed for change_id={change_id}: {e}")
+        raise HTTPException(status_code=404, detail="Change not found")

@@ -1,9 +1,29 @@
 """Learning agent proposal management endpoints."""
 
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Request, HTTPException
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
+
+
+def _row_to_proposal(row) -> dict:
+    """Normalize a learning_proposals DB row into the structured dict shape."""
+    d = dict(row)
+    return {
+        'id': d.get('id') or d.get('proposal_id'),
+        'agent_name': d.get('agent_name'),
+        'parameter_key': d.get('parameter_key'),
+        'current_value': d.get('current_value'),
+        'proposed_value': d.get('proposed_value'),
+        'confidence': d.get('confidence'),
+        'reasoning': d.get('reasoning'),
+        'evidence': d.get('evidence'),
+        'status': d.get('status'),
+        'created_at': d.get('created_at'),
+    }
 
 
 @router.get("/learning/proposals")
@@ -17,8 +37,6 @@ async def get_proposals(
     learning = getattr(request.app.state, 'learning', None)
     if not learning:
         return []
-
-    proposals = await learning.get_pending_proposals()
 
     if status and status != 'pending':
         db = request.app.state.database
@@ -34,11 +52,15 @@ async def get_proposals(
                 "ORDER BY created_at DESC LIMIT ?",
                 (status, limit),
             )
-        return [dict(r) for r in rows]
+        return [_row_to_proposal(r) for r in rows]
+
+    proposals = await learning.get_pending_proposals()
 
     result = []
-    for p in proposals[:limit]:
-        entry = {
+    for p in proposals:
+        if agent and p.agent_name != agent:
+            continue
+        result.append({
             'id': p.proposal_id,
             'agent_name': p.agent_name,
             'parameter_key': p.parameter_key,
@@ -49,11 +71,9 @@ async def get_proposals(
             'evidence': p.evidence,
             'status': p.status,
             'created_at': p.timestamp,
-        }
-        if agent and p.agent_name != agent:
-            continue
-        result.append(entry)
-    return result
+        })
+    # Slice AFTER filtering so `agent` filter is honored
+    return result[:limit]
 
 
 @router.post("/learning/proposals/{proposal_id}/approve")
@@ -66,7 +86,8 @@ async def approve_proposal(request: Request, proposal_id: int) -> dict:
         await learning.approve_proposal(proposal_id)
         return {"status": "approved", "proposal_id": proposal_id}
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        logger.warning(f"Learning proposal {proposal_id} approve failed: {e}")
+        raise HTTPException(status_code=404, detail="Proposal not found")
 
 
 @router.post("/learning/proposals/{proposal_id}/reject")
@@ -79,4 +100,5 @@ async def reject_proposal(request: Request, proposal_id: int) -> dict:
         await learning.reject_proposal(proposal_id)
         return {"status": "rejected", "proposal_id": proposal_id}
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        logger.warning(f"Learning proposal {proposal_id} reject failed: {e}")
+        raise HTTPException(status_code=404, detail="Proposal not found")

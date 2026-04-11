@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 _MAX_JOBS = 50
 _jobs: Dict[str, dict] = {}
 
+# Retain references to in-flight background tasks so they are not
+# garbage-collected mid-run (asyncio only keeps weak refs to tasks).
+_pending_tasks: set = set()
+
 
 @router.post("/backtest", response_model=BacktestStatusResponse)
 async def launch_backtest(request: Request, body: BacktestRequest):
@@ -28,7 +32,9 @@ async def launch_backtest(request: Request, body: BacktestRequest):
     _jobs[job_id] = {"status": "pending", "result": None, "error": None}
 
     settings = request.app.state.settings
-    asyncio.create_task(_run_backtest(job_id, body, settings))
+    task = asyncio.create_task(_run_backtest(job_id, body, settings))
+    _pending_tasks.add(task)
+    task.add_done_callback(_pending_tasks.discard)
 
     return BacktestStatusResponse(job_id=job_id, status="pending")
 
@@ -143,5 +149,9 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
             await adapter.close()
 
     except Exception as e:
-        logger.error(f"Backtest job {job_id} failed: {e}")
-        _jobs[job_id] = {"status": "failed", "result": None, "error": str(e)}
+        logger.error(f"Backtest job {job_id} failed: {e}", exc_info=True)
+        _jobs[job_id] = {
+            "status": "failed",
+            "result": None,
+            "error": "Backtest failed — see server logs for details",
+        }

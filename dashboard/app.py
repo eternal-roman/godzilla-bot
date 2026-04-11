@@ -6,6 +6,7 @@ React build as static files.
 """
 
 import asyncio
+import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -159,7 +160,7 @@ def create_app(
 
     app = FastAPI(
         title="GodzillaBot Dashboard",
-        version="0.4.2",
+        version="0.4.3",
         lifespan=lifespan,
     )
 
@@ -202,15 +203,28 @@ def create_app(
     # WebSocket endpoint
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket):
+        # Enforce token auth directly here — BaseHTTPMiddleware does not
+        # reliably intercept WebSocket scopes in Starlette.
+        token = os.getenv("GODZILLABOT_DASHBOARD_TOKEN", "").strip()
+        if token:
+            supplied = ws.query_params.get("token", "")
+            if not hmac.compare_digest(supplied, token):
+                await ws.close(code=1008)
+                return
+
         await _ws_manager.connect(ws)
         try:
             while True:
                 data = await ws.receive_text()
                 # Future: handle client commands (pause/resume)
         except WebSocketDisconnect:
-            _ws_manager.disconnect(ws)
+            await _ws_manager.disconnect(ws)
         except Exception:
-            _ws_manager.disconnect(ws)
+            await _ws_manager.disconnect(ws)
+            try:
+                await ws.close()
+            except Exception:
+                pass
 
     # Serve React build if it exists (must be last — catch-all)
     frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"

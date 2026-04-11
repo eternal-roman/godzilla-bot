@@ -63,7 +63,27 @@ async def emergency_stop(request: Request, body: EmergencyStopRequest):
                             ) or getattr(
                                 orchestrator._settings.trading,
                                 'max_market_slippage_pct', 0.0,
-                            ) or 2.0  # 2% fallback to avoid zero-slippage failures
+                            )
+                            if not slip:
+                                # Fall back to the risk config if trading
+                                # config doesn't carry a slippage bound.
+                                slip = getattr(
+                                    orchestrator._settings.risk,
+                                    'max_emergency_slippage_pct', 0.0,
+                                ) or getattr(
+                                    orchestrator._settings.risk,
+                                    'max_market_slippage_pct', 0.0,
+                                )
+                            if not slip:
+                                # Last-resort hardcoded bound. Log loudly
+                                # so operators know to configure this.
+                                slip = 2.0
+                                logger.warning(
+                                    "[EMERGENCY STOP] No slippage bound "
+                                    "configured — falling back to 2.0%. "
+                                    "Set risk.max_emergency_slippage_pct "
+                                    "in config.json to silence this warning."
+                                )
                             await orchestrator._exchange.execute_slippage_capped_remainder(
                                 sym, 'sell', float(pos.quantity.value), slip,
                             )
