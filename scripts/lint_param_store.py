@@ -12,6 +12,10 @@ import ast
 import sys
 from pathlib import Path
 
+# Repo root relative to this script (``<repo>/scripts/lint_param_store.py``)
+# -- anchor all paths here so the lint works regardless of caller cwd.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 # Files known to use ParameterStore-backed properties
 SCAN_FILES = [
     'services/mean_reversion_strategy.py',
@@ -23,8 +27,9 @@ SCAN_FILES = [
 
 def check_file(filepath: str) -> list[str]:
     """Return list of violation descriptions for a file."""
-    source = Path(filepath).read_text(encoding='utf-8')
-    tree = ast.parse(source, filename=filepath)
+    abs_path = REPO_ROOT / filepath
+    source = abs_path.read_text(encoding='utf-8')
+    tree = ast.parse(source, filename=str(abs_path))
     violations = []
 
     for node in ast.walk(tree):
@@ -103,9 +108,20 @@ def check_file(filepath: str) -> list[str]:
 
 def main() -> int:
     all_violations = []
+    missing = []
     for filepath in SCAN_FILES:
-        if Path(filepath).exists():
+        if (REPO_ROOT / filepath).exists():
             all_violations.extend(check_file(filepath))
+        else:
+            missing.append(filepath)
+
+    if missing:
+        # Fail loudly -- a missing scan target is almost always a rename
+        # that bypassed the lint, not an intentional deletion.
+        print("ParameterStore lint: MISSING scan targets:")
+        for m in missing:
+            print(f"  {m}")
+        return 1
 
     if all_violations:
         print("ParameterStore bypass violations found:")

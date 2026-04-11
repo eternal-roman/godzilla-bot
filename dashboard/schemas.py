@@ -116,7 +116,9 @@ class LogEntryResponse(BaseModel):
 
 class ConfigWarning(BaseModel):
     field: str
-    original: float
+    # ``original`` may be None when the source value was null in config.json
+    # and the clamp helper substituted a default.
+    original: Optional[float] = None
     clamped_to: float
     range: List[float]
 
@@ -124,6 +126,9 @@ class ConfigWarning(BaseModel):
 class ConfigResponse(BaseModel):
     config: Dict[str, Any]
     warnings: List[ConfigWarning] = []
+    # True when the updated config requires a restart to take effect (the
+    # live orchestrator keeps its own Settings reference).
+    restart_required: bool = False
 
 
 class BacktestRequest(BaseModel):

@@ -35,7 +35,11 @@ async def emergency_stop(request: Request, body: EmergencyStopRequest):
     monitor = orchestrator._monitor
     positions_closed = 0
 
-    # Halt the position monitor (same as circuit breaker)
+    # Halt the position monitor (same as circuit breaker). Setting
+    # ``_running = False`` tells the next loop iteration to stop, but does
+    # NOT interrupt an in-progress cycle -- the PositionMonitor.halt()
+    # call above is what actually blocks new entries in the current
+    # cycle via the ``is_halted`` gate each strategy branch checks.
     monitor.halt(getattr(orchestrator, '_last_portfolio_value', 0.0))
     orchestrator._running = False
 

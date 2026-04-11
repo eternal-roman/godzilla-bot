@@ -16,8 +16,13 @@ export function StatusBar() {
 
   useEffect(() => {
     if (!startedAt) return;
+    const start = new Date(startedAt).getTime();
+    if (Number.isNaN(start)) {
+      setUptime('--');
+      return;
+    }
     const update = () => {
-      const seconds = (Date.now() - new Date(startedAt).getTime()) / 1000;
+      const seconds = Math.max(0, (Date.now() - start) / 1000);
       setUptime(formatUptime(seconds));
     };
     update(); // compute immediately, don't wait for first interval tick

@@ -27,7 +27,7 @@ from services.websocket_feed import KrakenWebSocketFeed
 from services.technical_analysis import (
     analyze_pair, multi_timeframe_analysis, compute_session_context,
 )
-from services.ai_decision_engine import AIDecisionEngine, MarketContext
+from services.ai_decision_engine import AIDecisionEngine, AIDecision, MarketContext
 from services.risk_manager import RiskManager
 from services.portfolio_tracker import PortfolioTracker
 from services.fee_calculator import calculate_fees
@@ -121,6 +121,7 @@ class TradingOrchestrator:
         self._scanner = PairScanner(
             exchange=exchange,
             top_n=scanner_top_n,
+            param_store=self._param_store,
         ) if scanner_enabled else None
 
         self._running = False
@@ -182,36 +183,9 @@ class TradingOrchestrator:
         # Inject into risk manager (created externally, so use setter)
         self._risk.set_param_store(self._param_store)
 
-        # Initialize portfolio peak for circuit breaker (use full portfolio value)
-        try:
-            balances = await self._market_data.get_balances()
-            cash = get_cash_balance(balances)
-
-            # Estimate total portfolio value including position market values
-            total_value = cash
-            for asset, qty in balances.items():
-                if is_cash_asset(asset) or qty <= 0 or '.STAKED' in asset:
-                    continue
-                symbol = f"{asset}/USD"
-                try:
-                    md = await self._market_data.get_realtime_price(symbol)
-                    if md:
-                        total_value += qty * float(md.last.value)
-                except Exception:
-                    pass
-
-            self._monitor.set_portfolio_peak(total_value)
-            self._risk.update_portfolio_peak(total_value)
-            logger.info(
-                f"{Colors.INFO}[System]{Colors.RESET} "
-                f"Portfolio peak initialized: ${total_value:,.2f}"
-            )
-        except Exception as e:
-            logger.warning(
-                f"{Colors.WARNING}[System]{Colors.RESET} "
-                f"Could not initialize portfolio peak: {e}. "
-                f"Circuit breaker may not activate until peak is set."
-            )
+        # (Portfolio peak is seeded AFTER trade-history sync so that FIFO
+        # cost basis is populated first -- otherwise we under-seed the peak
+        # when current balance value < historical invested value.)
 
         # Restore daily P&L from journal (survives restarts)
         try:
@@ -255,6 +229,37 @@ class TradingOrchestrator:
             logger.debug(f"Quote currency inference skipped: {e}")
 
         await self._reconcile_positions_with_exchange()
+
+        # Seed portfolio peak AFTER trade history sync + reconciliation so
+        # FIFO cost basis is populated and positions match the exchange.
+        try:
+            balances = await self._market_data.get_balances()
+            cash = get_cash_balance(balances)
+            total_value = cash
+            for asset, qty in balances.items():
+                # Kraken suffixes non-spot balances lowercase: ``.staked``,
+                # ``.margin``, ``.funding``, ``.bonus``. Exclude all of them.
+                if is_cash_asset(asset) or qty <= 0 or '.' in asset:
+                    continue
+                symbol = f"{asset}/USD"
+                try:
+                    md = await self._market_data.get_realtime_price(symbol)
+                    if md:
+                        total_value += qty * float(md.last.value)
+                except Exception:
+                    pass
+            self._monitor.set_portfolio_peak(total_value)
+            self._risk.update_portfolio_peak(total_value)
+            logger.info(
+                f"{Colors.INFO}[System]{Colors.RESET} "
+                f"Portfolio peak initialized: ${total_value:,.2f}"
+            )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[System]{Colors.RESET} "
+                f"Could not initialize portfolio peak: {e}. "
+                f"Circuit breaker may not activate until peak is set."
+            )
 
         # Start WebSocket feed for real-time data
         try:
@@ -402,15 +407,37 @@ class TradingOrchestrator:
                 for action in actions:
                     if action.get('reason') in ('STOP_LOSS', 'TAKE_PROFIT',
                                                  'TRAILING_STOP', 'CIRCUIT_BREAKER'):
-                        pair = action.get('pair_symbol') or f"{action['asset']}/USD"
+                        pair = action.get('pair_symbol')
+                        if not pair:
+                            # Fall back to the position's quote currency if
+                            # pair_symbol wasn't emitted -- USD is only a
+                            # last-resort default (USDC/USDT assets exist).
+                            asset = action.get('asset', '')
+                            try:
+                                pos = await self._position_repo.find_by_asset(asset)
+                                quote = (pos.quote_currency if pos else 'USD') or 'USD'
+                            except Exception:
+                                quote = 'USD'
+                            pair = f"{asset}/{quote}"
                         journal_id = await self._journal.link_open_buy_to_journal(pair)
                         if journal_id:
-                            await self._journal.record_outcome(
-                                journal_id=journal_id,
-                                pnl_usd=action.get('pnl_usd', 0),
-                                pnl_pct=action.get('pnl_pct', 0),
-                                hold_duration_hours=action.get('hold_duration_hours', 0),
-                            )
+                            # Only record outcome if pnl_usd is concretely
+                            # known; a missing value would otherwise be
+                            # recorded as a $0 WIN, inflating win rate.
+                            if 'pnl_usd' in action and action['pnl_usd'] is not None:
+                                await self._journal.record_outcome(
+                                    journal_id=journal_id,
+                                    pnl_usd=float(action['pnl_usd']),
+                                    pnl_pct=float(action.get('pnl_pct', 0) or 0),
+                                    hold_duration_hours=float(
+                                        action.get('hold_duration_hours', 0) or 0
+                                    ),
+                                )
+                            else:
+                                logger.debug(
+                                    f"Skip outcome record for {pair}: "
+                                    f"pnl_usd missing from action"
+                                )
 
                         # Set cooldown after stop-loss to prevent whipsaw re-entry
                         if action.get('reason') == 'STOP_LOSS':
@@ -419,23 +446,28 @@ class TradingOrchestrator:
                                 + self._settings.trading.cooldown_stop_loss
                             )
 
-                        # Rolling win-rate update (every 3 completed trades)
+                        # Rolling win-rate update (every 3 completed trades).
+                        # ``_compute_snapshot`` returns a ``PerformanceSnapshot``
+                        # dataclass with typed fields -- ``get_performance_summary``
+                        # returns a string and is for the AI prompt, not here.
                         self._trades_since_last_wr_update += 1
                         if self._trades_since_last_wr_update >= 3:
                             try:
-                                perf = await self._journal.get_performance_summary()
-                                total = perf.get('total_trades', 0) if perf else 0
-                                if perf and total >= 10:
-                                    wr = perf.get('win_rate', 0.5)
-                                    self._risk.update_win_rate(wr, total)
+                                snap = await self._journal._compute_snapshot(lookback=50)
+                                if snap.total_trades >= 10:
+                                    self._risk.update_win_rate(
+                                        snap.win_rate, snap.total_trades
+                                    )
                                     logger.info(
                                         f"{Colors.INFO}[Risk]{Colors.RESET} "
-                                        f"Rolling win rate updated: {wr:.1%} "
-                                        f"({total} trades)"
+                                        f"Rolling win rate updated: {snap.win_rate:.1%} "
+                                        f"({snap.total_trades} trades)"
                                     )
                                 self._trades_since_last_wr_update = 0
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                logger.debug(
+                                    f"Rolling win-rate update skipped: {exc}"
+                                )
 
                 await asyncio.sleep(interval)
 
@@ -880,18 +912,37 @@ class TradingOrchestrator:
                     portfolio_value_usd=portfolio.total_value_usd,
                 )
                 if signal.action == 'BUY' and not has_mr_position:
-                    from services.ai_decision_engine import AIDecision
+                    # Base size comes from risk config (not a hardcoded 10%);
+                    # the signal's position_size_multiplier is a relative
+                    # scalar on top of the configured base.
+                    base_size_pct = max(
+                        0.0, min(1.0, self._settings.risk.max_position_pct),
+                    )
+                    sl_pct_raw = (
+                        (current_price - signal.stop_loss_price) / current_price
+                        if signal.stop_loss_price and signal.stop_loss_price > 0
+                        else 0.02
+                    )
+                    tp_pct_raw = (
+                        (signal.take_profit_price - current_price) / current_price
+                        if signal.take_profit_price and signal.take_profit_price > 0
+                        else 0.03
+                    )
+                    # Clamp to sane bounds (SL/TP must be positive distances).
+                    sl_pct = max(0.001, min(0.5, sl_pct_raw))
+                    tp_pct = max(0.001, min(1.0, tp_pct_raw))
                     decision = AIDecision(
                         action='BUY',
                         confidence=signal.confidence,
                         reasoning=signal.reasoning,
                         pair=pair_symbol,
-                        stop_loss_pct=(current_price - signal.stop_loss_price) / current_price if signal.stop_loss_price > 0 else 0.02,
-                        take_profit_pct=(signal.take_profit_price - current_price) / current_price if signal.take_profit_price > 0 else 0.03,
-                        suggested_size_pct=signal.position_size_multiplier * 0.10,
+                        stop_loss_pct=sl_pct,
+                        take_profit_pct=tp_pct,
+                        suggested_size_pct=max(
+                            0.0, min(1.0, signal.position_size_multiplier * base_size_pct),
+                        ),
                     )
                 elif signal.action == 'SELL' and has_mr_position:
-                    from services.ai_decision_engine import AIDecision
                     decision = AIDecision(
                         action='SELL',
                         confidence=signal.confidence,
@@ -942,9 +993,16 @@ class TradingOrchestrator:
                 )
 
         # -- Trend Following / AI Decision --
-        # Calculate fee break-even (maker entry, taker exit)
+        # Calculate fee break-even (maker entry, taker exit).
+        # Use the configured per-trade risk as the notional trade-size estimate
+        # so the fee break-even reflects realistic sizing rather than a
+        # hardcoded 10% of cash.
         try:
-            trade_size_est = portfolio.cash_usd * 0.1 if portfolio.cash_usd > 0 else 1000
+            trade_size_pct = self._settings.risk.max_position_pct
+            trade_size_est = (
+                portfolio.cash_usd * trade_size_pct
+                if portfolio.cash_usd > 0 else 1000
+            )
             fees = calculate_fees(
                 Decimal(str(max(1, trade_size_est))),
                 entry_type='maker', exit_type='taker',
@@ -1167,8 +1225,20 @@ class TradingOrchestrator:
         # Calculate investable cash for grid
         min_cash = portfolio.total_value_usd * self._settings.risk.min_cash_reserve_pct
         investable = max(0, portfolio.cash_usd - min_cash)
-        # Allocate a portion to grid (30% of investable cash per grid)
-        grid_allocation = investable * 0.30
+        # Allocate a portion of investable cash to the grid. Uses
+        # ``strategy.grid.allocation_pct`` from the parameter store (default
+        # 0.30) so operators can tune it without a code change.
+        if self._param_store is not None:
+            try:
+                grid_alloc_pct = float(
+                    self._param_store.get_float('strategy.grid.allocation_pct', 0.30)
+                )
+            except Exception:
+                grid_alloc_pct = 0.30
+        else:
+            grid_alloc_pct = 0.30
+        grid_alloc_pct = max(0.01, min(1.0, grid_alloc_pct))
+        grid_allocation = investable * grid_alloc_pct
 
         if grid_allocation < 50:  # minimum $50 for a grid
             logger.info(
@@ -1494,14 +1564,24 @@ class TradingOrchestrator:
             balances = await self._exchange.get_balance()
             open_positions = await self._position_repo.find_open_positions()
             for pos in open_positions:
-                bal = balances.get(pos.asset)
-                if bal is None:
-                    bal = 0.0
+                # Sum across all suffix variants (spot + staked + margin +
+                # funding + bonus): Kraken reports ``BTC``, ``BTC.staked``,
+                # etc. as distinct keys. A position counts if the TOTAL
+                # held across all slots covers the DB quantity.
+                asset = pos.asset
+                prefix = f"{asset}."
+                bal = float(balances.get(asset) or 0.0)
+                for key, val in balances.items():
+                    if key.startswith(prefix):
+                        try:
+                            bal += float(val or 0.0)
+                        except (TypeError, ValueError):
+                            continue
                 qty = float(pos.quantity.value)
                 if qty > 0 and bal < qty * 0.95:
                     logger.error(
                         f"{Colors.ERROR}[RECONCILE]{Colors.RESET} "
-                        f"CRITICAL: exchange {pos.asset} balance {bal:.8f} "
+                        f"CRITICAL: exchange {asset} balance {bal:.8f} "
                         f"below DB open position qty {qty:.8f}"
                     )
         except Exception as e:
@@ -1510,7 +1590,10 @@ class TradingOrchestrator:
                 f"Reconciliation skipped: {e}"
             )
         # Check for orphaned open orders on the exchange
-        await self._reconcile_open_orders()
+        try:
+            await self._reconcile_open_orders()
+        except Exception as e:
+            logger.debug(f"Open order reconciliation skipped: {e}")
 
     async def _reconcile_open_orders(self) -> None:
         """Detect open orders on the exchange that the bot does not track."""
@@ -1624,10 +1707,18 @@ class TradingOrchestrator:
             if amount <= 0 or price <= 0:
                 continue
 
+            if side not in ('BUY', 'SELL'):
+                # Unknown side would corrupt cost basis; skip loudly rather
+                # than defaulting to BUY.
+                logger.warning(
+                    f"[Sync] Skipping trade {trade_id}: unknown side {side!r}"
+                )
+                continue
+
             trade = Trade(
                 id=TradeId(trade_id),
                 pair=TradingPair(base, quote),
-                side=TradeSide(side) if side in ('BUY', 'SELL') else TradeSide.BUY,
+                side=TradeSide(side),
                 quantity=Quantity(amount),
                 price=Price(price),
                 order_type=OrderType(t.get('type', 'market').upper()) if t.get('type', '').upper() in ('MARKET', 'LIMIT') else OrderType.MARKET,

@@ -59,15 +59,21 @@ async def get_decisions(
             except Exception:
                 pass
 
+        # ``dict.get(key, default)`` only returns default for MISSING keys,
+        # not for present-but-NULL columns. Coerce each numeric field so
+        # NULL values pass schema validation.
+        confidence = r.get("confidence")
+        price = r.get("price_at_decision")
+        portfolio_value = r.get("portfolio_value")
         result.append(DecisionResponse(
             id=r["id"],
             timestamp=r["timestamp"],
             pair=r["pair"],
             action=r["action"],
-            confidence=r.get("confidence", 0),
-            reasoning=r.get("reasoning", ""),
-            price=r.get("price_at_decision", 0),
-            portfolio_value=r.get("portfolio_value", 0),
+            confidence=float(confidence) if confidence is not None else 0.0,
+            reasoning=r.get("reasoning") or "",
+            price=float(price) if price is not None else 0.0,
+            portfolio_value=float(portfolio_value) if portfolio_value is not None else 0.0,
             outcome=r.get("outcome"),
             outcome_pnl_usd=r.get("outcome_pnl_usd"),
             outcome_pnl_pct=r.get("outcome_pnl_pct"),

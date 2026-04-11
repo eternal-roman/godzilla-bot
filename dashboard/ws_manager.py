@@ -32,7 +32,10 @@ class WebSocketManager:
     async def broadcast(self, message: str) -> None:
         """Send a message to all connected clients, removing dead connections."""
         dead: List[WebSocket] = []
-        for ws in self._connections:
+        # Snapshot the connection list so a concurrent connect/disconnect
+        # cannot mutate the list while we iterate (would raise
+        # ``list changed size during iteration``).
+        for ws in list(self._connections):
             try:
                 await ws.send_text(message)
             except Exception as exc:

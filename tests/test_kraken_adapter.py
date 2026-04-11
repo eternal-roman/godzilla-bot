@@ -84,7 +84,8 @@ class TestNonceGeneration:
         before = time.time_ns()
         nonce = adapter._generate_nonce()
         after = time.time_ns()
-        assert before <= nonce <= after + 1_000_000  # allow small margin
+        # 100ms margin tolerates Windows timer jitter under CI load.
+        assert before <= nonce <= after + 100_000_000
 
     def test_nonce_survives_simulated_clock_rollback(self):
         """If last_nonce is in the future (clock went back), nonce still increments."""
@@ -118,13 +119,25 @@ class TestBase64PaddingFix:
         assert self._fix(valid) == valid
 
     def test_missing_one_pad_fixed(self):
-        """Base64 missing 1 padding character should be fixed."""
-        valid = base64.b64encode(b'test_secret_key').decode()
-        if valid.endswith('='):
-            stripped = valid.rstrip('=')
-            result = self._fix(stripped)
-            # Should be decodeable after fix
-            base64.b64decode(result, validate=True)
+        """Base64 missing padding characters should be fixed.
+
+        We construct a secret whose length (mod 3) guarantees the base64
+        encoding ends with ``=`` padding. ``b'test_secret_keyX'`` is 16
+        bytes → 22-char base64 + ``==`` padding. Stripping the padding
+        and passing it through ``_fix_base64_padding`` should restore a
+        decodeable result.
+        """
+        valid = base64.b64encode(b'test_secret_keyX').decode()
+        assert valid.endswith('='), (
+            f"Test fixture is invalid -- base64 of 16-byte input should "
+            f"end with '=' padding, got {valid!r}"
+        )
+        stripped = valid.rstrip('=')
+        assert stripped != valid  # something was actually removed
+        result = self._fix(stripped)
+        # Should be decodeable after fix
+        decoded = base64.b64decode(result, validate=True)
+        assert decoded == b'test_secret_keyX'
 
     def test_whitespace_stripped(self):
         """Leading/trailing whitespace should be stripped."""

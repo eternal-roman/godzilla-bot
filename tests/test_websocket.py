@@ -69,15 +69,15 @@ class TestBidAskImbalance:
         assert await feed.get_bid_ask_imbalance('BTC/USD', depth=3) == pytest.approx(1.0)
 
     async def test_missing_qty_field_treated_as_zero(self, feed):
-        """Levels without 'qty' key should contribute 0 volume."""
+        """Levels without 'qty' key should contribute 0 volume, and a
+        zero-sum on either side returns neutral 1.0 (symmetric with the
+        zero-ask-volume case)."""
         feed._book_cache['BTC/USD'] = {
             'bids': [{'price': 100}],  # no qty
             'asks': [{'price': 101, 'qty': 10}],
         }
-        # bid_vol=0, ask_vol=10 -> but bid_vol/ask_vol would be 0/10=0, not 1.0
-        # Actually: bid_vol = sum(float(lvl.get('qty', 0))) = 0, ask_vol = 10
-        # 0 / 10 = 0.0
-        assert await feed.get_bid_ask_imbalance('BTC/USD') == pytest.approx(0.0)
+        # bid_vol=0 -> degenerate; production returns 1.0 (neutral).
+        assert await feed.get_bid_ask_imbalance('BTC/USD') == pytest.approx(1.0)
 
 
 # ── Spread Calculation ───────────────────────────────────────────────

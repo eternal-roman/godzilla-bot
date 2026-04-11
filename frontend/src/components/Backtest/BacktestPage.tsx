@@ -13,7 +13,7 @@ function MetricsTable({ label, m }: { label: string; m: BacktestMetrics }) {
           <tr><td>Return</td><td style={{ color: m.total_return_pct >= 0 ? 'var(--text-primary)' : 'var(--loss)' }}>{m.total_return_pct >= 0 ? '+' : ''}{m.total_return_pct.toFixed(1)}%</td></tr>
           <tr><td>Trades</td><td>{m.total_trades} (W: {m.win_count} / L: {m.loss_count})</td></tr>
           <tr><td>Win Rate</td><td>{(m.win_rate * 100).toFixed(1)}%</td></tr>
-          <tr><td>Profit Factor</td><td>{m.profit_factor === Infinity ? 'Inf' : m.profit_factor.toFixed(2)}</td></tr>
+          <tr><td>Profit Factor</td><td>{!isFinite(m.profit_factor) || m.profit_factor >= 999 ? 'Inf' : m.profit_factor.toFixed(2)}</td></tr>
           <tr><td>Sharpe Ratio</td><td>{m.sharpe_ratio.toFixed(2)}</td></tr>
           <tr><td>Max Drawdown</td><td style={{ color: 'var(--loss)' }}>{(m.max_drawdown_pct * 100).toFixed(1)}%</td></tr>
         </tbody>
@@ -36,17 +36,23 @@ export function BacktestPage() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Use setTimeout (not setInterval) so polls chain sequentially -- this
+  // prevents overlapping in-flight requests when a poll takes longer
+  // than the interval and eliminates out-of-order resolution.
+  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelledRef = useRef<boolean>(false);
 
   // Cleanup polling on unmount
   useEffect(() => {
     return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
+      cancelledRef.current = true;
+      if (pollRef.current) clearTimeout(pollRef.current);
     };
   }, []);
 
   const runBacktest = async () => {
-    if (pollRef.current) clearInterval(pollRef.current);
+    if (pollRef.current) clearTimeout(pollRef.current);
+    cancelledRef.current = false;
     setRunning(true);
     setError(null);
     setResult(null);
@@ -56,20 +62,23 @@ export function BacktestPage() {
         body: JSON.stringify({ pair, bars, capital, optimize }),
       });
 
-      pollRef.current = setInterval(async () => {
+      const pollOnce = async () => {
+        if (cancelledRef.current) return;
         try {
           const status = await apiFetch<BacktestResult>(`/backtest/${res.job_id}`);
+          if (cancelledRef.current) return;
           if (status.status === 'completed' || status.status === 'failed') {
-            if (pollRef.current) clearInterval(pollRef.current);
-            pollRef.current = null;
             setResult(status);
             setRunning(false);
             if (status.error) setError(status.error);
+            return;
           }
         } catch {
-          // Network blip — keep polling
+          // Network blip -- keep polling
         }
-      }, 2000);
+        pollRef.current = setTimeout(pollOnce, 2000);
+      };
+      pollRef.current = setTimeout(pollOnce, 2000);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed');
       setRunning(false);

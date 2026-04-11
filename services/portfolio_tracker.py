@@ -68,6 +68,10 @@ class PortfolioTracker:
         positions_detail = []
         total_invested = 0.0
         total_current = 0.0
+        # Total market value of all holdings (including unknown-basis
+        # positions) used for ``total_value_usd`` so portfolio value is
+        # always the full picture, independent of cost-basis coverage.
+        total_market_value = 0.0
 
         # Build price lookup by base asset
         asset_prices = {}
@@ -103,12 +107,13 @@ class PortfolioTracker:
 
             # When cost basis is unknown (no trade history), P&L is
             # indeterminate — report zeros rather than phantom profits.
-            if cost_basis['total_cost'] == 0:
-                pnl_usd = 0.0
-                pnl_pct = 0.0
-            else:
+            has_basis = cost_basis['total_cost'] > 0
+            if has_basis:
                 pnl_usd = current_value - cost_basis['total_cost']
                 pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100)
+            else:
+                pnl_usd = 0.0
+                pnl_pct = 0.0
 
             positions_detail.append(PositionDetail(
                 asset=asset,
@@ -119,18 +124,27 @@ class PortfolioTracker:
                 total_invested_usd=cost_basis['total_cost'],
                 pnl_usd=pnl_usd,
                 pnl_pct=pnl_pct,
-                is_profitable=pnl_usd >= 0 if cost_basis['total_cost'] > 0 else False,
+                is_profitable=has_basis and pnl_usd >= 0,
             ))
 
-            total_invested += cost_basis['total_cost']
-            total_current += current_value
+            # Only positions with a known cost basis contribute to the
+            # aggregate unrealized P&L. Otherwise ``total_current`` would
+            # include full market value while ``total_invested`` stayed 0,
+            # inflating aggregate P&L by the entire value of the holding.
+            total_market_value += current_value
+            if has_basis:
+                total_invested += cost_basis['total_cost']
+                total_current += current_value
 
         # Check for exchange balances not tracked in DB (create entries)
         for asset, qty in balances.items():
             if is_cash_asset(asset) or asset in tracked_assets or qty <= 0:
                 continue
-            if '.STAKED' in asset:
-                continue  # skip staked assets
+            # Kraken suffixes non-spot balances lowercase (``.staked``,
+            # ``.margin``, ``.funding``, ``.bonus``). Skip anything with a
+            # dot in the name -- it can't be traded via spot.
+            if '.' in asset:
+                continue
 
             current_price = asset_prices.get(asset, 0.0)
             if current_price == 0:
@@ -140,12 +154,13 @@ class PortfolioTracker:
             cost_basis = await self._calculate_fifo_cost_basis(asset, qty)
             current_value = qty * current_price
 
-            if cost_basis['total_cost'] == 0:
-                pnl_usd = 0.0
-                pnl_pct = 0.0
-            else:
+            has_basis = cost_basis['total_cost'] > 0
+            if has_basis:
                 pnl_usd = current_value - cost_basis['total_cost']
                 pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100)
+            else:
+                pnl_usd = 0.0
+                pnl_pct = 0.0
 
             positions_detail.append(PositionDetail(
                 asset=asset,
@@ -156,16 +171,21 @@ class PortfolioTracker:
                 total_invested_usd=cost_basis['total_cost'],
                 pnl_usd=pnl_usd,
                 pnl_pct=pnl_pct,
-                is_profitable=pnl_usd >= 0 if cost_basis['total_cost'] > 0 else False,
+                is_profitable=has_basis and pnl_usd >= 0,
             ))
 
-            total_invested += cost_basis['total_cost']
-            total_current += current_value
+            total_market_value += current_value
+            if has_basis:
+                total_invested += cost_basis['total_cost']
+                total_current += current_value
 
         # Sort by value descending
         positions_detail.sort(key=lambda p: p.current_value_usd, reverse=True)
 
-        total_value = cash + total_current
+        # Total portfolio value includes ALL holdings (known- and
+        # unknown-basis) so it reflects what the exchange actually holds.
+        total_value = cash + total_market_value
+        # Unrealized P&L only counts holdings with a known cost basis.
         unrealized_pnl = total_current - total_invested
         unrealized_pnl_pct = (unrealized_pnl / total_invested * 100) if total_invested > 0 else 0
 

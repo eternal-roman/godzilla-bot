@@ -76,10 +76,14 @@ class PairScanner:
         exchange: KrakenExchangeAdapter,
         top_n: int = 5,
         min_volume_usd: float = 100_000,
+        param_store: Any = None,
     ):
         self._exchange = exchange
         self._top_n = top_n
         self._min_volume_usd = min_volume_usd
+        # Optional ParameterStore so the scanner respects learning-tuned
+        # indicator parameters (RSI period, MACD periods, etc.).
+        self._param_store = param_store
 
         # Cache discovered pairs (refreshed each scan)
         self._discovered_pairs: List[str] = []
@@ -374,10 +378,31 @@ class PairScanner:
             lows = [c[3] for c in ohlcv]
             volumes = [c[5] for c in ohlcv]
 
-            # Compute quick indicators
-            rsi_result = compute_rsi(closes)
-            macd_result = compute_macd(closes)
-            atr_result = compute_atr(highs, lows, closes)
+            # Compute quick indicators. Pull learning-tuned periods from
+            # the ParameterStore so the scanner agrees with the main
+            # analysis path on indicator configuration.
+            if self._param_store is not None:
+                try:
+                    rsi_period = int(self._param_store.get_float('technical.rsi.period', 14))
+                    macd_fast = int(self._param_store.get_float('technical.macd.fast', 12))
+                    macd_slow = int(self._param_store.get_float('technical.macd.slow', 26))
+                    macd_sig_period = int(
+                        self._param_store.get_float('technical.macd.signal_period', 9)
+                    )
+                    atr_period = int(self._param_store.get_float('technical.atr.period', 14))
+                except Exception:
+                    rsi_period, macd_fast, macd_slow, macd_sig_period, atr_period = (
+                        14, 12, 26, 9, 14,
+                    )
+            else:
+                rsi_period, macd_fast, macd_slow, macd_sig_period, atr_period = (
+                    14, 12, 26, 9, 14,
+                )
+            rsi_result = compute_rsi(closes, period=rsi_period)
+            macd_result = compute_macd(
+                closes, fast=macd_fast, slow=macd_slow, signal_period=macd_sig_period,
+            )
+            atr_result = compute_atr(highs, lows, closes, period=atr_period)
             vol_result = compute_volume_analysis(volumes)
 
             rsi_val = rsi_result.value if rsi_result else 50.0
@@ -392,20 +417,24 @@ class PairScanner:
             # ----------------------------------------------------------
             score = 50.0  # base score
 
-            # Signal alignment bonus (+/- 20)
+            # Signal alignment bonus (+/- 20). This is a long-only bot, so
+            # bearish alignment is NOT an opportunity -- we cannot exploit
+            # it. Score rewards bullish conditions and penalises bearish
+            # ones, with neutral as the baseline.
             signals = [rsi_signal, macd_signal]
             bullish = sum(1 for s in signals if s == 'bullish')
             bearish = sum(1 for s in signals if s == 'bearish')
+            neutral = len(signals) - bullish - bearish
             if bullish == 2:
                 score += 20  # strong bullish alignment
-            elif bearish == 2:
-                score += 15  # bearish alignment (potential sell signals)
-            elif bullish > bearish:
-                score += 10
-            elif bearish > bullish:
-                score += 5
-            else:
+            elif bullish == 1 and bearish == 0:
+                score += 10  # partial bullish (one bullish, one neutral)
+            elif bullish == 1 and bearish == 1:
                 score -= 5   # mixed signals
+            elif bearish == 1 and neutral == 1:
+                score -= 5   # partial bearish
+            elif bearish == 2:
+                score -= 15  # strong bearish -- NOT an opportunity for longs
 
             # Volume confirmation (+/- 15)
             if vol_ratio >= 2.0:
@@ -425,9 +454,15 @@ class PairScanner:
             elif 45 <= rsi_val <= 55:
                 score -= 3   # no momentum
 
-            # MACD crossover bonus
+            # MACD crossover bonus -- only BULLISH histogram crossovers
+            # earn the bonus. compute_macd flags *both* directions as
+            # ``crossover=True``; a bearish cross is not an opportunity
+            # for a long-only scanner.
             if macd_result and macd_result.details.get('crossover'):
-                score += 12  # fresh crossover = strong signal
+                if macd_signal == 'bullish':
+                    score += 12
+                elif macd_signal == 'bearish':
+                    score -= 8
 
             # Spread penalty
             if spread_pct > 0.3:

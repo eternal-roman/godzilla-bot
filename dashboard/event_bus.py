@@ -84,9 +84,14 @@ class EventBus:
     def set_ws_manager(self, ws_manager: Any) -> None:
         self._ws_manager = ws_manager
         # Capture the running event loop (if any) so sync callers like
-        # logging handlers can dispatch broadcasts thread-safely.
-        with contextlib.suppress(RuntimeError):
-            self._loop = asyncio.get_event_loop()
+        # logging handlers can dispatch broadcasts thread-safely. Use
+        # ``get_running_loop`` (Python 3.10+ deprecates ``get_event_loop``
+        # outside of a running loop) and accept None if called from a
+        # non-async context -- publish() will capture it on first await.
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
 
     async def publish(self, event_type: str, data: dict) -> None:
         """Handle an event from the orchestrator.

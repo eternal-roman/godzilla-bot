@@ -465,12 +465,23 @@ class KrakenExchangeAdapter:
                     f"[Order] Limit timeout: filled {filled}/{amount}, cancelled remainder"
                 )
 
+            # Use CCXT-standard status vocabulary ('closed' when fully filled,
+            # 'canceled' otherwise) rather than the non-standard 'partial' so
+            # downstream consumers can match on a known set. Partial fills are
+            # already visible via ``filled`` / ``remaining``.
+            if remaining == 0 and filled > 0:
+                result_status = 'closed'
+            elif filled > 0:
+                result_status = 'canceled'  # partially filled then cancelled
+            else:
+                result_status = 'canceled'
             result = {
                 'id': order_id,
                 'filled': filled,
                 'remaining': remaining,
                 'average': final_status.get('average') or price,
-                'status': 'partial' if filled > 0 else 'canceled',
+                'status': result_status,
+                'partial_fill': filled > 0 and remaining > 0,
                 'order_type': 'limit',
                 'fee': final_status.get('fee', {}),
             }
@@ -535,9 +546,30 @@ class KrakenExchangeAdapter:
 
         except Exception as e:
             logger.error(f"[Order] Timeout cleanup error: {e}")
+            # Best-effort fetch of last-known fill status so we don't
+            # silently discard partial fills that happened before the error.
+            last_filled = 0
+            last_avg = price
+            last_remaining = amount
+            last_fee: Dict[str, Any] = {}
+            try:
+                last = await self.fetch_order(order_id, symbol)
+                last_filled = last.get('filled') or 0
+                last_remaining = last.get('remaining')
+                if last_remaining is None:
+                    last_remaining = max(0.0, amount - last_filled)
+                last_avg = last.get('average') or price
+                last_fee = last.get('fee') or {}
+            except Exception:
+                pass
             return {
-                'id': order_id, 'filled': 0, 'remaining': amount,
-                'average': price, 'status': 'error', 'order_type': 'limit',
+                'id': order_id,
+                'filled': last_filled,
+                'remaining': last_remaining,
+                'average': last_avg,
+                'status': 'error',
+                'order_type': 'limit',
+                'fee': last_fee,
             }
 
     async def fetch_order(

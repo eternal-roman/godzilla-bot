@@ -35,7 +35,7 @@ export function SessionCard() {
         {sentiment && (
           <div className="context-item">
             <span className="label">Fear & Greed</span>
-            <span className={`value ${sentiment.value > 50 ? 'text-profit' : 'text-loss'}`}>
+            <span className={`value ${sentiment.value >= 50 ? 'text-profit' : 'text-loss'}`}>
               {sentiment.value} ({sentiment.classification})
             </span>
           </div>

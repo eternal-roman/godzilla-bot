@@ -314,7 +314,8 @@ class Database:
                 "AND timestamp < ?",
                 (cutoff_48h,),
             ) as cursor:
-                rowcount = cursor.rowcount
+                rowcount = cursor.rowcount if cursor.rowcount is not None else 0
+            await self._connection.commit()
             if rowcount > 0:
                 logger.warning(
                     f"[DB] Closed {rowcount} orphaned journal entries "
@@ -330,7 +331,8 @@ class Database:
                 "DELETE FROM market_data WHERE timestamp < ?",
                 (cutoff_7d,),
             ) as cursor:
-                rowcount = cursor.rowcount
+                rowcount = cursor.rowcount if cursor.rowcount is not None else 0
+            await self._connection.commit()
             if rowcount > 0:
                 logger.info(f"[DB] Purged {rowcount} old market_data rows")
         except Exception as e:
@@ -343,7 +345,8 @@ class Database:
                 "DELETE FROM ohlcv_data WHERE timestamp < ?",
                 (cutoff_90d,),
             ) as cursor:
-                rowcount = cursor.rowcount
+                rowcount = cursor.rowcount if cursor.rowcount is not None else 0
+            await self._connection.commit()
             if rowcount > 0:
                 logger.info(f"[DB] Purged {rowcount} old OHLCV rows")
         except Exception as e:
@@ -374,8 +377,22 @@ class Database:
         Returns a live cursor so callers can read ``lastrowid``/``rowcount``.
         Callers should not hold the cursor long; use :meth:`fetchone`/
         :meth:`fetchall` for reads (they close the cursor automatically).
+
+        Note: the returned cursor is not automatically closed. For INSERT
+        statements where only ``lastrowid`` is needed, prefer
+        :meth:`execute_insert` which properly scopes the cursor lifetime.
         """
         return await self.connection.execute(query, parameters)
+
+    async def execute_insert(self, query: str, parameters: tuple = ()) -> int:
+        """Execute an INSERT and return the new rowid.
+
+        Scopes the cursor lifetime within a context manager so it is
+        reliably closed after ``lastrowid`` is read.
+        """
+        async with self.connection.execute(query, parameters) as cursor:
+            rowid = cursor.lastrowid
+        return rowid or 0
 
     async def fetchone(self, query: str, parameters: tuple = ()):
         async with self.connection.execute(query, parameters) as cursor:

@@ -64,7 +64,7 @@ class BaseLearningAgent(ABC):
 
     async def _save_proposal(self, proposal: ParameterProposal) -> int:
         """Persist a proposal to DB."""
-        cursor = await self._db.execute(
+        rowid = await self._db.execute_insert(
             "INSERT INTO learning_proposals "
             "(agent_name, parameter_key, current_value_json, proposed_value_json, "
             "confidence, reasoning, evidence_json, status, auto_apply, created_at) "
@@ -83,8 +83,8 @@ class BaseLearningAgent(ABC):
             ),
         )
         await self._db.commit()
-        proposal.proposal_id = cursor.lastrowid
-        return cursor.lastrowid
+        proposal.proposal_id = rowid
+        return rowid
 
     async def _apply_proposal(self, proposal: ParameterProposal) -> None:
         """Apply a proposal to the ParameterStore."""
@@ -144,9 +144,20 @@ class IndicatorLearningAgent(BaseLearningAgent):
 
                 if signal == 'neutral':
                     indicator_accuracy[ind_name]['neutral'] += 1
-                elif (signal == 'bullish' and is_win) or (signal == 'bearish' and not is_win):
-                    indicator_accuracy[ind_name]['correct'] += 1
-                else:
+                elif signal == 'bullish':
+                    # This is a LONG-ONLY bot -- bullish signals preceding
+                    # a winning trade are correct; bullish preceding a loss
+                    # is a false positive. Bearish signals on a long-only
+                    # bot are never "correct" because we can't short, so
+                    # they count as failures to help regardless of outcome.
+                    if is_win:
+                        indicator_accuracy[ind_name]['correct'] += 1
+                    else:
+                        indicator_accuracy[ind_name]['incorrect'] += 1
+                elif signal == 'bearish':
+                    # A bearish signal on a bot that only holds longs is
+                    # anti-useful: it fired when no trade should have been
+                    # taken. Count as incorrect regardless of outcome.
                     indicator_accuracy[ind_name]['incorrect'] += 1
 
         # Propose weight adjustments for indicators with poor accuracy
@@ -155,12 +166,17 @@ class IndicatorLearningAgent(BaseLearningAgent):
         changed = False
 
         for ind_name, accuracy in indicator_accuracy.items():
+            # Only adjust weights for indicators already registered in the
+            # weights dict; adding new keys via learning would create
+            # phantom indicators the TA system never consumes.
+            if ind_name not in current_weights:
+                continue
             total = accuracy['correct'] + accuracy['incorrect']
             if total < 15:
                 continue
 
             hit_rate = accuracy['correct'] / total
-            current_weight = current_weights.get(ind_name, 1.0)
+            current_weight = current_weights[ind_name]
 
             if hit_rate < 0.40 and current_weight > 0.3:
                 # Anti-correlated -- reduce weight
@@ -306,11 +322,15 @@ class RegimeLearningAgent(BaseLearningAgent):
             except (json.JSONDecodeError, TypeError):
                 continue
 
-            # Regime might be stored at top level or in analysis
+            # Regime might be stored at top level or in analysis.
+            # Guard against non-string values (a dict here would become
+            # an unhashable key).
             regime = 'unknown'
             for key in ('regime', 'market_regime'):
                 if key in indicators:
-                    regime = indicators[key]
+                    candidate = indicators[key]
+                    if isinstance(candidate, str):
+                        regime = candidate
                     break
 
             if r['outcome'] == 'WIN':
@@ -326,6 +346,11 @@ class RegimeLearningAgent(BaseLearningAgent):
 
             win_rate = results['wins'] / total
             if win_rate < 0.30:
+                # Regime observability finding: the proposal is informational
+                # only (there is no ``regime.*.needs_review`` parameter in
+                # DEFAULTS to actually apply against). Mark ``auto_apply``
+                # False so ``run_all_agents`` never calls ``_apply_proposal``
+                # on it and prompts a human review instead.
                 proposals.append(ParameterProposal(
                     agent_name=self.name,
                     parameter_key=f'regime.{regime}.needs_review',
@@ -440,14 +465,31 @@ class LearningAgentOrchestrator:
             try:
                 proposals = await agent.analyze()
                 for p in proposals:
-                    if p.auto_apply:
-                        await agent._apply_proposal(p)
-                        logger.info(
-                            f"[Learning] Auto-applied: {p.parameter_key} "
-                            f"({p.current_value} -> {p.proposed_value}) "
-                            f"confidence={p.confidence:.0%}"
+                    # Always save the proposal BEFORE attempting to apply it
+                    # so the audit trail survives apply failures. A failed
+                    # apply leaves the proposal recorded with its original
+                    # status so operators can review manually.
+                    try:
+                        await agent._save_proposal(p)
+                    except Exception as save_exc:
+                        logger.error(
+                            f"[Learning] Agent {agent.name} failed to save "
+                            f"proposal {p.parameter_key}: {save_exc}"
                         )
-                    await agent._save_proposal(p)
+                        continue
+                    if p.auto_apply:
+                        try:
+                            await agent._apply_proposal(p)
+                            logger.info(
+                                f"[Learning] Auto-applied: {p.parameter_key} "
+                                f"({p.current_value} -> {p.proposed_value}) "
+                                f"confidence={p.confidence:.0%}"
+                            )
+                        except Exception as apply_exc:
+                            logger.error(
+                                f"[Learning] Auto-apply failed for "
+                                f"{p.parameter_key}: {apply_exc}"
+                            )
                     all_proposals.append(p)
             except Exception as e:
                 logger.error(f"[Learning] Agent {agent.name} failed: {e}")

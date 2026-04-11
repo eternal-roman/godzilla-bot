@@ -745,7 +745,10 @@ Provide your final decision as JSON."""
         suggested_size = self._safe_float_clamp(data.get('suggested_size_pct'), 0.0, 1.0)
         if suggested_size is None:
             suggested_size = 0.0
-        risk_score = self._safe_float_clamp(data.get('risk_score'), 0.0, 10.0)
+        # Contract: risk_score is 0.0-1.0 per the SYSTEM_PROMPT and AIDecision
+        # docstring (``0=safe, 1=risky``). Clamp to that band -- models that
+        # return 5.0 or similar are out of spec and must be snapped in.
+        risk_score = self._safe_float_clamp(data.get('risk_score'), 0.0, 1.0)
         if risk_score is None:
             risk_score = 0.5
 
@@ -766,6 +769,11 @@ Provide your final decision as JSON."""
             decision.action = 'HOLD'
             decision.confidence = 0.0
             decision.reasoning = f"Invalid action '{data.get('action')}' returned by AI"
+            # Zero sizing/SL/TP so downstream can't accidentally act on
+            # leftover values from the malformed response.
+            decision.suggested_size_pct = 0.0
+            decision.stop_loss_pct = 0.0
+            decision.take_profit_pct = 0.0
 
         return decision
 

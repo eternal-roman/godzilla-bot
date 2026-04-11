@@ -113,12 +113,20 @@ class PositionMonitor:
 
                     # Track position value for circuit breaker.
                     # Reuse the price cached by _check_single_position
-                    # to avoid a redundant API call.
+                    # to avoid a redundant API call. Prefer the actual
+                    # exchange balance (more accurate than DB quantity,
+                    # and consistent with portfolio_tracker).
                     try:
                         cb_price = self._last_prices.get(pos.asset)
                         if cb_price is not None:
-                            qty = float(pos.quantity.value)
-                            total_position_value += cb_price * qty
+                            qty_exchange = balances.get(pos.asset)
+                            qty = (
+                                float(qty_exchange)
+                                if qty_exchange is not None
+                                else float(pos.quantity.value)
+                            )
+                            if qty > 0:
+                                total_position_value += cb_price * qty
                     except Exception:
                         pass
 
@@ -224,7 +232,14 @@ class PositionMonitor:
                     position, current_price, 'TAKE_PROFIT', dry_run
                 )
 
-        # Trailing stop logic
+        # Trailing stop logic.
+        #
+        # Historical note: ``trailing_stop_atr_multiplier`` is misnamed --
+        # this scope doesn't have live ATR so the value is applied as a
+        # scaling factor on ``trailing_stop_base_pct`` (fraction of price).
+        # Effective trail distance = high * base_pct * mult.
+        # Name retained for config back-compat; treat ``trail_mult`` as a
+        # dimensionless multiplier on the base percentage distance.
         if getattr(self._risk_config, 'trailing_stop_enabled', False):
             default_mult = getattr(
                 self._risk_config, 'trailing_stop_atr_multiplier', 1.5
@@ -420,8 +435,11 @@ class PositionMonitor:
                 result['executed'] = False
                 result['error'] = str(e)
 
-        # Clean up watermark
-        self._high_watermarks.pop(asset, None)
+        # Clean up watermark ONLY on successful execution (or dry run).
+        # Transient exit failures must not reset the trailing-stop high or
+        # the next cycle would re-baseline to the current (lower) price.
+        if dry_run or result.get('executed'):
+            self._high_watermarks.pop(asset, None)
 
         return result
 
