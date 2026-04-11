@@ -122,6 +122,7 @@ class Backtester:
         trading_config: Optional[TradingConfig] = None,
         backtest_slippage_pct: float = 0.0,
         backtest_half_spread_pct: float = 0.0,
+        param_store: Any = None,
     ):
         self._strategy_engine = strategy_engine or StrategyEngine()
         self._mean_reversion = MeanReversionStrategy()
@@ -131,6 +132,9 @@ class Backtester:
         self._trading_config = trading_config
         self._slip_pct = max(0.0, float(backtest_slippage_pct))
         self._half_spread_pct = max(0.0, float(backtest_half_spread_pct))
+        # Optional ParameterStore so grid spacing / MR stops / etc.
+        # agree with the live path. None is fine (falls back to defaults).
+        self._param_store = param_store
 
     def _friction_buy_price(self, price: float) -> float:
         pct = self._slip_pct + self._half_spread_pct
@@ -193,6 +197,7 @@ class Backtester:
         stop_loss_atr_mult: float = 2.0,
         take_profit_mult: float = 2.5,
         _quiet: bool = False,
+        trade_start_index: Optional[int] = None,
     ) -> BacktestResult:
         """Simulate trading on historical OHLCV data.
 
@@ -202,6 +207,10 @@ class Backtester:
             risk_per_trade_pct: Fraction of capital to risk per trade.
             stop_loss_atr_mult: ATR multiplier for stop loss distance.
             take_profit_mult: Multiplier of SL distance for TP.
+            trade_start_index: Optional bar index at which to start EMITTING
+                trades. Bars before this index are only used for indicator
+                warm-up (relevant for walk-forward test sets that include
+                lookback overlap from the training region).
 
         Returns:
             BacktestResult with complete performance metrics.
@@ -221,7 +230,10 @@ class Backtester:
         equity_curve = [capital]
         strategy_counts: Dict[str, int] = {}
 
-        for i in range(self.MIN_LOOKBACK, len(ohlcv_data)):
+        # Effective loop start: respects the caller-supplied warm-up window
+        # (for walk-forward) while still enforcing MIN_LOOKBACK.
+        loop_start = max(self.MIN_LOOKBACK, trade_start_index or 0)
+        for i in range(loop_start, len(ohlcv_data)):
             window = ohlcv_data[:i + 1]
             current_bar = window[-1]
             current_price = current_bar[4]  # close
@@ -260,11 +272,21 @@ class Backtester:
                     exec_exit = self._friction_sell_price(exit_price)
                     exit_value = Decimal(str(exec_exit)) * Decimal(str(position['qty']))
                     exit_fee = float(calculate_fees(exit_value, exit_type='taker').exit_fee_usd)
-                    pnl_usd = (exec_exit - position['entry_price']) * position['qty'] - exit_fee
+                    entry_fee_paid = position.get('entry_fee', 0.0)
+                    # Per-trade P&L is net of BOTH entry and exit fees so
+                    # avg_win_usd / win_rate / expectancy reflect realistic
+                    # round-trip economics. Aggregate capital was already
+                    # debited the entry fee at entry-time, so only the
+                    # exit fee is deducted from capital here.
+                    pnl_usd = (
+                        (exec_exit - position['entry_price']) * position['qty']
+                        - entry_fee_paid
+                        - exit_fee
+                    )
                     entry_cost = position['entry_price'] * position['qty']
-                    entry_cost_with_fee = entry_cost + position.get('entry_fee', 0.0)
+                    entry_cost_with_fee = entry_cost + entry_fee_paid
                     pnl_pct = pnl_usd / entry_cost_with_fee * 100 if entry_cost_with_fee > 0 else 0
-                    capital += pnl_usd
+                    capital += (exec_exit - position['entry_price']) * position['qty'] - exit_fee
 
                     trade = BacktestTrade(
                         entry_bar=position['bar'],
@@ -362,8 +384,14 @@ class Backtester:
                         entry_fill = self._friction_buy_price(current_price)
                         sl_price = entry_fill - sl_distance
                         tp_price = params.get('bb_middle') or (entry_fill + sl_distance * take_profit_mult)
-                        risk_budget = capital * risk_per_trade_pct * 0.5  # half size
-                        qty = risk_budget / sl_distance if sl_distance > 0 else 0
+                        # Replicate the live MR guard: reject entries where
+                        # the mean-reversion target (BB middle) is at or
+                        # below entry -- that's a guaranteed-loss setup.
+                        if tp_price <= entry_fill:
+                            qty = 0.0
+                        else:
+                            risk_budget = capital * risk_per_trade_pct * 0.5  # half size
+                            qty = risk_budget / sl_distance if sl_distance > 0 else 0
 
                         # Cap position size to half the configured max position pct
                         # (MR is a half-size strategy). The 0.999 factor avoids
@@ -410,23 +438,29 @@ class Backtester:
 
                 elif strategy == 'grid_trading':
                     # Grid simulation: buy-low/sell-high within ATR-spaced levels.
-                    # Only counts upward grid fills (buy filled below, sell above).
+                    # Triggers when a bar's intraday RANGE covers a spacing
+                    # step -- more faithful to a real grid than bar-to-bar
+                    # closes, which underestimate fills.
                     #
-                    # NOTE: This simulation is a coarse approximation. It prices
-                    # both legs off the CURRENT close (not prior close) to avoid
-                    # a look-ahead bias where the buy would have been "filled"
-                    # at a bar that wasn't yet observable at decision time.
-                    # This reduces realism vs. a true grid (which would fill
-                    # intra-bar as price moves through levels) but is truthful
-                    # about when fills could have actually occurred.
+                    # Spacing uses ``strategy.grid.spacing_atr_mult`` from the
+                    # ParameterStore (default 0.5) so backtest and live agree
+                    # on grid geometry.
                     donchian = indicators.get('donchian_20')
                     if donchian and atr_val > 0 and len(window) >= 2:
-                        spacing = atr_val * stop_loss_atr_mult * 0.5
-                        prev_close = window[-2][4]
-                        price_move = current_price - prev_close
+                        grid_spacing_mult = 0.5
+                        if self._param_store is not None:
+                            try:
+                                grid_spacing_mult = float(
+                                    self._param_store.get_float(
+                                        'strategy.grid.spacing_atr_mult', 0.5
+                                    )
+                                )
+                            except Exception:
+                                grid_spacing_mult = 0.5
+                        spacing = atr_val * grid_spacing_mult
+                        bar_range = current_high - current_low
 
-                        # Only profit on upward moves (grid buys dips, sells rallies)
-                        if price_move >= spacing:
+                        if spacing > 0 and bar_range >= spacing:
                             grid_entry = self._friction_buy_price(current_price)
                             grid_exit = self._friction_sell_price(current_price + spacing)
                             grid_profit_per_unit = grid_exit - grid_entry
@@ -449,25 +483,26 @@ class Backtester:
                                 gross_pnl = grid_profit_per_unit * grid_qty
                                 net_pnl = gross_pnl - fee_cost
 
-                                # Only execute if profitable after fees
-                                if net_pnl > 0:
-                                    pre_trade_capital = capital
-                                    capital += net_pnl
-                                    entry_cost_with_fee = float(grid_entry_value) + entry_fee
-                                    trade = BacktestTrade(
-                                        entry_bar=i,
-                                        exit_bar=i,
-                                        entry_price=grid_entry,
-                                        exit_price=grid_exit,
-                                        side='buy',
-                                        quantity=grid_qty,
-                                        strategy='grid_trading',
-                                        pnl_usd=net_pnl,
-                                        pnl_pct=(net_pnl / entry_cost_with_fee) * 100 if entry_cost_with_fee > 0 else 0,
-                                        reason='GRID_FILL',
-                                    )
-                                    trades.append(trade)
-                                    strategy_counts['grid_trading'] = strategy_counts.get('grid_trading', 0) + 1
+                                # Execute all grid fills -- live grids commit
+                                # to the fill at placement, so the backtest
+                                # must not retro-filter on profitability.
+                                # Negative net_pnl reflects spacing < 2*fees.
+                                capital += net_pnl
+                                entry_cost_with_fee = float(grid_entry_value) + entry_fee
+                                trade = BacktestTrade(
+                                    entry_bar=i,
+                                    exit_bar=i,
+                                    entry_price=grid_entry,
+                                    exit_price=grid_exit,
+                                    side='buy',
+                                    quantity=grid_qty,
+                                    strategy='grid_trading',
+                                    pnl_usd=net_pnl,
+                                    pnl_pct=(net_pnl / entry_cost_with_fee) * 100 if entry_cost_with_fee > 0 else 0,
+                                    reason='GRID_FILL',
+                                )
+                                trades.append(trade)
+                                strategy_counts['grid_trading'] = strategy_counts.get('grid_trading', 0) + 1
 
                 # cash_preservation: do nothing
 
@@ -777,12 +812,16 @@ class Backtester:
             f"Best params (Sharpe={best_sharpe:.2f}): {best_params}"
         )
 
-        # Validate on test set
+        # Validate on test set. The test data carries MIN_LOOKBACK bars of
+        # overlap from the training region for indicator warm-up; emit
+        # trades only from the new (post-split) region so train bars don't
+        # contaminate out-of-sample metrics.
         train_result = await self.run(
             train_data, pair, **best_params,
         )
+        test_trade_start = self.MIN_LOOKBACK  # skip the warm-up overlap
         test_result = await self.run(
-            test_data, pair, **best_params,
+            test_data, pair, trade_start_index=test_trade_start, **best_params,
         )
 
         # Check for overfitting. The 0.5x ratio only makes sense when train

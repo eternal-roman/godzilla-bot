@@ -23,17 +23,24 @@ async def get_performance(request: Request):
     if not row:
         return PerformanceResponse()
 
+    # DB columns may be NULL; ``dict.get`` returns None for present-but-null
+    # keys which would fail pydantic validation on required float fields.
+    # Coerce with ``or 0`` so NULLs flow through as 0.
+    def _num(key: str) -> float:
+        v = row.get(key)
+        return float(v) if v is not None else 0.0
+
     return PerformanceResponse(
-        total_trades=row.get("total_trades", 0),
-        win_count=row.get("win_count", 0),
-        loss_count=row.get("loss_count", 0),
-        win_rate=row.get("win_rate", 0),
-        avg_win_pct=row.get("avg_win_pct", 0),
-        avg_loss_pct=row.get("avg_loss_pct", 0),
-        expectancy=row.get("expectancy", 0),
-        profit_factor=row.get("profit_factor", 0),
-        max_drawdown_pct=row.get("max_drawdown_pct", 0),
-        sharpe_estimate=row.get("sharpe_estimate", 0),
+        total_trades=int(row.get("total_trades") or 0),
+        win_count=int(row.get("win_count") or 0),
+        loss_count=int(row.get("loss_count") or 0),
+        win_rate=_num("win_rate"),
+        avg_win_pct=_num("avg_win_pct"),
+        avg_loss_pct=_num("avg_loss_pct"),
+        expectancy=_num("expectancy"),
+        profit_factor=_num("profit_factor"),
+        max_drawdown_pct=_num("max_drawdown_pct"),
+        sharpe_estimate=_num("sharpe_estimate"),
         best_pair=row.get("best_pair"),
         worst_pair=row.get("worst_pair"),
     )

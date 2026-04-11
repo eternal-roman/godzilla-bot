@@ -10,9 +10,12 @@ class ConsoleFormatter(logging.Formatter):
     """Clean console formatter matching GodzillaBot style."""
 
     def format(self, record: logging.LogRecord) -> str:
-        # Skip the standard prefix for trading output (already formatted)
+        # Skip the standard prefix only for ANSI-colored trading output.
+        # Messages starting with '[' (e.g. "[DB] ...", "[Exchange] ...") are
+        # tag prefixes, NOT pre-formatted log lines -- they still need the
+        # [LEVEL] prefix so WARNING/ERROR severity is visible in console.
         msg = record.getMessage()
-        if msg.startswith('\033') or msg.startswith('['):
+        if msg.startswith('\033'):
             return msg
         # Standard log format
         level = record.levelname
@@ -36,7 +39,13 @@ def setup_logging(
         level_num = level
     else:
         level_str = str(level).upper()
-        level_num = getattr(logging, level_str, logging.INFO)
+        level_num = getattr(logging, level_str, None)
+        if not isinstance(level_num, int):
+            # Unknown level string -- warn loudly so operator notices.
+            sys.stderr.write(
+                f"logging_setup: unknown log level '{level}', falling back to INFO\n"
+            )
+            level_num = logging.INFO
     root_logger.setLevel(level_num)
 
     # Remove existing handlers, closing each to release file descriptors

@@ -8,8 +8,13 @@ export function formatCurrency(value: number, decimals = 2): string {
 }
 
 export function formatPct(value: number, decimals = 1): string {
-  const sign = value >= 0 ? '+' : '';
-  return `${sign}${value.toFixed(decimals)}%`;
+  // Treat -0 / tiny negatives that round to 0 as positive zero so the
+  // prefix is '+0.0%' rather than '-0.0%'. Only attach '+' for strictly
+  // positive values; leave negatives to render their own minus sign.
+  const rounded = Number(value.toFixed(decimals));
+  if (rounded > 0) return `+${rounded.toFixed(decimals)}%`;
+  if (rounded < 0) return `${rounded.toFixed(decimals)}%`;
+  return `+${(0).toFixed(decimals)}%`;
 }
 
 export function formatQty(value: number): string {

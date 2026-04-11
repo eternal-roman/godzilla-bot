@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "godzillabot"
-version = "0.4.3"
+version = "0.4.4"
 description = "AI-Enhanced Cryptocurrency Trading Bot using xAI Grok"
 authors = [{name = "GodzillaBot Team", email = "dev@godzillabot.com"}]
 license = {text = "MIT"}
@@ -21,21 +21,22 @@ classifiers = [
 ]
 
 dependencies = [
-    "ccxt>=4.1.0",
-    "numpy>=1.24.0",
-    "aiohttp>=3.9.0",
+    "ccxt>=4.1.0,<5.0.0",
+    "numpy>=1.24.0,<3.0.0",
+    "aiohttp>=3.9.0,<4.0.0",
     "aiosqlite>=0.19.0",
     "python-dotenv>=1.0.0",
     "openai>=1.0.0",
-    "python-kraken-sdk>=3.2.0",
+    "python-kraken-sdk>=3.2.0,<4.0.0",
+    # Dashboard deps are required for ``main.py --dashboard`` which is the
+    # recommended run mode. Keep them in core so ``pip install godzillabot``
+    # gives a working install (matches requirements.txt).
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
+    "pydantic>=2.0.0,<3.0.0",
 ]
 
 [project.optional-dependencies]
-dashboard = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
-    "pydantic>=2.0.0",
-]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -52,6 +53,12 @@ godzillabot = "main:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["bot*", "core*", "dashboard*", "exchange*", "persistence*", "services*", "ui*"]
+
+# Top-level single-file modules that live at the repo root and are
+# imported by ``main:main`` / the service modules. They must be listed
+# explicitly so the wheel install (``pip install .``) picks them up.
+[tool.setuptools]
+py-modules = ["main", "config", "constants", "logging_setup"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

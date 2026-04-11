@@ -20,12 +20,13 @@ async def get_trades(
     )
     result = []
     for r in rows:
+        fee_cost = r.get("fee_cost")
         result.append(TradeResponse(
             id=r["id"],
             pair=f"{r['pair_base']}/{r['pair_quote']}",
             side=r["side"],
-            quantity=r["quantity"],
-            price=r["price"],
+            quantity=float(r["quantity"]),
+            price=float(r["price"]),
             order_type=r["order_type"],
             status=r["status"],
             created_at=r["created_at"],
@@ -33,6 +34,6 @@ async def get_trades(
             executed_price=r.get("executed_price"),
             stop_loss=r.get("stop_loss"),
             take_profit=r.get("take_profit"),
-            fee_cost=r.get("fee_cost", 0),
+            fee_cost=float(fee_cost) if fee_cost is not None else 0.0,
         ))
     return result

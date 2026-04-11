@@ -260,7 +260,19 @@ def load_settings(config_path: str = "config.json") -> Settings:
 
     def _clamp(val, lo, hi, name, default=None):
         if val is None:
-            return default if default is not None else lo
+            # Null input -- surface this as a clamping warning so operators
+            # don't get silent value substitution from a JSON `null`.
+            applied = default if default is not None else lo
+            clamped.append({
+                'field': name,
+                'original': None,
+                'clamped_to': applied,
+                'range': [lo, hi],
+            })
+            logger.warning(
+                f"Config '{name}' = null, substituting {applied}"
+            )
+            return applied
         if val < lo or val > hi:
             clamped.append({
                 'field': name,

@@ -153,6 +153,28 @@ class PositionRepository:
 
     async def save(self, position: Position, *, commit: bool = True) -> None:
         quote_currency = position.quote_currency or 'USD'
+        # The UNIQUE constraint on positions.asset only allows a single row
+        # per asset. To preserve realized P&L history for previously-closed
+        # positions when a new position is opened for the same asset, rename
+        # any existing CLOSED row's asset key (archive it) BEFORE inserting
+        # the new OPEN row. We suffix with the original closed_at timestamp.
+        if not position.is_closed:
+            existing_closed = await self._db.fetchone(
+                "SELECT asset, closed_at FROM positions "
+                "WHERE asset = ? AND is_closed = 1",
+                (position.asset,),
+            )
+            if existing_closed:
+                closed_ts = existing_closed.get('closed_at') or datetime.now(
+                    timezone.utc
+                ).isoformat()
+                archive_key = f"{position.asset}#closed@{closed_ts}"
+                await self._db.execute(
+                    "UPDATE positions SET asset = ? "
+                    "WHERE asset = ? AND is_closed = 1",
+                    (archive_key, position.asset),
+                )
+
         await self._db.execute("""
             INSERT INTO positions
             (asset, quantity, entry_price, is_closed, exit_price, realized_pnl,
@@ -244,7 +266,7 @@ class PositionRepository:
                     datetime.fromisoformat(row['closed_at'])
                     if isinstance(row['closed_at'], str) else row['closed_at']
                 )
-        except (ValueError, TypeError, IndexError, KeyError):
+        except (ValueError, TypeError, KeyError):
             closed = None
 
         # sqlite3.Row doesn't have .get() -- use try/except for optional columns

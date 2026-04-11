@@ -186,7 +186,12 @@ class TradingPair:
 
     @classmethod
     def from_symbol(cls, symbol: str) -> 'TradingPair':
-        match = re.match(r'^([A-Z0-9]+)/([A-Z0-9]+)$', symbol.upper())
+        # Each side must contain at least one letter -- all-digit tickers are
+        # not valid market symbols.
+        match = re.match(
+            r'^([A-Z0-9]*[A-Z][A-Z0-9]*)/([A-Z0-9]*[A-Z][A-Z0-9]*)$',
+            symbol.upper(),
+        )
         if not match:
             raise InvalidValueError(f"Invalid trading pair symbol: {symbol}")
         return cls(match.group(1), match.group(2))
@@ -207,11 +212,15 @@ class TradingPair:
 
 @dataclass(frozen=True)
 class Percentage:
-    """Represents a percentage value."""
+    """Represents a percentage value.
+
+    ``allow_extended_range`` is a construction-time flag, not a value-object
+    field: it affects the validity band but not identity. Two ``Percentage``
+    instances with the same numeric value compare equal regardless of which
+    construction flag was used.
+    """
 
     value: Decimal
-
-    allow_extended_range: bool = False
 
     def __init__(self, value: Union[str, int, float, Decimal], allow_extended_range: bool = False) -> None:
         decimal_value = Decimal(str(value))
@@ -220,7 +229,6 @@ class Percentage:
         elif allow_extended_range and (decimal_value < -1000 or decimal_value > 10000):
             raise InvalidValueError("Percentage must be between -1000% and +10000%")
         object.__setattr__(self, 'value', decimal_value)
-        object.__setattr__(self, 'allow_extended_range', allow_extended_range)
 
     @classmethod
     def from_decimal(cls, decimal: Union[float, Decimal]) -> 'Percentage':

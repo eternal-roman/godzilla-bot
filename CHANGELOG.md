@@ -5,6 +5,81 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] - 2026-04-11
+
+### Fixed (Orchestrator)
+- `.STAKED` case bug: lowercase Kraken suffixes (`BTC.staked`, `.margin`, `.funding`, `.bonus`) are now excluded from portfolio peak seeding and reconciliation (were previously treated as tradeable, inflating the starting peak)
+- Rolling win-rate update switched from `get_performance_summary()` (returns str) to `_compute_snapshot()` — previously failed silently with AttributeError every 3 stop-loss exits, so the risk manager's rolling win rate never updated
+- Portfolio peak is now seeded AFTER trade-history sync + reconciliation so FIFO cost basis is populated before the first peak observation
+- Exit action `pair_symbol` fallback now consults the position's quote currency instead of hardcoding `/USD` (USDC/USDT-quoted exits now journal correctly)
+- Stop-loss / take-profit outcome recording skips rows with missing `pnl_usd` instead of recording $0 WINs
+- Unknown trade side during Kraken history sync now skips loudly instead of defaulting to BUY (prevents cost-basis corruption)
+- Reconciliation sums suffix variants (spot + `.staked` + `.margin` + ...) so staked assets no longer trigger false-positive CRITICAL logs
+- MR-constructed `AIDecision` no longer hardcodes 10% sizing; reads `max_position_pct` from risk config and clamps SL/TP distances to sane positive bounds
+- Grid allocation percentage is now a tunable ParameterStore key (`strategy.grid.allocation_pct`, default 0.30) instead of a hardcoded literal
+- Fee break-even trade-size estimate now uses `max_position_pct` instead of hardcoded 10%
+- `AIDecision` imported once at module top (deduped from two in-method imports)
+
+### Fixed (Services)
+- **ai_decision_engine:** `risk_score` clamp band corrected from `0.0–10.0` to `0.0–1.0` to match the system prompt contract and `AIDecision.risk_score` docstring; invalid-action fallback to HOLD now zeroes `suggested_size_pct`, `stop_loss_pct`, and `take_profit_pct`
+- **pair_scanner:** MACD crossover bonus now checks signal direction — bearish histogram crossovers no longer receive the +12 opportunity bonus (was inflating scanner scores exactly the wrong way for a long-only bot); bearish signal alignment now scores `-15` instead of `+15`; scanner reads RSI/MACD/ATR periods from ParameterStore (previously bypassed learning tuning); `technical.macd.fast/slow/signal_period` and `technical.atr.period` loadable via `get_float(key, default)`
+- **portfolio_tracker:** aggregate `unrealized_pnl_pct` no longer inflated by unknown-basis holdings — positions without a FIFO cost basis are now excluded from `total_invested`/`total_current` while still contributing their full market value to `total_value_usd` (single source of truth for portfolio value)
+- **portfolio_tracker:** `.STAKED` exclusion case-fixed to match Kraken's lowercase suffix convention
+- **backtester:** walk-forward test sets no longer count warm-up overlap bars as tradeable — `run()` accepts `trade_start_index` so the test loop skips the `MIN_LOOKBACK` bars pulled in from the training region (previously contaminated out-of-sample Sharpe with in-sample trades)
+- **backtester:** grid simulation no longer filters out losing fills (`if net_pnl > 0` removed) — live grids commit at placement time, so the backtest must not retro-filter on profitability; grid spacing now reads `strategy.grid.spacing_atr_mult` from the ParameterStore (default 0.5) matching live behaviour; grid triggers on intraday bar range instead of bar-to-bar closes
+- **backtester:** per-trade `pnl_usd` is now net of BOTH entry and exit fees (was only exit fee, overstating individual trade P&L); MR backtest replicates the live `bb_middle <= entry` guard so guaranteed-loss setups are skipped
+- **learning_agents:** indicator hit-rate formula corrected for long-only — bearish signals that precede a losing trade are NO LONGER counted as "correct" (was a backwards inversion that drifted weights in the wrong direction)
+- **learning_agents:** proposals are now saved BEFORE apply, so the audit trail survives apply failures
+- **learning_agents:** `IndicatorLearningAgent` no longer adds phantom keys to `technical.signal_weights` that were never registered in the original dict
+- **learning_agents:** regime agent guards against non-string regime values (prevents unhashable dict key)
+- **position_monitor:** trailing-stop `_high_watermarks` entry is now only removed on SUCCESSFUL exit (or dry run) — transient exit failures used to drop the watermark, re-baselining the trail to the current lower price
+- **position_monitor:** circuit-breaker portfolio value uses exchange balance where available (was DB `pos.quantity` only, diverging from portfolio_tracker)
+- **websocket_feed:** `get_bid_ask_imbalance` is now symmetric — zero volume on either side returns 1.0 neutral (was asymmetric: zero-ask → 1.0, zero-bid → 0.0)
+
+### Fixed (Persistence + Core + Config)
+- **logging_setup:** `ConsoleFormatter` no longer strips the `[LEVEL]` prefix for messages starting with `[` — `[DB]`, `[Exchange]`, `[Order]`, etc. WARNING/ERROR lines now render with their severity (unknown level strings also warn loudly to stderr instead of silent INFO fallback)
+- **repositories:** `PositionRepository.save` now archives existing CLOSED rows for the same asset (key suffixed with `#closed@<timestamp>`) before inserting a new OPEN position — realized_pnl history is no longer clobbered by ON CONFLICT UPDATE
+- **database:** new `execute_insert(sql, params) -> int` helper returns rowid inside a context-managed cursor — callers that need `lastrowid` (parameter_store, learning_agents, trade_journal) no longer leak a cursor per insert
+- **database:** `validate_on_startup` commits after each retention purge and defensively reads `cursor.rowcount` (aiosqlite returns `None` on some builds)
+- **config:** `_clamp` helper now surfaces `null` substitutions as clamping warnings (previously silent); unknown log-level strings warn to stderr instead of silent INFO fallback
+- **core/value_objects:** `Percentage.allow_extended_range` is no longer a dataclass field — two `Percentage(5)` instances with different construction flags now compare equal; `TradingPair.from_symbol` regex rejects all-digit tickers like `123/456`
+- **exchange/kraken_adapter:** timeout path now uses CCXT-standard `'closed'`/`'canceled'` status vocabulary (not the non-standard `'partial'`) with `partial_fill: bool` as a companion flag; error path preserves last-known partial fills via a best-effort `fetch_order` instead of silently discarding them
+- **main:** dashboard now binds to `127.0.0.1` by default (new `--host` flag); binding to `0.0.0.0`/`::` requires `GODZILLABOT_DASHBOARD_TOKEN` to be set — refuses to expose the kill switch on the LAN without auth
+- **parameter_store:** `get()` returns deep copies for mutable container types (dict/list) so callers cannot mutate the cache and bypass the audit trail; `get_float/get_int` accept optional defaults; new `strategy.grid.allocation_pct` key
+
+### Fixed (Dashboard backend)
+- `routers/performance.py`, `routers/decisions.py`, `routers/trades.py`: NULL DB columns are now coerced to sane defaults before pydantic validation — previously, any NULL in `decision_journal` or `performance_metrics` raised a 500 because `dict.get(key, default)` only returns the default for MISSING keys, not present-but-NULL values
+- `ws_manager.broadcast`: iterates a snapshot of `_connections` to prevent "list changed size during iteration" when a concurrent disconnect mutates the list mid-broadcast
+- `event_bus.set_ws_manager`: replaced deprecated `asyncio.get_event_loop()` with `get_running_loop()` (was fragile on Python 3.12+)
+- `app.lifespan`: engine task now has a `done_callback` so startup exceptions are logged loudly instead of silently leaving the dashboard running against a dead engine; shutdown sequence hardened against partial failures
+- `routers/config.py`: all file I/O is UTF-8 explicit (previously used Windows cp1252 default); new 256 KiB payload limit blocks memory-exhaustion via `body: dict`; response now includes `restart_required: true`
+- `routers/backtest.py`: new `_safe_number` helper caps `float('inf')`/`NaN` from `profit_factor`/`sharpe_ratio`/etc. so the JSON response is valid (previously emitted literal `Infinity` tokens, breaking `JSON.parse` on the frontend); job eviction now skips in-flight jobs (preventing eviction-and-resurrect dict growth); overfit detection fixed for negative train Sharpe
+- `auth.py`: `/api/config/` (trailing slash) no longer bypasses the GET auth check; removed dead WebSocket middleware branch (BaseHTTPMiddleware doesn't intercept WS scopes)
+- `schemas.py`: `ConfigWarning.original` is now `Optional[float]` so null-substitution warnings serialize; `ConfigResponse.restart_required` added
+
+### Fixed (Frontend)
+- `PositionsPage`: column header "Entry Price" → "Cost Basis" (was actually rendering FIFO cost basis)
+- `SessionCard`: neutral F&G boundary fixed (`> 50` → `>= 50`) so exactly-neutral no longer renders as loss
+- `BacktestPage`: polling switched from `setInterval` to chained `setTimeout` to prevent overlapping in-flight requests when a poll takes longer than the interval; `profit_factor` display now uses `isFinite(...)` check that also catches the >=999 cap from the backend safe-number helper
+- `StatusBar`: guards against malformed `startedAt` (renders `--` instead of `NaN m`)
+- `useDashboardStore`: removed dead setters (`setPortfolio`, `addLog`) that were defined but never called
+- `formatters.formatPct`: fixed `-0.0%` display (rounded-to-zero values now render as `+0.0%`)
+- `eslint.config.js`: bumped `ecmaVersion` from 2020 to 2023 to match `tsconfig.app.json` target
+
+### Fixed (Tests + CI + Docs)
+- `test_kraken_adapter.test_missing_one_pad_fixed` — fixture was a 15-byte input whose base64 encoding had no padding, so the test body was silently skipped since it was written; fixture corrected to a 16-byte input that guarantees padding
+- `test_kraken_adapter.test_nonce_based_on_time_ns` — margin tolerance 1ms → 100ms to tolerate Windows timer jitter under CI load
+- `test_websocket.test_missing_qty_field_treated_as_zero` — expectation updated to match symmetric zero-volume handling in production
+- `scripts/lint_param_store.py` — paths are now anchored to repo root (works from any cwd) and missing scan targets fail loudly instead of silent-passing CI
+- `pyproject.toml`: dashboard dependencies (`fastapi`, `uvicorn`, `pydantic`) moved into core `[project.dependencies]` with upper caps so `pip install godzillabot` gives a working install; new `[tool.setuptools] py-modules` lists top-level `main`/`config`/`constants`/`logging_setup` modules so the wheel install actually finds them
+- `requirements.txt` — added upper caps on `fastapi/uvicorn/pydantic` to match pyproject.toml
+- `.gitignore` — added `*.db`, `*.sqlite*`, `*.db-wal`, `*.db-shm` patterns
+- `start_dev.bat` — activates `.venv` before launching the API (matches `start_all.bat`)
+- `.github/workflows/ci.yml` — new advisory ruff step runs the full rule set from `pyproject.toml` (previously only `F401` was exercised)
+
+### Known limitations (deferred)
+- The 4 items deliberately deferred in PR #31 (frontend package.json version pins, EMA default periods, `compute_volume_analysis` direction, `compute_donchian` return type) remain deferred. They require coordinated multi-file test updates and are tracked separately.
+
 ## [0.4.3] - 2026-04-10
 
 ### Fixed (Risk Manager)
@@ -328,6 +403,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
+[0.4.4]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.3...v0.4.4
 [0.4.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.1...v0.2.2

@@ -24,6 +24,9 @@ from persistence.database import Database
 
 logger = logging.getLogger(__name__)
 
+# Sentinel for "no default supplied" -- distinguishes omission from ``None``.
+_MISSING: Any = object()
+
 
 @dataclass
 class ParameterChange:
@@ -76,6 +79,7 @@ DEFAULTS: Dict[str, Any] = {
     'strategy.grid.max_levels': 20,
     'strategy.grid.recalibration_threshold': 0.20,
     'strategy.grid.volatility_switch': 8.0,
+    'strategy.grid.allocation_pct': 0.30,  # portion of investable cash per grid deploy
     # -- Risk Manager --
     'risk.session_floor': 0.80,
     'risk.rr_min': 1.5,
@@ -122,20 +126,38 @@ class ParameterStore:
     # Read (sync, hot path)
     # ------------------------------------------------------------------
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str, default: Any = _MISSING) -> Any:
         """Read a parameter value from cache.
 
-        Raises KeyError if key is not a registered parameter.
+        If ``default`` is supplied, it is returned for unknown keys instead
+        of raising. If omitted, unknown keys raise KeyError.
         """
         if key not in DEFAULTS:
-            raise KeyError(f"Unknown parameter key: '{key}'")
-        return self._cache.get(key, DEFAULTS[key])
+            if default is _MISSING:
+                raise KeyError(f"Unknown parameter key: '{key}'")
+            return default
+        # Return a deep copy for mutable container types so callers cannot
+        # accidentally mutate the cache and bypass the audit trail.
+        cached = self._cache.get(key, DEFAULTS[key])
+        if isinstance(cached, (dict, list)):
+            return deepcopy(cached)
+        return cached
 
-    def get_float(self, key: str) -> float:
-        return float(self.get(key))
+    def get_float(self, key: str, default: Any = _MISSING) -> float:
+        try:
+            return float(self.get(key))
+        except KeyError:
+            if default is _MISSING:
+                raise
+            return float(default)
 
-    def get_int(self, key: str) -> int:
-        return int(self.get(key))
+    def get_int(self, key: str, default: Any = _MISSING) -> int:
+        try:
+            return int(self.get(key))
+        except KeyError:
+            if default is _MISSING:
+                raise
+            return int(default)
 
     def get_dict(self, key: str) -> Dict[str, Any]:
         val = self.get(key)
@@ -186,15 +208,13 @@ class ParameterStore:
         )
 
         # Record audit trail
-        cursor = await self._db.execute(
+        change_id = await self._db.execute_insert(
             "INSERT INTO parameter_audit "
             "(parameter_key, old_value_json, new_value_json, changed_by, reason, timestamp) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (key, json.dumps(old_value), json.dumps(value), changed_by, reason, now),
         )
-
-        change_id = cursor.lastrowid
-        if not change_id:
+        if change_id <= 0:
             raise RuntimeError("parameter_audit insert did not produce a rowid")
 
         return ParameterChange(

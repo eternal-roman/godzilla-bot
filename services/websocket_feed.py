@@ -339,7 +339,10 @@ class KrakenWebSocketFeed:
         bid_vol = sum(float(lvl.get("qty", 0)) for lvl in bids)
         ask_vol = sum(float(lvl.get("qty", 0)) for lvl in asks)
 
-        if ask_vol <= 0:
+        # Either side at zero volume is degenerate data, not "max pressure"
+        # in one direction. Treat both symmetrically as neutral so downstream
+        # decisions don't see a spurious 0.0 or infinite ratio.
+        if ask_vol <= 0 or bid_vol <= 0:
             return 1.0
         return bid_vol / ask_vol
 

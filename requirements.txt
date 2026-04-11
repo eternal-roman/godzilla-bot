@@ -11,7 +11,8 @@ openai>=1.0.0,<3.0.0
 # Real-time market data (Kraken WebSocket v2)
 python-kraken-sdk>=3.2.0,<4.0.0
 
-# Dashboard (web UI)
-fastapi>=0.115.0
-uvicorn[standard]>=0.30.0
-pydantic>=2.0.0
+# Dashboard (web UI) -- upper caps mirror pyproject.toml so CI installs
+# are reproducible and future major-version releases can't break the build.
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.30.0,<1.0.0
+pydantic>=2.0.0,<3.0.0

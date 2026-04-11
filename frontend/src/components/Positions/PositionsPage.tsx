@@ -16,7 +16,7 @@ export function PositionsPage() {
               <tr>
                 <th>Asset</th>
                 <th>Quantity</th>
-                <th>Entry Price</th>
+                <th>Cost Basis</th>
                 <th>Current Price</th>
                 <th>Value</th>
                 <th>Invested</th>

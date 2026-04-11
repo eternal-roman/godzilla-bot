@@ -44,23 +44,21 @@ class DashboardAuthMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Unauthorized — set Authorization: Bearer <token>"},
                 )
 
-        # Protect specific GET endpoints that expose sensitive config/state
+        # Protect specific GET endpoints that expose sensitive config/state.
+        # Normalize trailing slash so /api/config/ doesn't bypass the check.
+        normalized = request.url.path.rstrip('/')
         if (request.method == "GET"
-                and request.url.path in _PROTECTED_GET_PATHS):
+                and normalized in _PROTECTED_GET_PATHS):
             if not self._check_token(request):
                 return JSONResponse(
                     status_code=401,
                     content={"detail": "Unauthorized — set Authorization: Bearer <token>"},
                 )
 
-        # Protect WebSocket endpoint
-        if request.url.path == "/ws":
-            token_param = request.query_params.get("token", "")
-            if not hmac.compare_digest(token_param, self._token):
-                return JSONResponse(
-                    status_code=401,
-                    content={"detail": "Unauthorized — pass ?token=<token> for WebSocket"},
-                )
+        # NOTE: WebSocket protection is enforced in dashboard/app.py
+        # (``websocket_endpoint``) because BaseHTTPMiddleware does not
+        # intercept WebSocket scopes. Leaving a second check here would
+        # be dead code.
 
         return await call_next(request)
 

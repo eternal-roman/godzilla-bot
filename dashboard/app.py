@@ -132,20 +132,44 @@ def create_app(
             "mode": mode,
         })
 
-        # Start orchestrator as background task
+        # Start orchestrator as background task. Attach a done callback so
+        # a startup failure (auth error, Kraken outage, etc.) is logged
+        # loudly instead of silently leaving the dashboard running against
+        # a dead engine.
         engine_task = asyncio.create_task(orchestrator.start())
+
+        def _engine_done(task: asyncio.Task) -> None:
+            if task.cancelled():
+                return
+            exc = task.exception()
+            if exc is not None:
+                logger.error(
+                    f"[Dashboard] Trading engine task crashed: "
+                    f"{type(exc).__name__}: {exc}",
+                    exc_info=exc,
+                )
+        engine_task.add_done_callback(_engine_done)
         logger.info(f"[Dashboard] Trading engine started in {mode} mode")
 
         yield
 
         # Shutdown
         logger.info("[Dashboard] Shutting down trading engine...")
-        await orchestrator.stop()
+        try:
+            await orchestrator.stop()
+        except Exception as e:
+            logger.warning(f"[Dashboard] orchestrator.stop() error: {e}")
         engine_task.cancel()
         try:
             await engine_task
         except asyncio.CancelledError:
             pass
+        except Exception as e:
+            # Engine crashed during shutdown -- log and continue so
+            # downstream resources (exchange, database) still close.
+            logger.warning(
+                f"[Dashboard] Engine task raised during shutdown: {e}"
+            )
 
         try:
             await exchange.close()
@@ -156,11 +180,14 @@ def create_app(
         except Exception:
             pass
 
-        root_logger.removeHandler(dashboard_handler)
+        try:
+            root_logger.removeHandler(dashboard_handler)
+        except Exception:
+            pass
 
     app = FastAPI(
         title="GodzillaBot Dashboard",
-        version="0.4.3",
+        version="0.4.4",
         lifespan=lifespan,
     )
 

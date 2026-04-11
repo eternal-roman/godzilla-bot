@@ -1,4 +1,4 @@
-"""GodzillaBot v0.4.3 - AI-Enhanced Cryptocurrency Trading Bot.
+"""GodzillaBot v0.4.4 - AI-Enhanced Cryptocurrency Trading Bot.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -18,7 +18,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v0.4.3 - AI-Enhanced Cryptocurrency Trading Bot',
+        description='GodzillaBot v0.4.4 - AI-Enhanced Cryptocurrency Trading Bot',
     )
     parser.add_argument(
         '--backtest', action='store_true',
@@ -47,6 +47,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--port', type=int, default=8080,
         help='Dashboard port (default: 8080)',
+    )
+    parser.add_argument(
+        '--host', default='127.0.0.1',
+        help='Dashboard bind host (default: 127.0.0.1 -- loopback only). '
+             'Pass 0.0.0.0 to expose on the LAN (requires '
+             'GODZILLABOT_DASHBOARD_TOKEN).',
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
@@ -183,10 +189,20 @@ def main():
         try:
             import uvicorn
             from dashboard.app import create_app
+            # Safety: if operator chose 0.0.0.0 (LAN exposure), require an
+            # auth token to avoid shipping a kill-switch on an open port.
+            host = args.host
+            if host in ('0.0.0.0', '::') and not os.getenv('GODZILLABOT_DASHBOARD_TOKEN'):
+                print(
+                    "\n  ERROR: refusing to bind dashboard to "
+                    f"{host} without GODZILLABOT_DASHBOARD_TOKEN set.\n"
+                    "  Either set the env var or use --host 127.0.0.1."
+                )
+                return
             app = create_app(mode=mode)
-            print(f"\n  GodzillaBot Dashboard starting on http://localhost:{args.port}")
+            print(f"\n  GodzillaBot Dashboard starting on http://{host}:{args.port}")
             print(f"  Mode: {mode} | Press Ctrl+Break to stop\n")
-            uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="warning")
+            uvicorn.run(app, host=host, port=args.port, log_level="warning")
         except KeyboardInterrupt:
             print("\nDashboard stopped.")
         except ImportError as e:

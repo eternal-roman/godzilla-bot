@@ -122,5 +122,10 @@ jobs:
       - name: Install ruff
         run: pip install ruff
 
-      - name: Lint unused imports
+      - name: Lint unused imports (tight gate)
         run: ruff check --select F401 --exclude tests/ .
+
+      - name: Run full ruff configuration (advisory)
+        # Uses the rule set from pyproject.toml so new errors are surfaced
+        # without hard-failing the build on pre-existing warnings.
+        run: ruff check --exclude tests/ . || true

@@ -66,7 +66,7 @@ class TradeJournal:
 
         risk_safe = self._make_json_safe(risk_assessment) if risk_assessment else None
         risk_json = json.dumps(risk_safe) if risk_safe else None
-        cursor = await self._db.execute(
+        rowid = await self._db.execute_insert(
             """INSERT INTO decision_journal
                (timestamp, pair, action, confidence, reasoning,
                 indicators_json, price_at_decision, portfolio_value,
@@ -78,7 +78,7 @@ class TradeJournal:
              risk_json, strategy),
         )
         await self._db.commit()
-        return cursor.lastrowid
+        return rowid
 
     async def record_outcome(
         self,

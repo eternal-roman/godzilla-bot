@@ -25,10 +25,24 @@ _pending_tasks: set = set()
 @router.post("/backtest", response_model=BacktestStatusResponse)
 async def launch_backtest(request: Request, body: BacktestRequest):
     job_id = str(uuid.uuid4())[:8]
-    # Evict oldest jobs if at capacity
+    # Evict oldest FINISHED jobs if at capacity. Never evict a job that
+    # is still running or pending -- otherwise an in-flight task would
+    # later re-populate the dict and exceed _MAX_JOBS.
     while len(_jobs) >= _MAX_JOBS:
-        oldest = next(iter(_jobs))
-        del _jobs[oldest]
+        evicted = False
+        for key in list(_jobs.keys()):
+            if _jobs[key].get('status') in ('completed', 'failed'):
+                del _jobs[key]
+                evicted = True
+                break
+        if not evicted:
+            # All jobs are in-flight; don't evict anything, just reject
+            # the new one with a busy status.
+            return BacktestStatusResponse(
+                job_id=job_id,
+                status='failed',
+                error='Backtest queue full; try again shortly.',
+            )
     _jobs[job_id] = {"status": "pending", "result": None, "error": None}
 
     settings = request.app.state.settings
@@ -55,21 +69,41 @@ async def get_backtest_status(job_id: str):
     )
 
 
+def _safe_number(value) -> float:
+    """Coerce a numeric value to a JSON-safe float.
+
+    Python ``float('inf')`` / ``float('nan')`` serialise to the literal
+    tokens ``Infinity`` / ``NaN`` in ``json.dumps`` which is invalid JSON
+    and breaks the frontend ``JSON.parse``. Cap at 999.99 / 0.0.
+    """
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if f != f:  # NaN
+        return 0.0
+    if f == float('inf'):
+        return 999.99
+    if f == float('-inf'):
+        return -999.99
+    return f
+
+
 def _serialize_backtest_result(result) -> dict:
     """Convert a BacktestResult into a JSON-safe dict with all metrics."""
     return {
         "summary": result.summary(),
-        "initial_capital": result.initial_capital,
-        "final_capital": result.final_capital,
-        "total_return_pct": result.total_pnl_pct,
+        "initial_capital": _safe_number(result.initial_capital),
+        "final_capital": _safe_number(result.final_capital),
+        "total_return_pct": _safe_number(result.total_pnl_pct),
         "total_trades": result.total_trades,
         "win_count": result.winning_trades,
         "loss_count": result.losing_trades,
-        "win_rate": result.win_rate,
-        "profit_factor": result.profit_factor,
-        "max_drawdown_pct": result.max_drawdown_pct,
-        "sharpe_ratio": result.sharpe_ratio,
-        "equity_curve": result.equity_curve,
+        "win_rate": _safe_number(result.win_rate),
+        "profit_factor": _safe_number(result.profit_factor),
+        "max_drawdown_pct": _safe_number(result.max_drawdown_pct),
+        "sharpe_ratio": _safe_number(result.sharpe_ratio),
+        "equity_curve": [_safe_number(x) for x in (result.equity_curve or [])],
         "strategy_distribution": result.strategy_distribution,
     }
 
@@ -94,7 +128,11 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
             )
 
             if not ohlcv_data:
-                _jobs[job_id] = {"status": "failed", "error": "No OHLCV data returned"}
+                _jobs[job_id] = {
+                    "status": "failed",
+                    "result": None,
+                    "error": "No OHLCV data returned",
+                }
                 return
 
             backtester = Backtester(
@@ -116,10 +154,14 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
 
                 train = wf_result["train_result"]
                 test = wf_result["test_result"]
-                overfitting = (
-                    test.sharpe_ratio < train.sharpe_ratio * 0.5
-                    if train.sharpe_ratio > 0 else False
-                )
+                # Overfit heuristic:
+                #  - If train Sharpe is positive, flag when test < 50% of train.
+                #  - If train Sharpe is non-positive, still flag if test is
+                #    materially worse (can't meaningfully use the 0.5 ratio).
+                if train.sharpe_ratio > 0:
+                    overfitting = test.sharpe_ratio < train.sharpe_ratio * 0.5
+                else:
+                    overfitting = test.sharpe_ratio < train.sharpe_ratio
                 _jobs[job_id] = {
                     "status": "completed",
                     "result": {

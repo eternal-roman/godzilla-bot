@@ -38,9 +38,7 @@ interface DashboardState {
   setBotStatusFields: (p: Partial<Pick<DashboardState,
     'krakenMarketWsConnected' | 'tradingHalted' | 'botStatus' | 'cycleCount' | 'mode'>>) => void;
   handleWsMessage: (msg: WsMessage) => void;
-  setPortfolio: (p: PortfolioSummary) => void;
   setPerformance: (p: PerformanceMetrics) => void;
-  addLog: (log: LogEntry) => void;
 }
 
 const MAX_LOGS = 500;
@@ -134,11 +132,5 @@ export const useDashboardStore = create<DashboardState>((set) => ({
     }
   },
 
-  setPortfolio: (p) => set({ portfolio: p }),
   setPerformance: (p) => set({ performance: p }),
-  addLog: (log) =>
-    set((state) => {
-      const logs = [...state.logs, log];
-      return { logs: logs.length > MAX_LOGS ? logs.slice(-MAX_LOGS) : logs };
-    }),
 }));

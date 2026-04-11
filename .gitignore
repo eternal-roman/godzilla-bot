@@ -52,6 +52,13 @@ dmypy.json
 data/*
 !data/.gitkeep
 
+# SQLite database files (may contain trade history / credentials paths)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
 # Logs
 *.log
 

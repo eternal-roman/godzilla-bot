@@ -16,7 +16,9 @@ export default defineConfig([
       reactRefresh.configs.vite,
     ],
     languageOptions: {
-      ecmaVersion: 2020,
+      // Matches tsconfig.app.json ``target: "es2023"``; keeping this at
+      // 2020 would false-positive on valid ES2022+ syntax.
+      ecmaVersion: 2023,
       globals: globals.browser,
     },
   },
