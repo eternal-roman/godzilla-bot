@@ -44,6 +44,7 @@ class GridLevel:
     profit_usd: float = 0.0
     paired_buy_price: Optional[float] = None
     is_counter: bool = False  # True if spawned by a fill (not initial grid)
+    actual_fill_price: Optional[float] = None  # Average execution price when filled
 
 
 @dataclass
@@ -79,7 +80,6 @@ class GridStrategy:
     ):
         self._exchange = exchange
         self._db = db
-        self._cash_reserve_pct = cash_reserve_pct
         self._min_levels = min_levels
         self._max_levels = max_levels
         self._spacing_atr_mult = spacing_atr_multiplier
@@ -150,6 +150,110 @@ class GridStrategy:
             "ON grid_orders(pair, status)"
         )
         await self._db.commit()
+
+    async def load_active_grids(self, pair: str) -> Optional[GridState]:
+        """Reconstruct an active grid from persisted rows after a restart.
+
+        Reads all OPEN/FILLED rows for the pair, rebuilds GridLevel objects
+        (preserving paired_buy_price), restores total_profit_usd from closed
+        levels, and stores the reconstructed state in self._active_grids.
+
+        Returns the reconstructed GridState, or None if no rows are found.
+        Note: upper_bound, lower_bound, grid_spacing and creation_atr are
+        not persisted; callers should recalibrate before further use.
+        """
+        try:
+            rows = await self._db.fetchall(
+                """SELECT pair, grid_level, side, price, quantity,
+                          exchange_order_id, status, filled_at,
+                          profit_usd, paired_buy_price
+                     FROM grid_orders
+                    WHERE pair = ? AND status IN ('OPEN', 'FILLED')
+                 ORDER BY grid_level ASC""",
+                (pair,),
+            )
+        except Exception as e:
+            logger.warning(
+                f"{Colors.WARNING}[Grid]{Colors.RESET} "
+                f"load_active_grids query failed for {pair}: {e}"
+            )
+            return None
+
+        if not rows:
+            return None
+
+        levels: List[GridLevel] = []
+        total_profit = 0.0
+        fills = 0
+        prices: List[float] = []
+        qtys: List[float] = []
+
+        for row in rows:
+            paired = row.get('paired_buy_price')
+            filled_at_val = row.get('filled_at')
+            filled_dt: Optional[datetime] = None
+            if filled_at_val:
+                try:
+                    filled_dt = datetime.fromisoformat(str(filled_at_val))
+                except (ValueError, TypeError):
+                    filled_dt = None
+            profit = float(row.get('profit_usd') or 0.0)
+            status = row.get('status') or 'OPEN'
+            price = float(row.get('price') or 0.0)
+            qty = float(row.get('quantity') or 0.0)
+
+            level = GridLevel(
+                level_index=int(row.get('grid_level') or 0),
+                price=price,
+                side=row.get('side') or 'buy',
+                quantity=qty,
+                order_id=row.get('exchange_order_id'),
+                status=status,
+                filled_at=filled_dt,
+                profit_usd=profit,
+                paired_buy_price=(float(paired) if paired is not None else None),
+                is_counter=(paired is not None and (row.get('side') == 'sell')),
+            )
+            levels.append(level)
+            if status == 'FILLED':
+                total_profit += profit
+                fills += 1
+            prices.append(price)
+            qtys.append(qty)
+
+        upper_bound = max(prices) if prices else 0.0
+        lower_bound = min(prices) if prices else 0.0
+        avg_qty = (sum(qtys) / len(qtys)) if qtys else 0.0
+        sorted_prices = sorted(set(prices))
+        if len(sorted_prices) >= 2:
+            gaps = [
+                sorted_prices[i + 1] - sorted_prices[i]
+                for i in range(len(sorted_prices) - 1)
+            ]
+            grid_spacing = sum(gaps) / len(gaps) if gaps else 0.0
+        else:
+            grid_spacing = 0.0
+
+        grid = GridState(
+            pair=pair,
+            upper_bound=upper_bound,
+            lower_bound=lower_bound,
+            grid_spacing=grid_spacing,
+            num_levels=len(levels),
+            qty_per_level=avg_qty,
+            capital_allocated=sum(p * q for p, q in zip(prices, qtys)),
+            creation_atr=0.0,
+            levels=levels,
+            total_profit_usd=total_profit,
+            fills_count=fills,
+        )
+        self._active_grids[pair] = grid
+        logger.info(
+            f"{Colors.SUCCESS}[Grid]{Colors.RESET} "
+            f"Restored grid for {pair}: {len(levels)} levels "
+            f"({fills} filled), total profit ${total_profit:+,.2f}"
+        )
+        return grid
 
     def calculate_grid(
         self,
@@ -422,6 +526,7 @@ class GridStrategy:
 
                     fill_price = order_status.get('average') or level.price
                     fill_qty = order_status.get('filled') or level.quantity
+                    level.actual_fill_price = float(fill_price)
 
                     # Calculate profit for sell fills only when this sell
                     # was actually paired with a real prior buy fill.
@@ -484,13 +589,15 @@ class GridStrategy:
         order is appended as a *new* GridLevel so the original fill record
         remains auditable.
         """
-        fill_price = filled_level.price  # actual fill price of the source order
+        # Use the actual average execution price recorded in check_fills
+        # so paired_buy_price reflects reality, not the limit level price.
+        fill_price = filled_level.actual_fill_price or filled_level.price
         if filled_level.side == 'buy':
-            counter_price = filled_level.price + grid.grid_spacing
+            counter_price = fill_price + grid.grid_spacing
             counter_side = 'sell'
             paired_buy = fill_price
         else:
-            counter_price = filled_level.price - grid.grid_spacing
+            counter_price = fill_price - grid.grid_spacing
             counter_side = 'buy'
             paired_buy = None
 
