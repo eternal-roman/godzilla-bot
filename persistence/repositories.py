@@ -3,7 +3,7 @@
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
-from constants import USD_EQUIVALENTS
+from constants import USD_EQUIVALENTS, USD_STABLECOINS
 from core.value_objects import TradingPair, Price, Quantity, TradeId, Money
 from core.entities import Trade, Position, MarketData
 from core.enums import TradeSide, TradeStatus, OrderType
@@ -63,6 +63,8 @@ class TradeRepository:
         """
         if quotes is None:
             quotes = list(USD_EQUIVALENTS)
+        if not quotes:
+            return []
         placeholders = ','.join('?' * len(quotes))
         rows = await self._db.fetchall(
             f"SELECT * FROM trades WHERE pair_base = ? AND pair_quote IN ({placeholders}) "
@@ -94,6 +96,10 @@ class TradeRepository:
         This method returns those implicit trades so FIFO cost basis
         for the quote currency (e.g. USDC) accounts for spending.
         """
+        if quote_asset not in USD_STABLECOINS:
+            raise ValueError(
+                f"get_implicit_quote_trades called with non-stablecoin {quote_asset}"
+            )
         rows = await self._db.fetchall(
             "SELECT * FROM trades WHERE pair_quote = ? "
             "AND status = 'EXECUTED' ORDER BY created_at ASC",
@@ -131,10 +137,10 @@ class TradeRepository:
             status=TradeStatus(row['status']),
             created_at=datetime.fromisoformat(row['created_at']) if isinstance(row['created_at'], str) else row['created_at'],
             executed_at=datetime.fromisoformat(row['executed_at']) if row['executed_at'] and isinstance(row['executed_at'], str) else row['executed_at'],
-            executed_price=Price(row['executed_price']) if row['executed_price'] else None,
-            stop_loss=Price(row['stop_loss']) if row['stop_loss'] else None,
-            take_profit=Price(row['take_profit']) if row['take_profit'] else None,
-            cancel_reason=row['cancel_reason'],
+            executed_price=Price(row['executed_price']) if row['executed_price'] is not None else None,
+            stop_loss=Price(row['stop_loss']) if row['stop_loss'] is not None else None,
+            take_profit=Price(row['take_profit']) if row['take_profit'] is not None else None,
+            cancel_reason=row['cancel_reason'] if row['cancel_reason'] is not None else None,
             fee_cost=float(row['fee_cost']) if row['fee_cost'] is not None else 0.0,
         )
 
@@ -195,7 +201,7 @@ class PositionRepository:
         rows = await self._db.fetchall(
             "SELECT asset, quote_currency FROM positions WHERE is_closed = 0",
         )
-        updated = 0
+        pending: List[tuple] = []
         for row in rows:
             asset = row['asset']
             t = await self._db.fetchone(
@@ -209,14 +215,16 @@ class PositionRepository:
             q = t['pair_quote']
             if q == row['quote_currency']:
                 continue
-            await self._db.execute(
-                "UPDATE positions SET quote_currency = ? WHERE asset = ? AND is_closed = 0",
-                (q, asset),
-            )
-            updated += 1
-        if updated:
-            await self._db.commit()
-        return updated
+            pending.append((q, asset))
+        if not pending:
+            return 0
+        async with self._db.write_transaction():
+            for q, asset in pending:
+                await self._db.execute(
+                    "UPDATE positions SET quote_currency = ? WHERE asset = ? AND is_closed = 0",
+                    (q, asset),
+                )
+        return len(pending)
 
     async def update(self, position: Position) -> None:
         await self.save(position)
@@ -243,12 +251,12 @@ class PositionRepository:
         stop_loss = None
         take_profit = None
         try:
-            if row['stop_loss']:
+            if row['stop_loss'] is not None:
                 stop_loss = Price(row['stop_loss'])
         except (IndexError, KeyError):
             pass
         try:
-            if row['take_profit']:
+            if row['take_profit'] is not None:
                 take_profit = Price(row['take_profit'])
         except (IndexError, KeyError):
             pass
@@ -265,8 +273,8 @@ class PositionRepository:
             quantity=Quantity(row['quantity']),
             entry_price=Price(row['entry_price']),
             is_closed=bool(row['is_closed']),
-            exit_price=Price(row['exit_price']) if row['exit_price'] else None,
-            realized_pnl=Money(row['realized_pnl'], quote_currency) if row['realized_pnl'] else None,
+            exit_price=Price(row['exit_price']) if row['exit_price'] is not None else None,
+            realized_pnl=Money(row['realized_pnl'], quote_currency) if row['realized_pnl'] is not None else None,
             stop_loss=stop_loss,
             take_profit=take_profit,
             created_at=created,

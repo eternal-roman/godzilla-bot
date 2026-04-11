@@ -3,6 +3,7 @@
 import aiosqlite
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -221,6 +222,10 @@ class Database:
                 await self._connection.commit()
         except Exception as e:
             logger.error(f"Migration error (positions): {e}")
+            try:
+                await self._connection.rollback()
+            except Exception:
+                pass
 
         try:
             info = await self.fetchall("PRAGMA table_info(trades)")
@@ -231,6 +236,10 @@ class Database:
                 await self._connection.commit()
         except Exception as e:
             logger.error(f"Migration error (trades): {e}")
+            try:
+                await self._connection.rollback()
+            except Exception:
+                pass
 
         # decision_journal: risk_assessment_json added in later schema
         try:
@@ -244,6 +253,10 @@ class Database:
                 await self._connection.commit()
         except Exception as e:
             logger.error(f"Migration error (decision_journal): {e}")
+            try:
+                await self._connection.rollback()
+            except Exception:
+                pass
 
         # decision_journal: strategy column for per-strategy Kelly sizing
         try:
@@ -258,6 +271,10 @@ class Database:
                 logger.info("[DB] Migrated decision_journal: added strategy column")
         except Exception as e:
             logger.error(f"Migration error (decision_journal strategy): {e}")
+            try:
+                await self._connection.rollback()
+            except Exception:
+                pass
 
         # grid_orders: paired_buy_price tracks the entry price for
         # counter-sell profit calculation; lost on restart without this.
@@ -273,6 +290,10 @@ class Database:
                     logger.info("[DB] Migrated grid_orders: added paired_buy_price")
         except Exception as e:
             logger.error(f"Migration error (grid_orders): {e}")
+            try:
+                await self._connection.rollback()
+            except Exception:
+                pass
 
     async def validate_on_startup(self) -> None:
         """Run data consistency checks on startup.
@@ -280,18 +301,23 @@ class Database:
         Closes orphaned journal entries, cleans stale data, and logs
         any inconsistencies for manual review.
         """
+        now_utc = datetime.now(timezone.utc)
+
         # 1. Close orphaned OPEN journal entries older than 48 hours.
         #    These are decisions where the outcome was never recorded
         #    (e.g., crash between trade execution and outcome linkage).
         try:
-            cursor = await self._connection.execute(
+            cutoff_48h = (now_utc - timedelta(hours=48)).isoformat()
+            async with self._connection.execute(
                 "UPDATE decision_journal SET outcome = 'SKIPPED' "
                 "WHERE outcome = 'OPEN' "
-                "AND timestamp < datetime('now', '-48 hours')"
-            )
-            if cursor.rowcount > 0:
+                "AND timestamp < ?",
+                (cutoff_48h,),
+            ) as cursor:
+                rowcount = cursor.rowcount
+            if rowcount > 0:
                 logger.warning(
-                    f"[DB] Closed {cursor.rowcount} orphaned journal entries "
+                    f"[DB] Closed {rowcount} orphaned journal entries "
                     f"(OPEN > 48h, marked SKIPPED)"
                 )
         except Exception as e:
@@ -299,23 +325,27 @@ class Database:
 
         # 2. Purge old market_data ticks (keep last 7 days).
         try:
-            cursor = await self._connection.execute(
-                "DELETE FROM market_data "
-                "WHERE timestamp < datetime('now', '-7 days')"
-            )
-            if cursor.rowcount > 0:
-                logger.info(f"[DB] Purged {cursor.rowcount} old market_data rows")
+            cutoff_7d = (now_utc - timedelta(days=7)).isoformat()
+            async with self._connection.execute(
+                "DELETE FROM market_data WHERE timestamp < ?",
+                (cutoff_7d,),
+            ) as cursor:
+                rowcount = cursor.rowcount
+            if rowcount > 0:
+                logger.info(f"[DB] Purged {rowcount} old market_data rows")
         except Exception as e:
             logger.error(f"[DB] Market data cleanup failed: {e}")
 
         # 3. Purge old OHLCV data (keep last 90 days).
         try:
-            cursor = await self._connection.execute(
-                "DELETE FROM ohlcv_data "
-                "WHERE timestamp < datetime('now', '-90 days')"
-            )
-            if cursor.rowcount > 0:
-                logger.info(f"[DB] Purged {cursor.rowcount} old OHLCV rows")
+            cutoff_90d = (now_utc - timedelta(days=90)).isoformat()
+            async with self._connection.execute(
+                "DELETE FROM ohlcv_data WHERE timestamp < ?",
+                (cutoff_90d,),
+            ) as cursor:
+                rowcount = cursor.rowcount
+            if rowcount > 0:
+                logger.info(f"[DB] Purged {rowcount} old OHLCV rows")
         except Exception as e:
             logger.error(f"[DB] OHLCV cleanup failed: {e}")
 
@@ -339,17 +369,23 @@ class Database:
         return self._connection
 
     async def execute(self, query: str, parameters: tuple = ()) -> aiosqlite.Cursor:
+        """Execute a statement.
+
+        Returns a live cursor so callers can read ``lastrowid``/``rowcount``.
+        Callers should not hold the cursor long; use :meth:`fetchone`/
+        :meth:`fetchall` for reads (they close the cursor automatically).
+        """
         return await self.connection.execute(query, parameters)
 
     async def fetchone(self, query: str, parameters: tuple = ()):
-        cursor = await self.execute(query, parameters)
-        row = await cursor.fetchone()
-        return dict(row) if row else None
+        async with self.connection.execute(query, parameters) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
 
     async def fetchall(self, query: str, parameters: tuple = ()) -> list:
-        cursor = await self.execute(query, parameters)
-        rows = await cursor.fetchall()
-        return [dict(r) for r in rows]
+        async with self.connection.execute(query, parameters) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
 
     async def commit(self) -> None:
         await self.connection.commit()
@@ -357,12 +393,16 @@ class Database:
     @asynccontextmanager
     async def write_transaction(self):
         """Serialize trade + position writes with rollback on failure."""
-        await self.execute("BEGIN IMMEDIATE")
+        async with self.connection.execute("BEGIN IMMEDIATE") as cursor:
+            pass
         try:
             yield self
-            await self.commit()
+            await self.connection.commit()
         except BaseException:
-            await self.connection.rollback()
+            try:
+                await self.connection.rollback()
+            except Exception:
+                pass
             raise
 
     async def close(self) -> None:
