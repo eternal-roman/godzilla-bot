@@ -1,4 +1,4 @@
-"""GodzillaBot v0.4.2 - AI-Enhanced Cryptocurrency Trading Bot.
+"""GodzillaBot v0.4.3 - AI-Enhanced Cryptocurrency Trading Bot.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -18,7 +18,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v0.4.2 - AI-Enhanced Cryptocurrency Trading Bot',
+        description='GodzillaBot v0.4.3 - AI-Enhanced Cryptocurrency Trading Bot',
     )
     parser.add_argument(
         '--backtest', action='store_true',
@@ -72,15 +72,19 @@ async def run_backtest(args: argparse.Namespace) -> None:
     from dotenv import load_dotenv
     load_dotenv()
 
-    from logging_setup import setup_logging
-    setup_logging()
-
     from config import load_settings
     from exchange.kraken_adapter import KrakenExchangeAdapter
     from services.backtester import Backtester
     from services.risk_manager import RiskManager
 
     settings = load_settings()
+
+    from logging_setup import setup_logging
+    setup_logging(
+        level=settings.logging.level,
+        log_file=settings.logging.log_file if settings.logging.file_enabled else None,
+        console_enabled=settings.logging.console_enabled,
+    )
 
     api_key = os.getenv('KRAKEN_API_KEY', '')
     api_secret = os.getenv('KRAKEN_SECRET_KEY', '')
@@ -159,6 +163,12 @@ def main():
 
     args = _parse_args()
 
+    # Flag validation: warn on ignored flags
+    if args.pair != 'BTC/USD' and not args.backtest:
+        print("  WARNING: --pair is only used with --backtest; ignoring.")
+    if args.port != 8080 and not args.dashboard:
+        print("  WARNING: --port is only used with --dashboard; ignoring.")
+
     if args.backtest:
         # Backtest mode -- separate execution path, no live trading
         try:
@@ -201,7 +211,7 @@ def main():
     if sys.platform == 'win32':
         def handler(signum, frame):
             print("\nShutdown signal received...")
-            sys.exit(0)
+            raise KeyboardInterrupt()
         signal.signal(signal.SIGBREAK, handler)
         print("  Press Ctrl+Break to stop the bot.\n")
 

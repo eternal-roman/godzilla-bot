@@ -244,17 +244,23 @@ def load_settings(config_path: str = "config.json") -> Settings:
                 'half_spread_pct', settings.backtest_half_spread_pct))
 
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
-            logger.error(f"Error parsing config file {config_path}: {e} — using defaults for unparsed fields")
+            logger.error(
+                f"Error parsing config file {config_path}: {e} — settings may be partially populated, using defaults for unparsed fields",
+                exc_info=True,
+            )
         except Exception as e:
-            logger.error(f"Unexpected error loading config file {config_path}: {e}", exc_info=True)
+            logger.error(
+                f"Unexpected error loading config file {config_path}: {e} — settings may be partially populated, using defaults for unparsed fields",
+                exc_info=True,
+            )
 
     # -- Validate loaded settings --
     # Track which values were clamped so callers can surface warnings
     clamped: list[dict] = []
 
-    def _clamp(val, lo, hi, name):
+    def _clamp(val, lo, hi, name, default=None):
         if val is None:
-            return lo
+            return default if default is not None else lo
         if val < lo or val > hi:
             clamped.append({
                 'field': name,
@@ -266,12 +272,12 @@ def load_settings(config_path: str = "config.json") -> Settings:
             return max(lo, min(hi, val))
         return val
 
-    settings.risk.max_position_pct = _clamp(settings.risk.max_position_pct, 0.01, 1.0, 'max_position_pct')
-    settings.risk.risk_per_trade_pct = _clamp(settings.risk.risk_per_trade_pct, 0.001, 0.10, 'risk_per_trade_pct')
-    settings.risk.max_daily_loss_pct = _clamp(settings.risk.max_daily_loss_pct, 0.01, 0.50, 'max_daily_loss_pct')
-    settings.risk.min_cash_reserve_pct = _clamp(settings.risk.min_cash_reserve_pct, 0.0, 0.95, 'min_cash_reserve_pct')
-    settings.risk.max_total_invested_pct = _clamp(settings.risk.max_total_invested_pct, 0.05, 1.0, 'max_total_invested_pct')
-    settings.risk.max_open_positions = max(1, settings.risk.max_open_positions)
+    settings.risk.max_position_pct = _clamp(settings.risk.max_position_pct, 0.01, 1.0, 'max_position_pct', default=settings.risk.max_position_pct)
+    settings.risk.risk_per_trade_pct = _clamp(settings.risk.risk_per_trade_pct, 0.001, 0.10, 'risk_per_trade_pct', default=settings.risk.risk_per_trade_pct)
+    settings.risk.max_daily_loss_pct = _clamp(settings.risk.max_daily_loss_pct, 0.01, 0.50, 'max_daily_loss_pct', default=settings.risk.max_daily_loss_pct)
+    settings.risk.min_cash_reserve_pct = _clamp(settings.risk.min_cash_reserve_pct, 0.0, 0.95, 'min_cash_reserve_pct', default=settings.risk.min_cash_reserve_pct)
+    settings.risk.max_total_invested_pct = _clamp(settings.risk.max_total_invested_pct, 0.05, 1.0, 'max_total_invested_pct', default=settings.risk.max_total_invested_pct)
+    settings.risk.max_open_positions = _clamp(settings.risk.max_open_positions, 1, 100, 'max_open_positions', default=settings.risk.max_open_positions)
     settings.risk.stop_loss_atr_multiplier = _clamp(settings.risk.stop_loss_atr_multiplier, 0.5, 10.0, 'stop_loss_atr_multiplier')
     settings.trading.confidence_threshold = _clamp(settings.trading.confidence_threshold, 0.0, 1.0, 'confidence_threshold')
     settings.trading.grid_min_confidence = _clamp(
