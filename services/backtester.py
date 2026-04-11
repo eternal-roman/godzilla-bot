@@ -108,6 +108,11 @@ class Backtester:
     # Minimum bars needed for EMA200 + safety margin
     MIN_LOOKBACK = 210
 
+    # Assumed confidence for MR signals passing the deterministic RSI/BB
+    # oversold gates. MR is rule-based (no AI call in the backtester), so
+    # we inject a fixed value here to feed the risk manager's confidence gate.
+    MR_DEFAULT_CONFIDENCE = 0.72
+
     def __init__(
         self,
         strategy_engine: Optional[StrategyEngine] = None,
@@ -257,7 +262,8 @@ class Backtester:
                     exit_fee = float(calculate_fees(exit_value, exit_type='taker').exit_fee_usd)
                     pnl_usd = (exec_exit - position['entry_price']) * position['qty'] - exit_fee
                     entry_cost = position['entry_price'] * position['qty']
-                    pnl_pct = pnl_usd / entry_cost * 100 if entry_cost > 0 else 0
+                    entry_cost_with_fee = entry_cost + position.get('entry_fee', 0.0)
+                    pnl_pct = pnl_usd / entry_cost_with_fee * 100 if entry_cost_with_fee > 0 else 0
                     capital += pnl_usd
 
                     trade = BacktestTrade(
@@ -298,10 +304,10 @@ class Backtester:
                         risk_budget = capital * risk_per_trade_pct
                         qty = risk_budget / sl_distance if sl_distance > 0 else 0
 
-                        # Cap position size to max 20% of capital.
+                        # Cap position size to the configured max position pct.
                         # The 0.999 factor avoids float-precision edge cases
                         # where qty * price overshoots the cap by a tiny epsilon.
-                        max_pos_value = capital * 0.20
+                        max_pos_value = capital * self._risk_config.max_position_pct
                         if qty > 0 and qty * entry_fill > max_pos_value:
                             qty = (max_pos_value / entry_fill) * 0.999
 
@@ -326,7 +332,7 @@ class Backtester:
                                 if qty * entry_fill > max_pos_value:
                                     qty = (max_pos_value / entry_fill) * 0.999
 
-                        if qty > 0 and qty * entry_fill <= capital * 0.20:
+                        if qty > 0 and qty * entry_fill <= max_pos_value:
                             entry_value = Decimal(str(entry_fill)) * Decimal(str(qty))
                             entry_fee = float(calculate_fees(entry_value, entry_type='maker').entry_fee_usd)
                             capital -= entry_fee
@@ -359,13 +365,13 @@ class Backtester:
                         risk_budget = capital * risk_per_trade_pct * 0.5  # half size
                         qty = risk_budget / sl_distance if sl_distance > 0 else 0
 
-                        # Cap position size to max 10% of capital.
-                        # The 0.999 factor avoids float-precision edge cases.
-                        max_mr_value = capital * 0.10
+                        # Cap position size to half the configured max position pct
+                        # (MR is a half-size strategy). The 0.999 factor avoids
+                        # float-precision edge cases.
+                        max_mr_value = capital * (self._risk_config.max_position_pct * 0.5)
                         if qty > 0 and qty * entry_fill > max_mr_value:
                             qty = (max_mr_value / entry_fill) * 0.999
 
-                        mr_conf = 0.72
                         risk_res = self._assess_buy_with_risk(
                             pair=pair,
                             current_bar=current_bar,
@@ -373,7 +379,7 @@ class Backtester:
                             atr_val=atr_val,
                             sl_distance=sl_distance,
                             tp_price=tp_price,
-                            confidence=mr_conf,
+                            confidence=self.MR_DEFAULT_CONFIDENCE,
                             capital=capital,
                         )
                         if risk_res is not None:
@@ -387,7 +393,7 @@ class Backtester:
                                 if qty * entry_fill > max_mr_value:
                                     qty = (max_mr_value / entry_fill) * 0.999
 
-                        if qty > 0 and qty * entry_fill <= capital * 0.10:
+                        if qty > 0 and qty * entry_fill <= max_mr_value:
                             entry_value = Decimal(str(entry_fill)) * Decimal(str(qty))
                             entry_fee = float(calculate_fees(entry_value, entry_type='maker').entry_fee_usd)
                             capital -= entry_fee
@@ -405,6 +411,14 @@ class Backtester:
                 elif strategy == 'grid_trading':
                     # Grid simulation: buy-low/sell-high within ATR-spaced levels.
                     # Only counts upward grid fills (buy filled below, sell above).
+                    #
+                    # NOTE: This simulation is a coarse approximation. It prices
+                    # both legs off the CURRENT close (not prior close) to avoid
+                    # a look-ahead bias where the buy would have been "filled"
+                    # at a bar that wasn't yet observable at decision time.
+                    # This reduces realism vs. a true grid (which would fill
+                    # intra-bar as price moves through levels) but is truthful
+                    # about when fills could have actually occurred.
                     donchian = indicators.get('donchian_20')
                     if donchian and atr_val > 0 and len(window) >= 2:
                         spacing = atr_val * stop_loss_atr_mult * 0.5
@@ -413,15 +427,16 @@ class Backtester:
 
                         # Only profit on upward moves (grid buys dips, sells rallies)
                         if price_move >= spacing:
-                            grid_entry = self._friction_buy_price(prev_close)
-                            grid_exit = self._friction_sell_price(current_price)
+                            grid_entry = self._friction_buy_price(current_price)
+                            grid_exit = self._friction_sell_price(current_price + spacing)
                             grid_profit_per_unit = grid_exit - grid_entry
 
                             risk_budget = capital * risk_per_trade_pct
                             grid_qty = risk_budget / grid_entry if grid_entry > 0 else 0
 
-                            # Cap grid position size to 5% of capital
-                            max_grid_value = capital * 0.05
+                            # Cap grid position size using the configured max
+                            # position pct, scaled down for grid (quarter size).
+                            max_grid_value = capital * (self._risk_config.max_position_pct * 0.25)
                             if grid_qty > 0 and grid_qty * grid_entry > max_grid_value:
                                 grid_qty = (max_grid_value / grid_entry) * 0.999
 
@@ -438,6 +453,7 @@ class Backtester:
                                 if net_pnl > 0:
                                     pre_trade_capital = capital
                                     capital += net_pnl
+                                    entry_cost_with_fee = float(grid_entry_value) + entry_fee
                                     trade = BacktestTrade(
                                         entry_bar=i,
                                         exit_bar=i,
@@ -447,7 +463,7 @@ class Backtester:
                                         quantity=grid_qty,
                                         strategy='grid_trading',
                                         pnl_usd=net_pnl,
-                                        pnl_pct=(net_pnl / pre_trade_capital) * 100 if pre_trade_capital > 0 else 0,
+                                        pnl_pct=(net_pnl / entry_cost_with_fee) * 100 if entry_cost_with_fee > 0 else 0,
                                         reason='GRID_FILL',
                                     )
                                     trades.append(trade)
@@ -455,10 +471,13 @@ class Backtester:
 
                 # cash_preservation: do nothing
 
-            # Track equity
+            # Track equity (mark-to-market at realistic exit price, net of fees)
             pos_value = 0
             if position is not None:
-                pos_value = (current_price - position['entry_price']) * position['qty']
+                mtm_exit_price = self._friction_sell_price(current_price)
+                mtm_exit_value = Decimal(str(mtm_exit_price)) * Decimal(str(position['qty']))
+                mtm_exit_fee = float(calculate_fees(mtm_exit_value, exit_type='taker').exit_fee_usd)
+                pos_value = (mtm_exit_price - position['entry_price']) * position['qty'] - mtm_exit_fee
             equity_curve.append(capital + pos_value)
             peak_capital = max(peak_capital, capital + pos_value)
 
@@ -470,7 +489,8 @@ class Backtester:
             end_exit_fee = float(calculate_fees(end_exit_value, exit_type='taker').exit_fee_usd)
             pnl_usd = (last_price - position['entry_price']) * position['qty'] - end_exit_fee
             entry_cost = position['entry_price'] * position['qty']
-            pnl_pct = pnl_usd / entry_cost * 100 if entry_cost > 0 else 0
+            entry_cost_with_fee = entry_cost + position.get('entry_fee', 0.0)
+            pnl_pct = pnl_usd / entry_cost_with_fee * 100 if entry_cost_with_fee > 0 else 0
             capital += pnl_usd
             trades.append(BacktestTrade(
                 entry_bar=position['bar'],
@@ -765,8 +785,18 @@ class Backtester:
             test_data, pair, **best_params,
         )
 
-        # Check for overfitting
-        if test_result.sharpe_ratio < train_result.sharpe_ratio * 0.5:
+        # Check for overfitting. The 0.5x ratio only makes sense when train
+        # Sharpe is positive; for a negative train Sharpe, multiplying by 0.5
+        # inverts the comparison. Fall back to a simple "test worse than train"
+        # check when train is non-positive.
+        overfit = False
+        if train_result.sharpe_ratio > 0:
+            if test_result.sharpe_ratio < train_result.sharpe_ratio * 0.5:
+                overfit = True
+        else:
+            if test_result.sharpe_ratio < train_result.sharpe_ratio:
+                overfit = True
+        if overfit:
             logger.warning(
                 f"{Colors.WARNING}[Backtest]{Colors.RESET} "
                 f"Possible overfitting: train Sharpe={train_result.sharpe_ratio:.2f} "
