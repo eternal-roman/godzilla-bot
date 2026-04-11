@@ -62,8 +62,9 @@ class MarketContext:
     session_context: Optional[SessionContext] = None
     # Sentiment data (Fear & Greed Index)
     sentiment_data: Optional[Dict[str, Any]] = None
-    # Order book imbalance (from WebSocket L2 data, >1 = buy pressure)
-    order_book_imbalance: float = 1.0
+    # Order book imbalance (from WebSocket L2 data, >1 = buy pressure).
+    # Default None means "no data available" (avoids ambiguous 1.0 sentinel).
+    order_book_imbalance: Optional[float] = None
 
 
 class AIDecisionEngine:
@@ -316,10 +317,27 @@ FOREX SESSION AWARENESS (time-based edge):
                 f"momentum={ts.details.get('momentum_score', 0):.0f})"
             )
         if 'donchian_20' in indicators:
-            dc = indicators['donchian_20']
+            donchian_20 = indicators['donchian_20']
+            # Defensive access: compute_donchian currently returns a dict,
+            # but other indicators use IndicatorResult. Handle both so future
+            # refactors to wrap in IndicatorResult will not break this path.
+            if hasattr(donchian_20, 'details'):
+                dc = donchian_20.details
+            else:
+                dc = donchian_20 or {}
             ind_lines.append(
-                f"  Donchian(20): Upper={dc['upper']:.4f} "
-                f"Middle={dc['middle']:.4f} Lower={dc['lower']:.4f}"
+                f"  Donchian(20): Upper={dc.get('upper', 0):.4f} "
+                f"Middle={dc.get('middle', 0):.4f} Lower={dc.get('lower', 0):.4f}"
+            )
+        if 'donchian_55' in indicators:
+            donchian_55 = indicators['donchian_55']
+            if hasattr(donchian_55, 'details'):
+                dc55 = donchian_55.details
+            else:
+                dc55 = donchian_55 or {}
+            ind_lines.append(
+                f"  Donchian(55): Upper={dc55.get('upper', 0):.4f} "
+                f"Middle={dc55.get('middle', 0):.4f} Lower={dc55.get('lower', 0):.4f}"
             )
 
         indicator_text = "\n".join(ind_lines) if ind_lines else "  No indicators available"
@@ -410,7 +428,7 @@ FOREX SESSION AWARENESS (time-based edge):
 
         # -- Order book imbalance --
         ob_text = "  No order book data available."
-        if context.order_book_imbalance != 1.0:
+        if context.order_book_imbalance is not None:
             imb = context.order_book_imbalance
             bias = "BUY pressure" if imb > 1.2 else "SELL pressure" if imb < 0.8 else "balanced"
             ob_text = f"  Bid/Ask Imbalance: {imb:.2f}x ({bias})"
@@ -515,7 +533,7 @@ Based on ALL the above data -- especially the current FOREX session context, sen
                         {"role": "user", "content": prompt},
                     ],
                     temperature=self._temperature,
-                    max_tokens=512,
+                    max_tokens=self._config.max_tokens,
                 ),
                 timeout=self._timeout,
             )
@@ -563,19 +581,28 @@ Based on ALL the above data -- especially the current FOREX session context, sen
 
         # Step 1: Parallel analyst calls
         bull_task = self._call_agent(
-            self.BULL_ANALYST_PROMPT, prompt, max_tokens=512,
+            self.BULL_ANALYST_PROMPT, prompt, max_tokens=self._config.max_tokens,
         )
         bear_task = self._call_agent(
-            self.BEAR_ANALYST_PROMPT, prompt, max_tokens=512,
+            self.BEAR_ANALYST_PROMPT, prompt, max_tokens=self._config.max_tokens,
         )
         sentiment_task = self._call_agent(
-            self.SENTIMENT_ANALYST_PROMPT, prompt, max_tokens=512,
+            self.SENTIMENT_ANALYST_PROMPT, prompt, max_tokens=self._config.max_tokens,
         )
 
         results = await asyncio.gather(
             bull_task, bear_task, sentiment_task,
             return_exceptions=True,
         )
+
+        # Log any analyst failures so operators can see them.
+        analyst_names = ('Bull', 'Bear', 'Sentiment')
+        for name, result in zip(analyst_names, results):
+            if isinstance(result, Exception):
+                logger.warning(
+                    f"{Colors.WARNING}[AI]{Colors.RESET} "
+                    f"Analyst {name} failed: {result}"
+                )
 
         bull_analysis = results[0] if not isinstance(results[0], Exception) else "Bull analysis unavailable."
         bear_analysis = results[1] if not isinstance(results[1], Exception) else "Bear analysis unavailable."
@@ -705,16 +732,33 @@ Provide your final decision as JSON."""
         Returns:
             Validated AIDecision instance.
         """
+        # Validate urgency against whitelist; default to 'normal' if invalid.
+        urgency_raw = data.get('urgency', 'normal')
+        urgency = urgency_raw if urgency_raw in ('low', 'normal', 'high') else 'normal'
+
+        # Defensive float parsing: non-numeric / None values fall back to a
+        # safe default rather than raising. Use _safe_float_clamp with a
+        # sensible default via the `or`-pattern below.
+        confidence = self._safe_float_clamp(data.get('confidence'), 0.0, 1.0)
+        if confidence is None:
+            confidence = 0.5
+        suggested_size = self._safe_float_clamp(data.get('suggested_size_pct'), 0.0, 1.0)
+        if suggested_size is None:
+            suggested_size = 0.0
+        risk_score = self._safe_float_clamp(data.get('risk_score'), 0.0, 10.0)
+        if risk_score is None:
+            risk_score = 0.5
+
         decision = AIDecision(
             action=data.get('action', 'HOLD').upper(),
-            confidence=max(0.0, min(1.0, float(data.get('confidence', 0.5)))),
+            confidence=confidence,
             reasoning=data.get('reasoning', 'No reasoning provided'),
             pair=pair,
-            suggested_size_pct=max(0.0, min(1.0, float(data.get('suggested_size_pct', 0.0)))),
+            suggested_size_pct=suggested_size,
             stop_loss_pct=self._safe_float_clamp(data.get('stop_loss_pct'), 0.01, 0.20),
             take_profit_pct=self._safe_float_clamp(data.get('take_profit_pct'), 0.02, 0.50),
-            urgency=data.get('urgency', 'normal'),
-            risk_score=max(0.0, min(1.0, float(data.get('risk_score', 0.5)))),
+            urgency=urgency,
+            risk_score=risk_score,
         )
 
         # Validate action

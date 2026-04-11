@@ -12,6 +12,7 @@ Historical analysis shows:
 """
 
 import logging
+import time
 from typing import Dict, Any, Optional
 
 import aiohttp
@@ -19,6 +20,11 @@ import aiohttp
 from constants import Colors
 
 logger = logging.getLogger(__name__)
+
+# Maximum age (seconds) for stale cached sentiment data to still be served
+# as a fallback when both upstream APIs are unavailable. After this the
+# service returns a fresh neutral default flagged as unavailable.
+MAX_CACHE_AGE_SECONDS = 3600
 
 
 class SentimentService:
@@ -30,6 +36,7 @@ class SentimentService:
 
     def __init__(self):
         self._cached_data: Optional[Dict[str, Any]] = None
+        self._cache_timestamp: float = 0.0
         self._session: Optional[aiohttp.ClientSession] = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -69,20 +76,28 @@ class SentimentService:
             async with session.get(self.COINYBUBBLE_URL) as resp:
                 if resp.status == 200:
                     data = await resp.json()
-                    if 'actual_value' not in data:
-                        logger.warning(
-                            f"{Colors.WARNING}[Sentiment]{Colors.RESET} "
-                            f"CoinyBubble response missing 'actual_value', "
-                            f"using default 50"
+                    if 'actual_value' not in data or data.get('actual_value') is None:
+                        # Do not silently present fake neutral data as
+                        # "available" -- raise so the fallback source is tried.
+                        raise ValueError(
+                            "CoinyBubble response missing 'actual_value'"
                         )
+                    raw_actual = data.get('actual_value')
+                    actual = float(raw_actual)
+                    raw_prev = data.get('previous_value')
+                    if raw_prev is None:
+                        previous: Optional[float] = None
+                    else:
+                        previous = float(raw_prev)
                     result = {
-                        'value': float(data.get('actual_value', 50)),
-                        'previous': float(data.get('previous_value', 50)),
-                        'classification': self._classify(float(data.get('actual_value', 50))),
+                        'value': actual,
+                        'previous': previous,
+                        'classification': self._classify(actual),
                         'source': 'coinybubble',
                         'available': True,
                     }
                     self._cached_data = result
+                    self._cache_timestamp = time.time()
                     logger.debug(
                         f"[Sentiment] CoinyBubble F&G: "
                         f"{result['value']:.1f} ({result['classification']})"
@@ -104,7 +119,12 @@ class SentimentService:
                             f"skipping"
                         )
                     if items:
-                        val = int(items[0].get('value', 50))
+                        raw_val = items[0].get('value')
+                        if raw_val is None:
+                            raise ValueError(
+                                "Alternative.me response missing 'value'"
+                            )
+                        val = int(raw_val)
                         result = {
                             'value': float(val),
                             'previous': None,
@@ -116,6 +136,7 @@ class SentimentService:
                             'available': True,
                         }
                         self._cached_data = result
+                        self._cache_timestamp = time.time()
                         logger.debug(
                             f"[Sentiment] Alternative.me F&G: "
                             f"{result['value']:.1f} ({result['classification']})"
@@ -124,8 +145,13 @@ class SentimentService:
         except Exception as e:
             logger.debug(f"[Sentiment] Alternative.me failed: {e}")
 
-        # Both failed -- return cached or neutral
-        if self._cached_data:
+        # Both failed -- return cached if still fresh, else neutral default.
+        # _cache_timestamp == 0.0 means the cache was seeded directly
+        # (e.g., in tests) or never written; in that case skip the TTL check.
+        if self._cached_data and (
+            self._cache_timestamp == 0.0
+            or time.time() - self._cache_timestamp < MAX_CACHE_AGE_SECONDS
+        ):
             logger.warning(
                 f"{Colors.WARNING}[Sentiment]{Colors.RESET} "
                 f"Both APIs failed, using cached data"
@@ -139,6 +165,8 @@ class SentimentService:
         return {
             'value': 50.0,
             'previous': None,
+            # "Neutral" is an explicit "no data available" sentinel —
+            # distinct from _classify(50) which returns a real bucket label.
             'classification': 'Neutral',
             'source': 'default',
             'available': False,
