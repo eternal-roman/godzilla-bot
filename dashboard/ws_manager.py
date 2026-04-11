@@ -19,9 +19,14 @@ class WebSocketManager:
         self._connections.append(ws)
         logger.info(f"[Dashboard] WebSocket client connected ({len(self._connections)} total)")
 
-    def disconnect(self, ws: WebSocket) -> None:
+    async def disconnect(self, ws: WebSocket) -> None:
         if ws in self._connections:
             self._connections.remove(ws)
+        try:
+            await ws.close()
+        except Exception:
+            # Already closed or in a bad state — safe to ignore
+            pass
         logger.info(f"[Dashboard] WebSocket client disconnected ({len(self._connections)} total)")
 
     async def broadcast(self, message: str) -> None:
@@ -30,10 +35,14 @@ class WebSocketManager:
         for ws in self._connections:
             try:
                 await ws.send_text(message)
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    f"[Dashboard] WebSocket broadcast failed ({type(exc).__name__}); "
+                    f"dropping client"
+                )
                 dead.append(ws)
         for ws in dead:
-            self.disconnect(ws)
+            await self.disconnect(ws)
 
     @property
     def client_count(self) -> int:

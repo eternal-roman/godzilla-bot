@@ -32,9 +32,19 @@ def setup_logging(
         console_enabled: Whether to add console handler (default True).
     """
     root_logger = logging.getLogger()
-    root_logger.setLevel(getattr(logging, level.upper(), logging.INFO))
+    if isinstance(level, int):
+        level_num = level
+    else:
+        level_str = str(level).upper()
+        level_num = getattr(logging, level_str, logging.INFO)
+    root_logger.setLevel(level_num)
 
-    # Remove existing handlers
+    # Remove existing handlers, closing each to release file descriptors
+    for h in list(root_logger.handlers):
+        try:
+            h.close()
+        except Exception:
+            pass
     root_logger.handlers.clear()
 
     # Console handler with clean formatting

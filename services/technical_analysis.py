@@ -345,16 +345,19 @@ def compute_rsi(closes: List[float], period: int = 14) -> Optional[IndicatorResu
         rs = avg_gain / avg_loss
         rsi = 100.0 - (100.0 / (1.0 + rs))
 
+    # Non-overlapping bands (highest-to-lowest). The previous layout routed
+    # RSI 30-40 into the final bearish `else`, which contradicted the
+    # oversold semantic. A dedicated "weak oversold" band now catches it.
     if rsi >= 70:
-        signal = 'bearish'
-    elif rsi <= 30:
-        signal = 'bullish'
-    elif 40 <= rsi <= 60:
-        signal = 'neutral'
-    elif rsi > 60:
-        signal = 'bullish'
+        signal = 'bearish'  # overbought
+    elif rsi >= 60:
+        signal = 'bullish'  # strong momentum
+    elif rsi >= 40:
+        signal = 'neutral'  # neutral band
+    elif rsi >= 30:
+        signal = 'bullish'  # weak oversold (approaching fade zone)
     else:
-        signal = 'bearish'
+        signal = 'bullish'  # strongly oversold (fade expected)
 
     return IndicatorResult(
         name='RSI', value=round(rsi, 2), signal=signal,
@@ -796,9 +799,9 @@ def compute_trend_strength(
     # Normalize to 0-100 scale (centered at 50)
     normalized = max(0.0, min(100.0, 50.0 + raw_score))
 
-    if normalized >= 65:
+    if normalized >= TREND_STRENGTH_BULLISH_THRESHOLD:
         signal = 'bullish'
-    elif normalized <= 35:
+    elif normalized <= TREND_STRENGTH_BEARISH_THRESHOLD:
         signal = 'bearish'
     else:
         signal = 'neutral'
@@ -829,6 +832,25 @@ SIGNAL_WEIGHTS = {
     'donchian_55': 0.5,
     'trend_strength': 1.5,
 }
+
+
+# ------------------------------------------------------------------
+# Trend strength scoring thresholds
+# ------------------------------------------------------------------
+# Score below this is classified as bearish in compute_trend_strength.
+TREND_STRENGTH_BEARISH_THRESHOLD = 35
+# Score at or above this is classified as bullish in compute_trend_strength.
+TREND_STRENGTH_BULLISH_THRESHOLD = 65
+
+# ------------------------------------------------------------------
+# Multi-timeframe confluence weights
+# ------------------------------------------------------------------
+# When 4h direction and 1h entry agree, combined confidence is scaled up
+# by this factor (capped at 1.0) to reward timeframe alignment.
+MTF_ALIGNED_BOOST = 1.15
+# When 4h direction is clear but 1h entry is neutral, fall back to the 4h
+# confidence scaled down by this factor (directional but weaker signal).
+MTF_NEUTRAL_ENTRY_DAMPENER = 0.7
 
 
 # ------------------------------------------------------------------
@@ -1044,11 +1066,13 @@ def multi_timeframe_analysis(
         composite_confidence = min(
             1.0,
             (analysis_4h.get('confidence', 0.0) * 0.6 +
-             analysis_1h.get('confidence', 0.0) * 0.4) * 1.15,
+             analysis_1h.get('confidence', 0.0) * 0.4) * MTF_ALIGNED_BOOST,
         )
     elif direction != 'neutral' and entry_signal == 'neutral':
         composite_signal = direction
-        composite_confidence = analysis_4h.get('confidence', 0.0) * 0.7
+        composite_confidence = (
+            analysis_4h.get('confidence', 0.0) * MTF_NEUTRAL_ENTRY_DAMPENER
+        )
     else:
         composite_signal = 'neutral'
         composite_confidence = 0.3

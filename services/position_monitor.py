@@ -44,6 +44,8 @@ class PositionMonitor:
         self._risk_config = risk_config
         self._trading_config = trading_config
         self._ws_feed = ws_feed
+        self._param_store = None
+        self._portfolio_tracker = None
 
         # Trailing stop tracking: asset -> highest_price_since_entry
         self._high_watermarks: Dict[str, float] = {}
@@ -57,6 +59,14 @@ class PositionMonitor:
         self._halted: bool = False
         self._halt_peak: float = 0.0  # peak at time of halt
 
+    def set_param_store(self, store) -> None:
+        """Inject ParameterStore for live parameter lookups."""
+        self._param_store = store
+
+    def set_portfolio_tracker(self, tracker) -> None:
+        """Inject PortfolioTracker for FIFO cost basis lookups."""
+        self._portfolio_tracker = tracker
+
     @property
     def is_halted(self) -> bool:
         """Check if trading is halted by circuit breaker."""
@@ -65,7 +75,7 @@ class PositionMonitor:
     def halt(self, portfolio_value: float = 0.0) -> None:
         """Halt trading via circuit breaker.
 
-        Sets _halt_peak so auto-recovery (if enabled) works correctly.
+        Permanent by design -- requires bot restart.
         """
         self._halted = True
         self._halt_peak = portfolio_value or self._portfolio_peak
@@ -216,10 +226,27 @@ class PositionMonitor:
 
         # Trailing stop logic
         if getattr(self._risk_config, 'trailing_stop_enabled', False):
-            trail_mult = getattr(
+            default_mult = getattr(
                 self._risk_config, 'trailing_stop_atr_multiplier', 1.5
             )
-            trail_base_pct = self._risk_config.trailing_stop_base_pct
+            default_base_pct = getattr(
+                self._risk_config, 'trailing_stop_base_pct', 0.02
+            )
+            trail_mult = default_mult
+            trail_base_pct = default_base_pct
+            if self._param_store is not None:
+                try:
+                    trail_mult = self._param_store.get_float(
+                        'risk.trailing_stop_atr_multiplier'
+                    )
+                except (KeyError, TypeError, ValueError):
+                    trail_mult = default_mult
+                try:
+                    trail_base_pct = self._param_store.get_float(
+                        'risk.trailing_stop_base_pct'
+                    )
+                except (KeyError, TypeError, ValueError):
+                    trail_base_pct = default_base_pct
             trail_distance = high_watermark * trail_base_pct * trail_mult
             trailing_sl = high_watermark - trail_distance
 
@@ -270,8 +297,21 @@ class PositionMonitor:
         # Deduct exit fee from P&L (maker entry fee already embedded in cost basis)
         trade_value = Decimal(str(current_price)) * Decimal(str(qty))
         exit_fee = float(calculate_fees(trade_value, exit_type='taker').exit_fee_usd)
-        pnl_usd = (current_price - entry) * qty - exit_fee
-        pnl_pct = pnl_usd / (entry * qty) * 100 if entry > 0 else 0
+        pnl_usd = None
+        pnl_pct = None
+        if self._portfolio_tracker is not None:
+            try:
+                fifo = await self._portfolio_tracker.calculate_fifo_realized_pnl(
+                    asset, qty, current_price, exit_fee,
+                )
+                if fifo and fifo.get('pnl_usd') is not None:
+                    pnl_usd = float(fifo.get('pnl_usd') or 0.0)
+                    pnl_pct = float(fifo.get('pnl_pct') or 0.0)
+            except Exception as e:
+                logger.debug(f"FIFO cost basis unavailable for {asset}: {e}")
+        if pnl_usd is None:
+            pnl_usd = (current_price - entry) * qty - exit_fee
+            pnl_pct = pnl_usd / (entry * qty) * 100 if entry > 0 else 0
 
         # Compute hold duration from position open time
         hold_hours = 0.0
@@ -338,8 +378,27 @@ class PositionMonitor:
 
                 # Recalculate P&L with actual execution price and fee
                 actual_fee = float(trade.fee_cost)
-                pnl_usd = (exec_price - entry) * filled_qty - actual_fee
-                pnl_pct = pnl_usd / (entry * filled_qty) * 100 if entry > 0 else 0
+                exec_pnl_usd = None
+                exec_pnl_pct = None
+                if self._portfolio_tracker is not None:
+                    try:
+                        fifo = await self._portfolio_tracker.calculate_fifo_realized_pnl(
+                            asset, filled_qty, exec_price, actual_fee,
+                        )
+                        if fifo and fifo.get('pnl_usd') is not None:
+                            exec_pnl_usd = float(fifo.get('pnl_usd') or 0.0)
+                            exec_pnl_pct = float(fifo.get('pnl_pct') or 0.0)
+                    except Exception as e:
+                        logger.debug(
+                            f"FIFO cost basis unavailable for {asset}: {e}"
+                        )
+                if exec_pnl_usd is None:
+                    exec_pnl_usd = (exec_price - entry) * filled_qty - actual_fee
+                    exec_pnl_pct = (
+                        exec_pnl_usd / (entry * filled_qty) * 100 if entry > 0 else 0
+                    )
+                pnl_usd = exec_pnl_usd
+                pnl_pct = exec_pnl_pct
                 result['pnl_usd'] = pnl_usd
                 result['pnl_pct'] = pnl_pct
 
@@ -379,19 +438,8 @@ class PositionMonitor:
         if portfolio_value <= 0:
             return
 
-        # Auto-reset: if halted and portfolio recovers above recovery threshold
-        recovery_pct = getattr(self._risk_config, 'circuit_breaker_recovery_pct', 0.0)
-        if (self._halted and recovery_pct > 0
-                and self._halt_peak > 0
-                and portfolio_value >= self._halt_peak * (1.0 - recovery_pct)):
-            logger.warning(
-                f"{Colors.WARNING}[CIRCUIT BREAKER]{Colors.RESET} "
-                f"Auto-reset: portfolio ${portfolio_value:,.2f} recovered above "
-                f"{1.0 - recovery_pct:.0%} of halt peak ${self._halt_peak:,.2f}. "
-                f"Resuming trading."
-            )
-            self._halted = False
-            self._portfolio_peak = portfolio_value
+        # Circuit breaker halt is permanent by design -- requires bot restart.
+        # No auto-reset on recovery.
 
         # Track portfolio peak
         if portfolio_value > self._portfolio_peak:
@@ -432,17 +480,10 @@ class PositionMonitor:
             if not dry_run:
                 self._halted = True
                 self._halt_peak = self._portfolio_peak
-                if recovery_pct > 0:
-                    logger.error(
-                        f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
-                        f"Trading HALTED. Will auto-reset if portfolio recovers "
-                        f"above {1.0 - recovery_pct:.0%} of peak."
-                    )
-                else:
-                    logger.error(
-                        f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
-                        f"Trading HALTED. Manual intervention required."
-                    )
+                logger.error(
+                    f"{Colors.ERROR}[CIRCUIT BREAKER]{Colors.RESET} "
+                    f"Trading HALTED permanently. Bot restart required."
+                )
             else:
                 logger.error(
                     f"{Colors.ERROR}[CIRCUIT BREAKER][DRY RUN]{Colors.RESET} "

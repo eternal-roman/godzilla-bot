@@ -119,7 +119,8 @@ jobs:
       - name: Lint ParameterStore usage
         run: python scripts/lint_param_store.py
 
+      - name: Install ruff
+        run: pip install ruff
+
       - name: Lint unused imports
-        run: |
-          pip install ruff 2>/dev/null || true
-          ruff check --select F401 --exclude tests/ . || echo "ruff not installed, skipping"
+        run: ruff check --select F401 --exclude tests/ .

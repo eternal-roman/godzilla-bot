@@ -8,6 +8,7 @@ monitor without additional API calls.
 
 import asyncio
 import logging
+import zlib
 from typing import Callable, Dict, List, Optional, Awaitable
 
 from constants import Colors
@@ -101,6 +102,13 @@ class KrakenWebSocketFeed:
         self._connected = False
         if self._reconnect_task and not self._reconnect_task.done():
             self._reconnect_task.cancel()
+            try:
+                await self._reconnect_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.debug(f"Reconnect task cleanup error (non-critical): {e}")
+        self._reconnect_task = None
         if self._ws_client:
             try:
                 # stop() is synchronous in python-kraken-sdk v3.x
@@ -137,10 +145,14 @@ class KrakenWebSocketFeed:
                     async with self._lock:
                         self._price_cache[symbol] = tick
                     for cb in self._callbacks:
+                        cb_name = getattr(cb, "__qualname__", None) or getattr(cb, "__name__", repr(cb))
                         try:
                             await cb(tick)
                         except Exception as e:
-                            logger.debug(f"Ticker callback error: {e}")
+                            logger.error(
+                                f"{Colors.ERROR}[WebSocket]{Colors.RESET} "
+                                f"Ticker callback '{cb_name}' failed for {symbol}: {e}"
+                            )
 
         elif channel == "book" and "data" in message:
             msg_type = message.get("type", "")
@@ -157,6 +169,17 @@ class KrakenWebSocketFeed:
                         existing = self._book_cache.get(symbol, {})
                         self._apply_book_update(existing, book)
                         self._book_cache[symbol] = existing
+                    # Verify CRC32 checksum if provided; drop cache on mismatch
+                    # so the next snapshot can resync the book cleanly.
+                    current = self._book_cache.get(symbol)
+                    if current and current.get("checksum") is not None:
+                        if not self._verify_checksum(current):
+                            logger.error(
+                                f"{Colors.ERROR}[WebSocket]{Colors.RESET} "
+                                f"Book checksum mismatch on {symbol} -- "
+                                f"clearing cache, resync required"
+                            )
+                            self._book_cache.pop(symbol, None)
 
         elif channel == "status":
             status = message.get("data", [{}])[0] if message.get("data") else {}
@@ -201,6 +224,59 @@ class KrakenWebSocketFeed:
         if "timestamp" in update:
             existing["timestamp"] = update["timestamp"]
 
+    @staticmethod
+    def _format_level_for_checksum(value) -> str:
+        """Format a price or qty per Kraken WS v2 checksum spec.
+
+        Remove the decimal point and strip leading zeros. Values such as
+        "0.52123" become "52123", "1234.56" becomes "123456", and
+        "0.00001200" becomes "1200".
+        """
+        s = str(value)
+        # Strip sign if present; Kraken book values are non-negative anyway.
+        if s.startswith("-"):
+            s = s[1:]
+        s = s.replace(".", "")
+        s = s.lstrip("0")
+        return s if s else "0"
+
+    def _verify_checksum(self, book: dict) -> bool:
+        """Validate a book snapshot against its Kraken CRC32 checksum.
+
+        Per Kraken WS v2 spec, the checksum is computed by concatenating
+        the first 10 bid levels followed by the first 10 ask levels. Each
+        level contributes its price string followed by its qty string,
+        both with the decimal point removed and leading zeros stripped.
+        The ASCII encoding of the resulting string is fed to CRC32 and
+        compared to the unsigned 32-bit checksum provided by Kraken.
+        """
+        expected = book.get("checksum")
+        if expected is None:
+            return True
+        try:
+            expected_int = int(expected)
+        except (TypeError, ValueError):
+            return True
+
+        bids = book.get("bids", [])[:10]
+        asks = book.get("asks", [])[:10]
+        # Need a full top-of-book to verify; incomplete depth cannot be
+        # checked against a checksum produced over the top 10 levels.
+        if len(bids) < 10 or len(asks) < 10:
+            return True
+
+        parts: List[str] = []
+        for lvl in bids:
+            parts.append(self._format_level_for_checksum(lvl.get("price", 0)))
+            parts.append(self._format_level_for_checksum(lvl.get("qty", 0)))
+        for lvl in asks:
+            parts.append(self._format_level_for_checksum(lvl.get("price", 0)))
+            parts.append(self._format_level_for_checksum(lvl.get("qty", 0)))
+
+        payload = "".join(parts).encode("ascii", errors="ignore")
+        computed = zlib.crc32(payload) & 0xFFFFFFFF
+        return computed == (expected_int & 0xFFFFFFFF)
+
     async def get_price(self, symbol: str) -> Optional[dict]:
         """Get the latest ticker data for a symbol.
 
@@ -216,6 +292,10 @@ class KrakenWebSocketFeed:
     async def get_book(self, symbol: str) -> Optional[dict]:
         """Get the latest order book snapshot for a symbol.
 
+        Returns a shallow copy (with copied bid/ask lists) so callers can
+        iterate without racing concurrent WebSocket updates that mutate
+        the cached book in place.
+
         Args:
             symbol: Trading pair.
 
@@ -223,7 +303,16 @@ class KrakenWebSocketFeed:
             Book dict with bids and asks arrays, or None.
         """
         async with self._lock:
-            return self._book_cache.get(symbol)
+            book = self._book_cache.get(symbol)
+            if book is None:
+                return None
+            return {
+                "bids": list(book.get("bids", [])),
+                "asks": list(book.get("asks", [])),
+                "checksum": book.get("checksum"),
+                "timestamp": book.get("timestamp"),
+                "symbol": book.get("symbol", symbol),
+            }
 
     async def get_bid_ask_imbalance(self, symbol: str, depth: int = 10) -> float:
         """Compute bid/ask volume imbalance from L2 order book.

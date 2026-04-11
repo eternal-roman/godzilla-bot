@@ -6,6 +6,7 @@ clients through the WebSocketManager.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -77,16 +78,32 @@ class EventBus:
     def __init__(self) -> None:
         self.state = BotState()
         self._ws_manager: Any = None  # set via set_ws_manager()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._lock = asyncio.Lock()
 
     def set_ws_manager(self, ws_manager: Any) -> None:
         self._ws_manager = ws_manager
+        # Capture the running event loop (if any) so sync callers like
+        # logging handlers can dispatch broadcasts thread-safely.
+        with contextlib.suppress(RuntimeError):
+            self._loop = asyncio.get_event_loop()
 
     async def publish(self, event_type: str, data: dict) -> None:
-        """Handle an event from the orchestrator."""
+        """Handle an event from the orchestrator.
+
+        Async-safe (uses an asyncio.Lock around state mutation) but NOT
+        thread-safe — call from the main event loop only.
+        """
         now = datetime.now(timezone.utc).isoformat()
 
-        # Update local state based on event type
-        self._update_state(event_type, data)
+        # Ensure the loop reference is captured the first time we run
+        if self._loop is None:
+            with contextlib.suppress(RuntimeError):
+                self._loop = asyncio.get_running_loop()
+
+        # Update local state based on event type (guarded by lock)
+        async with self._lock:
+            self._update_state(event_type, data)
 
         # Broadcast to WebSocket clients
         if self._ws_manager:
@@ -109,10 +126,20 @@ class EventBus:
         if len(self.state.logs) > _MAX_LOG_ENTRIES:
             self.state.logs = self.state.logs[-_MAX_LOG_ENTRIES:]
 
-        # Also broadcast log entry via WS (fire-and-forget)
-        if self._ws_manager:
-            msg = json.dumps({"type": "log_entry", "ts": entry["ts"], "data": entry}, default=str)
-            asyncio.ensure_future(self._ws_manager.broadcast(msg))
+        # Also broadcast log entry via WS (fire-and-forget). This may be
+        # called from non-asyncio threads (logging handlers), so we must
+        # dispatch through the captured main event loop instead of using
+        # asyncio.ensure_future (which requires a running loop in the
+        # current thread).
+        if self._ws_manager and self._loop is not None:
+            msg = json.dumps(
+                {"type": "log_entry", "ts": entry["ts"], "data": entry},
+                default=str,
+            )
+            with contextlib.suppress(Exception):
+                asyncio.run_coroutine_threadsafe(
+                    self._ws_manager.broadcast(msg), self._loop,
+                )
 
     # ---- internal state update dispatch ----
 

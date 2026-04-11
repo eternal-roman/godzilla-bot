@@ -157,14 +157,19 @@ class ParameterStore:
     # Write (async, persists to DB)
     # ------------------------------------------------------------------
 
-    async def set(
+    async def _set_no_commit(
         self,
         key: str,
         value: Any,
-        changed_by: str = 'user',
-        reason: str = '',
+        changed_by: str,
+        reason: str,
     ) -> ParameterChange:
-        """Update a parameter. Persists to DB, updates cache, records audit."""
+        """Stage a parameter write inside an open transaction.
+
+        Does NOT commit and does NOT update the in-memory cache. The caller
+        is responsible for committing the transaction and then applying the
+        cache update only on success.
+        """
         if key not in DEFAULTS:
             raise KeyError(f"Unknown parameter key: '{key}'")
 
@@ -187,22 +192,42 @@ class ParameterStore:
             "VALUES (?, ?, ?, ?, ?, ?)",
             (key, json.dumps(old_value), json.dumps(value), changed_by, reason, now),
         )
-        await self._db.commit()
 
-        # Update cache
-        self._cache[key] = value
+        change_id = cursor.lastrowid
+        if not change_id:
+            raise RuntimeError("parameter_audit insert did not produce a rowid")
 
-        change = ParameterChange(
+        return ParameterChange(
             parameter_key=key,
             old_value=old_value,
             new_value=value,
             changed_by=changed_by,
             reason=reason,
             timestamp=now,
-            change_id=cursor.lastrowid or 0,
+            change_id=change_id,
         )
+
+    async def set(
+        self,
+        key: str,
+        value: Any,
+        changed_by: str = 'user',
+        reason: str = '',
+    ) -> ParameterChange:
+        """Update a parameter. Persists to DB, updates cache, records audit.
+
+        The DB upsert and audit insert share a single transaction. The cache
+        update only happens after the commit succeeds, so a failed write
+        leaves both the DB and the in-memory state untouched.
+        """
+        async with self._db.write_transaction():
+            change = await self._set_no_commit(key, value, changed_by, reason)
+
+        # Update cache only after successful commit
+        self._cache[key] = value
+
         logger.info(
-            f"[ParameterStore] {key}: {old_value} -> {value} "
+            f"[ParameterStore] {key}: {change.old_value} -> {value} "
             f"(by {changed_by}: {reason})"
         )
         return change
@@ -213,11 +238,25 @@ class ParameterStore:
         changed_by: str = 'user',
         reason: str = '',
     ) -> List[ParameterChange]:
-        """Update multiple parameters."""
-        changes = []
-        for key, value in updates.items():
-            change = await self.set(key, value, changed_by, reason)
-            changes.append(change)
+        """Update multiple parameters atomically in one transaction.
+
+        Either every update persists and the cache is refreshed, or none do.
+        Partial failure rolls back the entire batch.
+        """
+        changes: List[ParameterChange] = []
+        async with self._db.write_transaction():
+            for key, value in updates.items():
+                change = await self._set_no_commit(key, value, changed_by, reason)
+                changes.append(change)
+
+        # Apply cache updates only after the whole batch commits
+        for change in changes:
+            self._cache[change.parameter_key] = change.new_value
+            logger.info(
+                f"[ParameterStore] {change.parameter_key}: "
+                f"{change.old_value} -> {change.new_value} "
+                f"(by {changed_by}: {reason})"
+            )
         return changes
 
     async def rollback(self, change_id: int) -> ParameterChange:

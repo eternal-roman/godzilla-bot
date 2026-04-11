@@ -119,6 +119,7 @@ class Quantity:
         return Quantity(self.value + other.value)
 
     def __sub__(self, other: 'Quantity') -> Decimal:
+        """Returns Decimal (not Quantity) for delta arithmetic, symmetric with Price.__sub__."""
         return self.value - other.value
 
     def __mul__(self, other: Union[int, float, Decimal]) -> 'Quantity':
@@ -185,7 +186,7 @@ class TradingPair:
 
     @classmethod
     def from_symbol(cls, symbol: str) -> 'TradingPair':
-        match = re.match(r'^([A-Z]+)/([A-Z]+)$', symbol.upper())
+        match = re.match(r'^([A-Z0-9]+)/([A-Z0-9]+)$', symbol.upper())
         if not match:
             raise InvalidValueError(f"Invalid trading pair symbol: {symbol}")
         return cls(match.group(1), match.group(2))

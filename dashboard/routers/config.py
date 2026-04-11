@@ -26,6 +26,7 @@ async def update_config(request: Request, body: dict):
     config_path = Path(request.app.state.config_path)
 
     from config import load_settings
+    tmp_path: Path | None = None
     try:
         # Write to temp file first, validate, then replace original
         tmp_path = config_path.with_suffix('.tmp')
@@ -49,6 +50,6 @@ async def update_config(request: Request, body: dict):
         return ConfigResponse(config=validated, warnings=warnings)
     except Exception as e:
         # Clean up temp file if it exists
-        if tmp_path.exists():
+        if tmp_path is not None and tmp_path.exists():
             tmp_path.unlink()
         raise HTTPException(status_code=400, detail=f"Invalid config: {e}")

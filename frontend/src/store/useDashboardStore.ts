@@ -93,10 +93,27 @@ export const useDashboardStore = create<DashboardState>((set) => ({
         set({ lastRiskAssessment: data as Record<string, unknown> });
         break;
       case 'session_updated':
-        set({ session: data as unknown as SessionContext });
+        // Backend shape is validated server-side; guard against null payload.
+        if (data && typeof data === 'object') {
+          set({ session: data as unknown as SessionContext });
+        }
         break;
       case 'sentiment_updated':
-        set({ sentiment: data as unknown as SentimentData });
+        if (data && typeof data === 'object') {
+          set({ sentiment: data as unknown as SentimentData });
+        }
+        break;
+      case 'performance_updated':
+        if (data && typeof data === 'object') {
+          set({ performance: data as unknown as PerformanceMetrics });
+        }
+        break;
+      case 'ws_status':
+        set({
+          krakenMarketWsConnected: Boolean(
+            (data as { connected?: unknown } | null)?.connected
+          ),
+        });
         break;
       case 'circuit_breaker':
         set({ botStatus: 'halted' });

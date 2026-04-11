@@ -15,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 # Paths that require auth when a token is configured.
 _PROTECTED_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_PROTECTED_GET_PATHS = {
+    "/api/config",
+    "/api/parameters",
+    "/api/parameters/history",
+    "/api/learning/proposals",
+}
 
 
 class DashboardAuthMiddleware(BaseHTTPMiddleware):
@@ -32,6 +38,15 @@ class DashboardAuthMiddleware(BaseHTTPMiddleware):
         # Protect mutating requests to /api paths
         if (request.method in _PROTECTED_METHODS
                 and request.url.path.startswith("/api")):
+            if not self._check_token(request):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Unauthorized — set Authorization: Bearer <token>"},
+                )
+
+        # Protect specific GET endpoints that expose sensitive config/state
+        if (request.method == "GET"
+                and request.url.path in _PROTECTED_GET_PATHS):
             if not self._check_token(request):
                 return JSONResponse(
                     status_code=401,

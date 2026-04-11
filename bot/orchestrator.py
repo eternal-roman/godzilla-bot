@@ -126,6 +126,7 @@ class TradingOrchestrator:
         self._running = False
         self._cycle_count = 0
         self._last_daily_reset: Optional[datetime] = None
+        self._last_portfolio_value: float = 0.0
 
         # -- Adaptive cycle state --
         self._last_volatility_pct: float = 0.0  # most recent avg ATR% across pairs
@@ -657,7 +658,12 @@ class TradingOrchestrator:
             ],
         })
 
-        # Update circuit breaker and risk manager with current portfolio value
+        # Cache latest portfolio value for admin halt endpoint and diagnostics
+        self._last_portfolio_value = portfolio.total_value_usd
+
+        # Update circuit breaker and risk manager with current portfolio value.
+        # Both set_portfolio_peak and update_portfolio_peak are raise-only
+        # (ratchet) — passing the current value never lowers the stored peak.
         self._monitor.set_portfolio_peak(portfolio.total_value_usd)
         self._risk.update_portfolio_peak(portfolio.total_value_usd)
 
@@ -692,7 +698,9 @@ class TradingOrchestrator:
                 logger.error(
                     f"{Colors.ERROR}[Trade]{Colors.RESET} Error on {pair_symbol}: {e}"
                 )
-                self._pair_cooldowns[pair_symbol] = 2  # cooldown to avoid rapid retries
+                self._pair_cooldowns[pair_symbol] = (
+                    self._cycle_count + self._settings.trading.cooldown_rejected
+                )
 
         # Update average volatility for adaptive cycle interval
         if volatilities:
@@ -1265,6 +1273,8 @@ class TradingOrchestrator:
                         f"BUY order for {symbol} got zero fill "
                         f"(status={order_status}), skipping"
                     )
+                    if journal_id:
+                        await self._mark_journal_failed_fill(journal_id)
                     return
                 if filled_qty < assessment.position_size_qty * 0.99:
                     logger.warning(
@@ -1286,6 +1296,8 @@ class TradingOrchestrator:
                         f"{Colors.WARNING}[Execution]{Colors.RESET} "
                         f"SELL order for {symbol} got zero fill, skipping"
                     )
+                    if journal_id:
+                        await self._mark_journal_failed_fill(journal_id)
                     return
             else:
                 logger.warning(
@@ -1293,6 +1305,8 @@ class TradingOrchestrator:
                     f"Unrecognized decision action: '{decision.action}' "
                     f"for {symbol}. Skipping execution."
                 )
+                if journal_id:
+                    await self._mark_journal_failed_fill(journal_id)
                 return
 
             # Record trade
@@ -1452,6 +1466,20 @@ class TradingOrchestrator:
 
         except Exception as e:
             logger.error(f"{Colors.ERROR}[Execution]{Colors.RESET} Failed: {e}")
+
+    async def _mark_journal_failed_fill(self, journal_id: int) -> None:
+        """Mark a decision_journal row as SKIPPED when execution did not fill."""
+        try:
+            now = datetime.now(timezone.utc).isoformat()
+            await self._db.execute(
+                """UPDATE decision_journal
+                   SET outcome = 'SKIPPED', closed_at = ?
+                   WHERE id = ?""",
+                (now, journal_id),
+            )
+            await self._db.commit()
+        except Exception as e:
+            logger.debug(f"Failed to mark journal {journal_id} SKIPPED: {e}")
 
     # ------------------------------------------------------------------
     # Trade history sync (Kraken -> local DB for cost basis)
