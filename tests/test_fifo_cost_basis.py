@@ -99,7 +99,7 @@ class TestFifoCostBasis:
             _make_trade('buy', 1.0, 1000.0, fee=4.0),
         ]
         result = await tracker._calculate_fifo_cost_basis('TEST', 1.0)
-        assert result['total_cost'] == pytest.approx(1004.0)  # 1000 + 4
+        assert float(result['total_cost']) == pytest.approx(1004.0)  # 1000 + 4
 
     async def test_holding_less_than_fifo_remainder_caps_cost_basis(self, tracker):
         """When exchange balance < FIFO remaining (e.g. withdrawal), cost basis
@@ -153,8 +153,8 @@ class TestFifoCostBasis:
             _make_trade('buy', 10.0, 50.0, fee=1.0),
         ]
         result = await tracker._calculate_fifo_cost_basis('TEST', 10.0)
-        assert result['total_cost'] == pytest.approx(501.0)
-        assert result['avg_price'] == pytest.approx(50.1)
+        assert float(result['total_cost']) == pytest.approx(501.0)
+        assert float(result['avg_price']) == pytest.approx(50.1)
 
 
 class TestFifoRealizedPnl:
@@ -169,7 +169,7 @@ class TestFifoRealizedPnl:
             asset='TEST', sell_qty=10.0, exit_price=150.0, exit_fee=5.0,
         )
         # proceeds = 150*10 = 1500, cost = 100*10 = 1000, fee = 5
-        assert result['pnl_usd'] == pytest.approx(495.0)
+        assert float(result['pnl_usd']) == pytest.approx(495.0)
 
     async def test_simple_loss(self, tracker):
         """Buy at 100, sell at 80 = -20 loss per unit."""
@@ -179,7 +179,7 @@ class TestFifoRealizedPnl:
         result = await tracker.calculate_fifo_realized_pnl(
             asset='TEST', sell_qty=10.0, exit_price=80.0, exit_fee=0.0,
         )
-        assert result['pnl_usd'] == pytest.approx(-200.0)
+        assert float(result['pnl_usd']) == pytest.approx(-200.0)
 
     async def test_fifo_realized_with_multiple_lots(self, tracker):
         """FIFO: sell 7 units from lots at 100 (5 units) and 200 (5 units)."""
@@ -193,7 +193,7 @@ class TestFifoRealizedPnl:
         # FIFO: 5@100 + 2@200 = 500 + 400 = 900
         # Proceeds: 7*180 = 1260
         # P&L: 1260 - 900 = 360
-        assert result['pnl_usd'] == pytest.approx(360.0)
+        assert float(result['pnl_usd']) == pytest.approx(360.0)
 
     async def test_realized_after_prior_sell(self, tracker):
         """Lots consumed by prior sells are excluded from the new sale."""
@@ -208,7 +208,7 @@ class TestFifoRealizedPnl:
         )
         # Prior sell consumed 5@100. Remaining lot: 5@200.
         # Sell 5 at 250: proceeds = 1250, cost = 1000
-        assert result['pnl_usd'] == pytest.approx(250.0)
+        assert float(result['pnl_usd']) == pytest.approx(250.0)
 
     async def test_realized_with_fees(self, tracker):
         """Buy fee and sell fee both reduce realized P&L."""
