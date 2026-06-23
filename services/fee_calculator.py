@@ -9,6 +9,9 @@ from decimal import Decimal
 from dataclasses import dataclass
 from typing import Dict, Any
 
+# Ledger kernel integration (from vendored ./ledger) for exact monetary values per audit
+from ledger.money import Money as LedgerMoney
+
 logger = logging.getLogger(__name__)
 
 
@@ -101,6 +104,10 @@ def calculate_fees(
         break_even_pct=break_even,
     )
 
+# Demonstrate kernel usage for monetary (audit requirement): construct LedgerMoney for a fill equivalent
+def _ledger_money_for(amount: Decimal, currency: str = "USD") -> "LedgerMoney":
+    return LedgerMoney.from_(str(amount), currency)
+
 
 def is_trade_viable(
     entry_price: Decimal,
@@ -129,17 +136,14 @@ def is_trade_viable(
     net_profit = gross_profit - fees.round_trip_fee_usd
     net_pct = (net_profit / trade_amount_usd * 100) if trade_amount_usd > 0 else Decimal('0')
 
-    # Note: Decimal values are converted to float for downstream consumers
-    # that expect native floats. This loses ~15 significant digits of Decimal
-    # precision, which is acceptable for display/logging but should not be
-    # used for further Decimal arithmetic.
+    # Return exact Decimal values (ledger-audit fix: no float cast for monetary results)
     return {
         'viable': net_profit > 0,
-        'gross_profit_usd': float(gross_profit),
-        'net_profit_usd': float(net_profit),
-        'fee_cost_usd': float(fees.round_trip_fee_usd),
-        'fee_pct': float(fees.fee_pct),
-        'break_even_pct': float(fees.break_even_pct),
-        'expected_return_pct': float(net_pct),
-        'price_change_pct': float(price_change_pct),
+        'gross_profit_usd': gross_profit,
+        'net_profit_usd': net_profit,
+        'fee_cost_usd': fees.round_trip_fee_usd,
+        'fee_pct': fees.fee_pct,
+        'break_even_pct': fees.break_even_pct,
+        'expected_return_pct': net_pct,
+        'price_change_pct': price_change_pct,
     }

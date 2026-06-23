@@ -6,6 +6,7 @@ All P&L flows through this one module to avoid the old inconsistency bugs.
 
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Dict, List
 
 from constants import get_cash_balance, is_cash_asset, USD_STABLECOINS
@@ -17,24 +18,24 @@ logger = logging.getLogger(__name__)
 class PositionDetail:
     """Detailed position info for display."""
     asset: str
-    quantity: float
-    current_price: float
-    current_value_usd: float
-    cost_basis_per_unit: float
-    total_invested_usd: float
-    pnl_usd: float
-    pnl_pct: float
+    quantity: Decimal
+    current_price: Decimal
+    current_value_usd: Decimal
+    cost_basis_per_unit: Decimal
+    total_invested_usd: Decimal
+    pnl_usd: Decimal
+    pnl_pct: Decimal
     is_profitable: bool
 
 
 @dataclass
 class PortfolioSummary:
     """Complete portfolio summary."""
-    total_value_usd: float
-    cash_usd: float
-    invested_usd: float
-    unrealized_pnl_usd: float
-    unrealized_pnl_pct: float
+    total_value_usd: Decimal
+    cash_usd: Decimal
+    invested_usd: Decimal
+    unrealized_pnl_usd: Decimal
+    unrealized_pnl_pct: Decimal
     positions: List[PositionDetail]
     is_profitable: bool
 
@@ -64,14 +65,15 @@ class PortfolioTracker:
         Returns:
             PortfolioSummary with all positions and P&L.
         """
-        cash = get_cash_balance(balances)
-        positions_detail = []
-        total_invested = 0.0
-        total_current = 0.0
+        # Normalize incoming to Decimal where monetary
+        cash_bal = Decimal(str(get_cash_balance(balances)))
+        positions_detail: List[PositionDetail] = []
+        total_invested = Decimal('0')
+        total_current = Decimal('0')
         # Total market value of all holdings (including unknown-basis
         # positions) used for ``total_value_usd`` so portfolio value is
         # always the full picture, independent of cost-basis coverage.
-        total_market_value = 0.0
+        total_market_value = Decimal('0')
 
         # Build price lookup by base asset
         asset_prices = {}
@@ -88,40 +90,43 @@ class PortfolioTracker:
             asset = pos.asset
             tracked_assets.add(asset)
 
-            current_price = asset_prices.get(asset, 0.0)
-            if current_price == 0:
+            current_price_f = asset_prices.get(asset, 0.0)
+            if current_price_f == 0:
                 continue
+            current_price = Decimal(str(current_price_f))
 
             # Use actual exchange balance if available (more accurate than DB)
             if asset in balances:
-                actual_qty = balances[asset]
+                actual_qty_f = balances[asset]
             else:
-                actual_qty = float(pos.quantity.value)
-            if actual_qty is None or actual_qty <= 0:
+                actual_qty_f = float(pos.quantity.value)
+            if actual_qty_f is None or actual_qty_f <= 0:
                 continue
+            actual_qty = Decimal(str(actual_qty_f))
 
             # Calculate cost basis from trade history (FIFO)
-            cost_basis = await self._calculate_fifo_cost_basis(asset, actual_qty)
+            cost_basis = await self._calculate_fifo_cost_basis(asset, float(actual_qty))
 
             current_value = actual_qty * current_price
 
             # When cost basis is unknown (no trade history), P&L is
             # indeterminate — report zeros rather than phantom profits.
-            has_basis = cost_basis['total_cost'] > 0
+            has_basis = Decimal(str(cost_basis['total_cost'])) > 0
             if has_basis:
-                pnl_usd = current_value - cost_basis['total_cost']
-                pnl_pct = (pnl_usd / cost_basis['total_cost'] * 100)
+                cb_total = Decimal(str(cost_basis['total_cost']))
+                pnl_usd = current_value - cb_total
+                pnl_pct = (pnl_usd / cb_total * 100) if cb_total > 0 else Decimal('0')
             else:
-                pnl_usd = 0.0
-                pnl_pct = 0.0
+                pnl_usd = Decimal('0')
+                pnl_pct = Decimal('0')
 
             positions_detail.append(PositionDetail(
                 asset=asset,
                 quantity=actual_qty,
                 current_price=current_price,
                 current_value_usd=current_value,
-                cost_basis_per_unit=cost_basis['avg_price'],
-                total_invested_usd=cost_basis['total_cost'],
+                cost_basis_per_unit=Decimal(str(cost_basis['avg_price'])),
+                total_invested_usd=Decimal(str(cost_basis['total_cost'])),
                 pnl_usd=pnl_usd,
                 pnl_pct=pnl_pct,
                 is_profitable=has_basis and pnl_usd >= 0,
@@ -133,7 +138,7 @@ class PortfolioTracker:
             # inflating aggregate P&L by the entire value of the holding.
             total_market_value += current_value
             if has_basis:
-                total_invested += cost_basis['total_cost']
+                total_invested += Decimal(str(cost_basis['total_cost']))
                 total_current += current_value
 
         # Check for exchange balances not tracked in DB (create entries)
@@ -184,14 +189,14 @@ class PortfolioTracker:
 
         # Total portfolio value includes ALL holdings (known- and
         # unknown-basis) so it reflects what the exchange actually holds.
-        total_value = cash + total_market_value
+        total_value = cash_bal + total_market_value
         # Unrealized P&L only counts holdings with a known cost basis.
         unrealized_pnl = total_current - total_invested
-        unrealized_pnl_pct = (unrealized_pnl / total_invested * 100) if total_invested > 0 else 0
+        unrealized_pnl_pct = (unrealized_pnl / total_invested * 100) if total_invested > 0 else Decimal('0')
 
         return PortfolioSummary(
             total_value_usd=total_value,
-            cash_usd=cash,
+            cash_usd=cash_bal,
             invested_usd=total_invested,
             unrealized_pnl_usd=unrealized_pnl,
             unrealized_pnl_pct=unrealized_pnl_pct,

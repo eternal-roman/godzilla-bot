@@ -8,6 +8,8 @@ from typing import Optional
 from .value_objects import Price, Quantity, Money, TradingPair, TradeId
 from .enums import TradeSide, TradeStatus, OrderType
 
+# Use Decimal for monetary fee (fixes float for money per ledger-audit)
+
 
 @dataclass
 class Trade:
@@ -26,7 +28,7 @@ class Trade:
     stop_loss: Optional[Price] = None
     take_profit: Optional[Price] = None
     cancel_reason: Optional[str] = None
-    fee_cost: float = 0.0  # single-leg fee paid in quote currency (BUY=entry, SELL=exit)
+    fee_cost: Decimal = Decimal('0')  # single-leg fee paid in quote currency (BUY=entry, SELL=exit) -- Decimal per ledger-audit fix
 
     @classmethod
     def create_market_buy(

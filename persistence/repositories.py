@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional, List, Dict, Any
 from constants import USD_EQUIVALENTS, USD_STABLECOINS
 from core.value_objects import TradingPair, Price, Quantity, TradeId, Money
@@ -35,7 +36,7 @@ class TradeRepository:
             float(trade.stop_loss.value) if trade.stop_loss else None,
             float(trade.take_profit.value) if trade.take_profit else None,
             trade.cancel_reason,
-            float(trade.fee_cost),
+            float(trade.fee_cost) if trade.fee_cost is not None else 0.0,
         ))
         if commit:
             await self._db.commit()
@@ -141,7 +142,7 @@ class TradeRepository:
             stop_loss=Price(row['stop_loss']) if row['stop_loss'] is not None else None,
             take_profit=Price(row['take_profit']) if row['take_profit'] is not None else None,
             cancel_reason=row['cancel_reason'] if row['cancel_reason'] is not None else None,
-            fee_cost=float(row['fee_cost']) if row['fee_cost'] is not None else 0.0,
+            fee_cost=Decimal(str(row['fee_cost'])) if row['fee_cost'] is not None else Decimal('0'),
         )
 
 

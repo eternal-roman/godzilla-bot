@@ -55,8 +55,8 @@ def test_reduced_size_off_hours():
     res_full = _assess(rm2, session=None)
     assert res.approved
     # Off-hours = 60% of full size
-    assert res.position_size_usd < res_full.position_size_usd
-    ratio = res.position_size_usd / res_full.position_size_usd
+    assert float(res.position_size_usd) < float(res_full.position_size_usd)
+    ratio = float(res.position_size_usd) / float(res_full.position_size_usd)
     assert abs(ratio - 0.60) < 0.05
 
 
@@ -67,7 +67,7 @@ def test_reduced_size_weekend():
     res_full = _assess(rm2, session=None)
     assert res.approved
     # Weekend = 50% of full size
-    ratio = res.position_size_usd / res_full.position_size_usd
+    ratio = float(res.position_size_usd) / float(res_full.position_size_usd)
     assert abs(ratio - 0.50) < 0.05
 
 
@@ -77,7 +77,7 @@ def test_reduced_size_asian():
     rm2 = _make_rm()
     res_full = _assess(rm2, session=None)
     assert res.approved
-    ratio = res.position_size_usd / res_full.position_size_usd
+    ratio = float(res.position_size_usd) / float(res_full.position_size_usd)
     assert abs(ratio - 0.80) < 0.05
 
 
@@ -87,7 +87,7 @@ def test_london_full_size_mid():
     rm2 = _make_rm()
     res_full = _assess(rm2, session=None)
     assert res.approved
-    ratio = res.position_size_usd / res_full.position_size_usd
+    ratio = float(res.position_size_usd) / float(res_full.position_size_usd)
     assert abs(ratio - 1.0) < 0.05
 
 
@@ -97,5 +97,5 @@ def test_ny_close_reduced():
     rm2 = _make_rm()
     res_full = _assess(rm2, session=None)
     assert res.approved
-    ratio = res.position_size_usd / res_full.position_size_usd
+    ratio = float(res.position_size_usd) / float(res_full.position_size_usd)
     assert abs(ratio - 0.75) < 0.05
