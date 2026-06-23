@@ -6,7 +6,7 @@ All P&L flows through this one module to avoid the old inconsistency bugs.
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Any, Dict, List
 from decimal import Decimal
 
 from constants import get_cash_balance, is_cash_asset, USD_STABLECOINS
