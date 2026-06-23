@@ -15,21 +15,22 @@ from services.ai_decision_engine import AIDecision
 from services.fee_calculator import calculate_fees
 from services.technical_analysis import SessionContext
 from constants import Colors
+from core.value_objects import Money
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class RiskAssessment:
-    """Result of risk gate evaluation."""
+    """Result of risk gate evaluation. Monetary fields are Decimal (exact, ledger-compliant)."""
     approved: bool
-    position_size_usd: float  # approved trade size in USD
-    position_size_qty: float  # approved quantity of asset
-    stop_loss_price: float
-    take_profit_price: float
-    risk_usd: float  # max loss if stop hit
-    reward_usd: float  # potential gain at target
-    reward_risk_ratio: float
+    position_size_usd: Decimal  # approved trade size in USD
+    position_size_qty: Decimal  # approved quantity of asset
+    stop_loss_price: Decimal
+    take_profit_price: Decimal
+    risk_usd: Decimal  # max loss if stop hit
+    reward_usd: Decimal  # potential gain at target
+    reward_risk_ratio: Decimal
     rejection_reason: Optional[str] = None
     order_type: str = 'limit'  # 'limit' for entries, 'market' for emergency exits
 
@@ -61,18 +62,16 @@ class RiskManager:
         trading_config: Optional[TradingConfig] = None,
     ):
         self._config = config
-        # Pull the user-configurable confidence threshold from TradingConfig
-        # so config.json changes actually take effect. Fall back to 0.65 when
-        # the orchestrator does not inject a TradingConfig (unit tests).
         self._confidence_threshold: float = (
             trading_config.confidence_threshold if trading_config is not None else 0.65
         )
-        self._daily_pnl: float = 0.0
-        self._portfolio_peak: float = 0.0
-        self._portfolio_floor: float = 0.0  # profit lock-in floor
-        self._initial_capital: float = 0.0   # set on first trade
+        # Internal monetary state now Decimal (exact)
+        self._daily_pnl: Decimal = Decimal('0')
+        self._portfolio_peak: Decimal = Decimal('0')
+        self._portfolio_floor: Decimal = Decimal('0')
+        self._initial_capital: Decimal = Decimal('0')
 
-        # Win rate tracking for adaptive sizing
+        # Win rate tracking for adaptive sizing (float ok for ratios)
         self._recent_win_rate: Optional[float] = None
         self._total_trades_tracked: int = 0
 
@@ -95,16 +94,10 @@ class RiskManager:
         self._param_store = store
 
     def update_portfolio_peak(self, value: float) -> None:
-        """Synchronize the portfolio peak from external sources (e.g. orchestrator).
-
-        This keeps the risk manager's peak in sync with the position monitor's
-        peak so that drawdown calculations are consistent.
-
-        Args:
-            value: Current portfolio value in USD.
-        """
-        if value > self._portfolio_peak:
-            self._portfolio_peak = value
+        """Synchronize the portfolio peak (stored as exact Decimal)."""
+        dval = Decimal(str(value))
+        if dval > self._portfolio_peak:
+            self._portfolio_peak = dval
 
     def update_win_rate(self, win_rate: float, total_trades: int) -> None:
         """Update win rate from journal metrics for adaptive sizing.
@@ -511,54 +504,42 @@ class RiskManager:
         investable_cash: float,
         previous_peak: float = 0.0,
     ) -> float:
-        """Calculate position size using ATR-based volatility normalization.
+        """Calculate position size (internal math exact via Decimal; returns rounded float for compat)."""
+        pv = Decimal(str(portfolio_value_usd))
+        ic = Decimal(str(investable_cash))
+        cp = Decimal(str(current_price)) if current_price > 0 else Decimal('0')
 
-        Core formula: position_size = (risk_budget) / (atr * multiplier)
-        Capped by max position size and available cash.
-        Adaptive: risk per trade scales with win rate and portfolio growth
-        (compounding position sizer).
-        """
-        # Compounding-aware adaptive risk per trade
-        risk_pct = self._adaptive_risk_pct(portfolio_value_usd, previous_peak)
+        risk_pct = Decimal(str(self._adaptive_risk_pct(portfolio_value_usd, previous_peak)))
 
-        risk_budget = portfolio_value_usd * risk_pct
+        risk_budget = pv * risk_pct
 
-        # ATR-based sizing (if ATR available)
         if atr and atr > 0 and current_price > 0:
-            stop_distance = atr * self._config.stop_loss_atr_multiplier
-            qty = risk_budget / stop_distance
-            size_usd = qty * current_price
+            stop_distance = Decimal(str(atr)) * Decimal(str(self._config.stop_loss_atr_multiplier))
+            qty = risk_budget / stop_distance if stop_distance > 0 else Decimal('0')
+            size_usd = qty * cp
         else:
-            # Fallback: use AI's suggested size scaled by confidence
-            suggested = decision.suggested_size_pct if decision.suggested_size_pct is not None else 0.1
-            size_usd = investable_cash * suggested * decision.confidence
+            suggested = Decimal(str(decision.suggested_size_pct or 0.1))
+            conf = Decimal(str(decision.confidence or 0))
+            size_usd = ic * suggested * conf
 
-        # Cap by max position size
-        max_size = portfolio_value_usd * self._config.max_position_pct
+        max_size = pv * Decimal(str(self._config.max_position_pct))
         size_usd = min(size_usd, max_size)
+        size_usd = min(size_usd, ic)
 
-        # Cap by available cash
-        size_usd = min(size_usd, investable_cash)
+        floor_low = Decimal(str(
+            self._param_store.get_float('risk.profit_lock_floor_low') if self._param_store else 1.05
+        ))
+        if self._portfolio_floor > 0 and pv < self._portfolio_floor * floor_low:
+            original = size_usd
+            size_usd = size_usd * Decimal('0.5')
+            logger.info(f"{Colors.WARNING}[Risk]{Colors.RESET} Near profit floor: size reduced")
 
-        # Profit lock-in: reduce size if approaching the floor
-        floor_low = (
-            self._param_store.get_float('risk.profit_lock_floor_low')
-            if self._param_store else 1.05
-        )
-        if self._portfolio_floor > 0 and portfolio_value_usd < self._portfolio_floor * floor_low:
-            original_size = size_usd
-            size_usd = size_usd * 0.50  # halve size near floor
-            logger.info(
-                f"{Colors.WARNING}[Risk]{Colors.RESET} "
-                f"Near profit floor (${self._portfolio_floor:,.2f}): "
-                f"size reduced ${original_size:,.2f} -> ${size_usd:,.2f}"
-            )
+        min_trade = Decimal(str(self.MIN_TRADE_SIZE_USD))
+        if size_usd < min_trade:
+            size_usd = Decimal('0')
 
-        # Floor by minimum trade size
-        if size_usd < self.MIN_TRADE_SIZE_USD:
-            size_usd = 0
-
-        return round(size_usd, 2)
+        # Return float for existing call sites (risk of precision loss acknowledged; use .quantize internally)
+        return float(size_usd.quantize(Decimal('0.01')))
 
     def _adaptive_risk_pct(self, portfolio_value_usd: float, previous_peak: float = 0.0) -> float:
         """Scale risk per trade based on portfolio growth and win rate.
