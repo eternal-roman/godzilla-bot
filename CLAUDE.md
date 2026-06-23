@@ -181,6 +181,19 @@ All read via `os.getenv()` after `load_dotenv()`. Never hardcode keys.
 - **Pair/symbol/asset**: `pair` = full symbol string like `BTC/USD`, `asset` = base currency like `BTC`, `symbol` = CCXT exchange symbol
 - **Method prefixes**: `get_` = cached/state access, `fetch_` = external API call, `compute_` = TA math, `calculate_` = business logic math
 
+## Ledger / Exact Money Standards (post 2026-06 audit)
+
+All monetary values, portfolio aggregates, PnL, fees, position sizing, and cost basis **MUST** use exact `Decimal` (via `core.value_objects.Money`, `Price`, `Quantity` or direct `Decimal`) .
+
+- Never store or compute monetary amounts as native `float`.
+- Core VOs now enforce `Money.from_(...)` style (rejects non-integer float at construction).
+- Critical flows are modeled with vendored canonical ledger kernel (`ledger_kernel/`) via `services/financial_kernel.py` (JournalEntry, validate, Ledger.apply, run_trace proofs).
+- FIFO, risk sizing, backtest equity, grid profits, and fills produce or are reconcilable to balanced entries + equation holds.
+- SQLite still uses REAL for storage (practical); all reconstruction and math uses Decimal.
+- Grid accounting remains separate for now but uses Decimal types.
+- See `services/financial_kernel.py:reconcile_trade_fill`, `verify_financial_flow`, `prove_roundtrip_pnl`.
+- New code touching value: run Zero-Skip mentally (kernel expressible? prove equation?).
+
 ## Common Pitfalls
 
 - CCXT uses standard symbols: `BTC/USD` not `XXBTZUSD` or `XBT/USD`

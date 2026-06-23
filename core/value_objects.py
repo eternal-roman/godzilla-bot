@@ -134,15 +134,37 @@ class Quantity:
 
 @dataclass(frozen=True)
 class Money:
-    """Represents a monetary amount with currency."""
+    """Represents a monetary amount with currency.
+
+    Aligned with ledger kernel standards:
+    - Prefer Money.from_ for construction (rejects non-integer floats).
+    - Amount may be negative for PnL/valuations (signed value); for journal lines use positive + side.
+    - Exact Decimal arithmetic.
+    """
 
     amount: Decimal
     currency: str
 
     def __init__(self, amount: Union[str, int, float, Decimal], currency: str) -> None:
+        if isinstance(amount, float) and not amount.is_integer():
+            raise InvalidValueError(
+                "Non-integer float forbidden for Money construction (IEEE754 precision trap). "
+                "Use str, int, or Decimal. See ledger kernel: Money.from_"
+            )
         decimal_amount = Decimal(str(amount))
         object.__setattr__(self, 'amount', decimal_amount)
         object.__setattr__(self, 'currency', currency.upper())
+
+    @classmethod
+    def from_(cls, value: Union[str, int, Decimal], currency: str) -> "Money":
+        """Strict construction matching ledger kernel Money.from_ .
+        Rejects raw non-integer floats explicitly.
+        """
+        if isinstance(value, float):
+            if not value.is_integer():
+                raise InvalidValueError("Non-integer float forbidden; pass str(e.g. '123.45') or Decimal")
+            value = int(value)
+        return cls(value, currency)
 
     def __str__(self) -> str:
         quantized = self.amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
