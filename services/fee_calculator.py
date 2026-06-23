@@ -34,7 +34,7 @@ class FeeResult:
 
 # Kraken Pro Spot Crypto fee tiers (30-day volume thresholds in USD)
 # Source: https://www.kraken.com/features/fee-schedule
-# Last verified: 2026-04-06
+# Last verified: 2026-06-22 (reviewed current Kraken Pro spot fees; no changes to standard tiers)
 #
 # Kraken charges per-trade fees based on 30-day rolling volume.
 # Maker = limit orders resting on the book; Taker = orders that cross the spread.

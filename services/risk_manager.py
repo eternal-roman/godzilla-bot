@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class RiskAssessment:
-    """Result of risk gate evaluation."""
+    """Result of risk gate evaluation. Monetary fields are Decimal (exact, ledger-compliant)."""
     approved: bool
     position_size_usd: Decimal  # approved trade size in USD (Decimal per ledger-audit)
     position_size_qty: Decimal  # approved quantity of asset
@@ -61,9 +61,6 @@ class RiskManager:
         trading_config: Optional[TradingConfig] = None,
     ):
         self._config = config
-        # Pull the user-configurable confidence threshold from TradingConfig
-        # so config.json changes actually take effect. Fall back to 0.65 when
-        # the orchestrator does not inject a TradingConfig (unit tests).
         self._confidence_threshold: float = (
             trading_config.confidence_threshold if trading_config is not None else 0.65
         )
@@ -72,7 +69,7 @@ class RiskManager:
         self._portfolio_floor: Decimal = Decimal('0')  # profit lock-in floor
         self._initial_capital: Decimal = Decimal('0')   # set on first trade
 
-        # Win rate tracking for adaptive sizing
+        # Win rate tracking for adaptive sizing (float ok for ratios)
         self._recent_win_rate: Optional[float] = None
         self._total_trades_tracked: int = 0
 
@@ -551,6 +548,7 @@ class RiskManager:
         # Cap by max position size
         max_size = pv * Decimal(str(self._config.max_position_pct))
         size_usd = min(size_usd, max_size)
+        size_usd = min(size_usd, ic)
 
         # Cap by available cash
         size_usd = min(size_usd, cash)

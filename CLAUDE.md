@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-GodzillaBot v0.4.4 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design.
+GodzillaBot v0.4.5 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design. (Ledger kernel standards applied.)
 
 ## Repository Structure
 
@@ -180,6 +180,19 @@ All read via `os.getenv()` after `load_dotenv()`. Never hardcode keys.
 - **Config keys**: Use modern names (`cycle_interval`, `max_position_pct`, `max_daily_loss_pct`). Legacy names (`query_interval`, `max_position_size`, `max_daily_loss`) still work via fallback
 - **Pair/symbol/asset**: `pair` = full symbol string like `BTC/USD`, `asset` = base currency like `BTC`, `symbol` = CCXT exchange symbol
 - **Method prefixes**: `get_` = cached/state access, `fetch_` = external API call, `compute_` = TA math, `calculate_` = business logic math
+
+## Ledger / Exact Money Standards (post 2026-06 audit)
+
+All monetary values, portfolio aggregates, PnL, fees, position sizing, and cost basis **MUST** use exact `Decimal` (via `core.value_objects.Money`, `Price`, `Quantity` or direct `Decimal`) .
+
+- Never store or compute monetary amounts as native `float`.
+- Core VOs now enforce `Money.from_(...)` style (rejects non-integer float at construction).
+- Critical flows are modeled with vendored canonical ledger kernel (`ledger_kernel/`) via `services/financial_kernel.py` (JournalEntry, validate, Ledger.apply, run_trace proofs).
+- FIFO, risk sizing, backtest equity, grid profits, and fills produce or are reconcilable to balanced entries + equation holds.
+- SQLite still uses REAL for storage (practical); all reconstruction and math uses Decimal.
+- Grid accounting remains separate for now but uses Decimal types.
+- See `services/financial_kernel.py:reconcile_trade_fill`, `verify_financial_flow`, `prove_roundtrip_pnl`.
+- New code touching value: run Zero-Skip mentally (kernel expressible? prove equation?).
 
 ## Common Pitfalls
 
