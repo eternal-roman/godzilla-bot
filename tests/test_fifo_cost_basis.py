@@ -50,8 +50,8 @@ class TestFifoCostBasis:
             _make_trade('buy', 10.0, 100.0, fee=2.50),
         ]
         result = await tracker._calculate_fifo_cost_basis('TEST', 10.0)
-        assert result['total_cost'] == pytest.approx(1002.50)  # 10*100 + 2.50
-        assert result['avg_price'] == pytest.approx(100.25)  # 1002.50 / 10
+        assert float(result['total_cost']) == pytest.approx(1002.50)
+        assert float(result['avg_price']) == pytest.approx(100.25)
 
     async def test_two_buys_no_sell(self, tracker):
         """Cost basis of two buys at different prices."""
@@ -61,8 +61,8 @@ class TestFifoCostBasis:
         ]
         result = await tracker._calculate_fifo_cost_basis('TEST', 10.0)
         # (5*100 + 1.0) + (5*120 + 1.0) = 501 + 601 = 1102
-        assert result['total_cost'] == pytest.approx(1102.0)
-        assert result['avg_price'] == pytest.approx(110.2)  # 1102 / 10
+        assert float(result['total_cost']) == pytest.approx(1102.0)
+        assert float(result['avg_price']) == pytest.approx(110.2)
 
     async def test_fifo_sell_consumes_oldest_lot(self, tracker):
         """After selling 5 units, only the second (newer) buy lot remains."""
@@ -73,8 +73,8 @@ class TestFifoCostBasis:
         ]
         result = await tracker._calculate_fifo_cost_basis('TEST', 5.0)
         # Oldest buy (5@100) consumed by sell. Remaining: 5@200 = 1000
-        assert result['total_cost'] == pytest.approx(1000.0)
-        assert result['avg_price'] == pytest.approx(200.0)
+        assert float(result['total_cost']) == pytest.approx(1000.0)
+        assert float(result['avg_price']) == pytest.approx(200.0)
 
     async def test_partial_sell_splits_lot(self, tracker):
         """A partial sell leaves the unconsumed portion of the oldest lot."""
@@ -85,13 +85,13 @@ class TestFifoCostBasis:
         result = await tracker._calculate_fifo_cost_basis('TEST', 7.0)
         # 3/10 consumed by sell. 7/10 remaining.
         # remaining cost = (10*100 + 5.0) * 7/10 = 1005 * 0.7 = 703.50
-        assert result['total_cost'] == pytest.approx(703.50)
+        assert float(result['total_cost']) == pytest.approx(703.50)
 
     async def test_no_trades_returns_zero(self, tracker):
         """No trades means zero cost basis."""
         result = await tracker._calculate_fifo_cost_basis('TEST', 10.0)
-        assert result['total_cost'] == 0.0
-        assert result['avg_price'] == 0.0
+        assert float(result['total_cost']) == 0.0
+        assert float(result['avg_price']) == 0.0
 
     async def test_fee_included_in_cost(self, tracker):
         """Fees are included in the cost basis (increases cost, decreases P&L)."""
@@ -118,8 +118,8 @@ class TestFifoCostBasis:
         result = await tracker._calculate_fifo_cost_basis('TEST', 7.0)
         # Trim newest first: remove 5@300 entirely (excess=8), then 3@200 partial
         # Remaining: 5@100 = 500, 2@200 = 400 -> total 900, avg 900/7 = ~128.57
-        assert result['total_cost'] == pytest.approx(900.0)
-        assert result['avg_price'] == pytest.approx(900.0 / 7.0)
+        assert float(result['total_cost']) == pytest.approx(900.0)
+        assert float(result['avg_price']) == pytest.approx(900.0 / 7.0)
 
     async def test_holding_cap_with_sells_and_withdrawal(self, tracker):
         """Combination: sells consume oldest lots, then holding cap trims newest."""
@@ -133,8 +133,8 @@ class TestFifoCostBasis:
         # Exchange only has 3 -> trim newest: remove 5@300, then 2@200 partial
         # Remaining: 3@200 = 600
         result = await tracker._calculate_fifo_cost_basis('TEST', 3.0)
-        assert result['total_cost'] == pytest.approx(600.0)
-        assert result['avg_price'] == pytest.approx(200.0)
+        assert float(result['total_cost']) == pytest.approx(600.0)
+        assert float(result['avg_price']) == pytest.approx(200.0)
 
     async def test_holding_cap_preserves_fees(self, tracker):
         """Holding cap correctly scales fees when partially trimming a lot."""
@@ -221,7 +221,7 @@ class TestFifoRealizedPnl:
         # Proceeds: 10*110 = 1100
         # Cost: 10*100 + 10 (buy fee) = 1010
         # P&L: 1100 - 1010 - 5 (sell fee) = 85
-        assert result['pnl_usd'] == pytest.approx(85.0)
+        assert float(result['pnl_usd']) == pytest.approx(85.0)
 
     async def test_ledger_kernel_reconciliation_matches_fifo_intent(self, tracker):
         """Critical path: use financial_kernel to produce and verify balanced JournalEntries for a buy/sell.
