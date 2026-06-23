@@ -548,7 +548,6 @@ class RiskManager:
         # Cap by max position size
         max_size = pv * Decimal(str(self._config.max_position_pct))
         size_usd = min(size_usd, max_size)
-        size_usd = min(size_usd, ic)
 
         # Cap by available cash
         size_usd = min(size_usd, cash)
