@@ -648,13 +648,13 @@ async def test_pnl_consistency_position_entity_vs_portfolio(trade_repo, position
 
     portfolio_pnl = summary.positions[0].pnl_usd
 
-    # Both methods must agree
-    assert entity_pnl == pytest.approx(portfolio_pnl, rel=0.01)
+    # Both methods must agree (cast Decimal to float for approx comparison)
+    assert entity_pnl == pytest.approx(float(portfolio_pnl), rel=0.01)
 
     # Method 3: Manual calculation
     expected_pnl = 1000 * (0.65 - 0.50)  # $150
     assert entity_pnl == pytest.approx(expected_pnl, rel=0.01)
-    assert portfolio_pnl == pytest.approx(expected_pnl, rel=0.01)
+    assert float(portfolio_pnl) == pytest.approx(expected_pnl, rel=0.01)
 
 
 @pytest.mark.asyncio

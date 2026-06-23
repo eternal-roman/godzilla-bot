@@ -6,12 +6,11 @@ All P&L flows through this one module to avoid the old inconsistency bugs.
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Any, Dict, List
 from decimal import Decimal
 
 from constants import get_cash_balance, is_cash_asset, USD_STABLECOINS
 from persistence.repositories import TradeRepository, PositionRepository
-from core.value_objects import Money
 logger = logging.getLogger(__name__)
 
 

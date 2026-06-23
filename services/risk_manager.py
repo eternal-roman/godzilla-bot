@@ -15,7 +15,6 @@ from services.ai_decision_engine import AIDecision
 from services.fee_calculator import calculate_fees
 from services.technical_analysis import SessionContext
 from constants import Colors
-from core.value_objects import Money
 
 logger = logging.getLogger(__name__)
 
