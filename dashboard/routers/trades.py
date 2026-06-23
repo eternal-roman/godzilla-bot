@@ -1,6 +1,7 @@
 """Trade history endpoints (reads from SQLite)."""
 
 from fastapi import APIRouter, Request, Query
+from decimal import Decimal
 
 from dashboard.schemas import TradeResponse
 
@@ -34,6 +35,6 @@ async def get_trades(
             executed_price=r.get("executed_price"),
             stop_loss=r.get("stop_loss"),
             take_profit=r.get("take_profit"),
-            fee_cost=float(fee_cost) if fee_cost is not None else 0.0,
+            fee_cost=Decimal(str(fee_cost)) if fee_cost is not None else Decimal('0'),
         ))
     return result

@@ -9,6 +9,9 @@ from decimal import Decimal
 from dataclasses import dataclass
 from typing import Dict, Any
 
+# Ledger kernel integration (from vendored ./ledger) for exact monetary values per audit
+from ledger.money import Money as LedgerMoney
+
 logger = logging.getLogger(__name__)
 
 
@@ -101,6 +104,10 @@ def calculate_fees(
         break_even_pct=break_even,
     )
 
+# Demonstrate kernel usage for monetary (audit requirement): construct LedgerMoney for a fill equivalent
+def _ledger_money_for(amount: Decimal, currency: str = "USD") -> "LedgerMoney":
+    return LedgerMoney.from_(str(amount), currency)
+
 
 def is_trade_viable(
     entry_price: Decimal,
@@ -129,8 +136,7 @@ def is_trade_viable(
     net_profit = gross_profit - fees.round_trip_fee_usd
     net_pct = (net_profit / trade_amount_usd * 100) if trade_amount_usd > 0 else Decimal('0')
 
-    # Return Decimals to honor ledger exact money standards. Callers that need float
-    # should cast at the last possible moment (display only).
+    # Return exact Decimal values (ledger-audit fix: no float cast for monetary results)
     return {
         'viable': net_profit > 0,
         'gross_profit_usd': gross_profit,

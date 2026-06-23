@@ -376,12 +376,10 @@ class PositionMonitor:
                 if isinstance(fee_info, dict):
                     actual_fee = float(fee_info.get('cost', 0) or 0)
                 if actual_fee > 0:
-                    trade.fee_cost = actual_fee
+                    trade.fee_cost = Decimal(str(actual_fee))
                 else:
                     exec_value = Decimal(str(exec_price)) * Decimal(str(filled_qty))
-                    trade.fee_cost = float(
-                        calculate_fees(exec_value, exit_type='taker').exit_fee_usd
-                    )
+                    trade.fee_cost = calculate_fees(exec_value, exit_type='taker').exit_fee_usd  # Decimal
 
                 # Close the position
                 position.close(Price(exec_price))
@@ -392,7 +390,7 @@ class PositionMonitor:
                     await self._position_repo.save(position, commit=False)
 
                 # Recalculate P&L with actual execution price and fee
-                actual_fee = float(trade.fee_cost)
+                actual_fee = float(trade.fee_cost)  # for local calc only
                 exec_pnl_usd = None
                 exec_pnl_pct = None
                 if self._portfolio_tracker is not None:

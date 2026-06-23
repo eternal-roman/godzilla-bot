@@ -61,7 +61,7 @@ class TradeResponse(BaseModel):
     executed_price: Optional[float] = None
     stop_loss: Optional[float] = None
     take_profit: Optional[float] = None
-    fee_cost: float = 0.0
+    fee_cost: Decimal = Decimal('0')  # fixed to Decimal (ledger-audit)
 
 
 class DecisionResponse(BaseModel):

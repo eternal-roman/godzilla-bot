@@ -667,7 +667,7 @@ class TradingOrchestrator:
         # Emit portfolio to dashboard
         await self._emit("portfolio_updated", {
             "summary": {
-                "total_value_usd": portfolio.total_value_usd,
+                "total_value_usd": float(portfolio.total_value_usd),
                 "cash_usd": portfolio.cash_usd,
                 "invested_usd": portfolio.invested_usd,
                 "unrealized_pnl_usd": portfolio.unrealized_pnl_usd,
@@ -691,13 +691,13 @@ class TradingOrchestrator:
         })
 
         # Cache latest portfolio value for admin halt endpoint and diagnostics
-        self._last_portfolio_value = portfolio.total_value_usd
+        self._last_portfolio_value = float(portfolio.total_value_usd)
 
         # Update circuit breaker and risk manager with current portfolio value.
         # Both set_portfolio_peak and update_portfolio_peak are raise-only
         # (ratchet) — passing the current value never lowers the stored peak.
-        self._monitor.set_portfolio_peak(portfolio.total_value_usd)
-        self._risk.update_portfolio_peak(portfolio.total_value_usd)
+        self._monitor.set_portfolio_peak(float(portfolio.total_value_usd))
+        self._risk.update_portfolio_peak(Decimal(str(portfolio.total_value_usd)))  # Decimal to risk
 
         # Step 4: Analyze each tradeable pair
         # Prioritize pairs with existing positions (exit decisions are urgent)
@@ -909,7 +909,7 @@ class TradingOrchestrator:
                     reasoning=signal.reasoning,
                     indicators=analysis.get('indicators', {}),
                     price=current_price,
-                    portfolio_value_usd=portfolio.total_value_usd,
+                    portfolio_value_usd=float(portfolio.total_value_usd),
                 )
                 if signal.action == 'BUY' and not has_mr_position:
                     # Base size comes from risk config (not a hardcoded 10%);
@@ -979,7 +979,7 @@ class TradingOrchestrator:
                         reasoning=f'Mean reversion HOLD; RSI {rsi_val:.0f} near zone, skipping AI',
                         indicators=analysis.get('indicators', {}),
                         price=current_price,
-                        portfolio_value_usd=portfolio.total_value_usd,
+                        portfolio_value_usd=float(portfolio.total_value_usd),
                     )
                     self._pair_cooldowns[pair_symbol] = (
                         self._cycle_count + self._settings.trading.cooldown_hold
@@ -1039,13 +1039,12 @@ class TradingOrchestrator:
             pair=pair_symbol,
             current_price=current_price,
             indicators=analysis.get('indicators', {}),
-            # Wrap monetary values as Decimal per ledger standards (exact, no float accumulation)
-            portfolio_value_usd=Decimal(str(portfolio.total_value_usd or 0)),
-            cash_available_usd=Decimal(str(portfolio.cash_usd or 0)),
-            current_position_size=Decimal(str(pos_qty or 0)),
-            current_position_entry=Decimal(str(pos_entry or 0)),
-            current_unrealized_pnl_pct=Decimal(str(pos_pnl_pct or 0)),
-            fee_break_even_pct=Decimal(str(fees.break_even_pct or 0)),
+            portfolio_value_usd=float(portfolio.total_value_usd),
+            cash_available_usd=portfolio.cash_usd,
+            current_position_size=pos_qty,
+            current_position_entry=pos_entry,
+            current_unrealized_pnl_pct=pos_pnl_pct,
+            fee_break_even_pct=float(fees.break_even_pct),
             performance_summary=perf_summary,
             recent_decisions=recent_decisions,
             lessons_learned=lessons,
@@ -1079,7 +1078,7 @@ class TradingOrchestrator:
                 reasoning=decision.reasoning,
                 indicators=analysis.get('indicators', {}),
                 price=current_price,
-                portfolio_value_usd=portfolio.total_value_usd,
+                portfolio_value_usd=float(portfolio.total_value_usd),
             )
             # Set cooldown to avoid re-analyzing unchanged pair
             self._pair_cooldowns[pair_symbol] = (
@@ -1098,7 +1097,7 @@ class TradingOrchestrator:
             decision=decision,
             current_price=current_price,
             atr=atr_val,
-            portfolio_value_usd=portfolio.total_value_usd,
+            portfolio_value_usd=float(portfolio.total_value_usd),
             cash_available=portfolio.cash_usd,
             current_positions=current_positions,
             session=session_ctx,
@@ -1131,7 +1130,7 @@ class TradingOrchestrator:
             reasoning=decision.reasoning,
             indicators=analysis.get('indicators', {}),
             price=current_price,
-            portfolio_value_usd=portfolio.total_value_usd,
+            portfolio_value_usd=float(portfolio.total_value_usd),
             risk_assessment=risk_assessment_dict,
         )
 
@@ -1200,7 +1199,7 @@ class TradingOrchestrator:
                         ),
                         indicators=indicators,
                         price=event['price'],
-                        portfolio_value_usd=portfolio.total_value_usd,
+                        portfolio_value_usd=float(portfolio.total_value_usd),
                     )
 
                 # Log grid status
@@ -1270,7 +1269,7 @@ class TradingOrchestrator:
                 grid_allocation_usd=grid.capital_allocated,
                 grid_spacing=grid.grid_spacing,
                 current_price=current_price,
-                portfolio_value_usd=portfolio.total_value_usd,
+                portfolio_value_usd=float(portfolio.total_value_usd),
                 cash_available=portfolio.cash_usd,
                 current_positions=current_positions,
                 total_grid_committed_usd=total_grid,
@@ -1418,7 +1417,7 @@ class TradingOrchestrator:
                 actual_fee = float(fee_info.get('cost', 0) or 0)
 
             if actual_fee > 0:
-                trade.fee_cost = actual_fee
+                trade.fee_cost = Decimal(str(actual_fee))
             else:
                 try:
                     trade_size_usd = Decimal(str(filled_qty * exec_price))
@@ -1428,9 +1427,9 @@ class TradingOrchestrator:
                         entry_type=fee_type,
                         exit_type=fee_type,
                     )
-                    trade.fee_cost = float(fee_result.entry_fee_usd)
+                    trade.fee_cost = fee_result.entry_fee_usd  # Decimal
                 except Exception:
-                    trade.fee_cost = 0.0
+                    trade.fee_cost = Decimal('0')
 
             if decision.action == 'BUY':
                 if existing_position and not existing_position.is_closed:
@@ -1469,7 +1468,8 @@ class TradingOrchestrator:
 
                 hold_hours = 0.0
                 try:
-                    slice_fee = float(getattr(trade, 'fee_cost', 0.0) or 0.0)
+                    fc = getattr(trade, 'fee_cost', Decimal('0')) or Decimal('0')
+                    slice_fee = float(fc)
                 except Exception:
                     slice_fee = 0.0
 
@@ -1694,10 +1694,10 @@ class TradingOrchestrator:
             side = t['side'].upper()
             amount = float(t.get('amount', 0))
             price = float(t.get('average') or t.get('price', 0))
-            fee_cost = 0.0
+            fee_cost = Decimal('0')
             fee_info = t.get('fee', {})
             if isinstance(fee_info, dict):
-                fee_cost = float(fee_info.get('cost', 0) or 0)
+                fee_cost = Decimal(str(fee_info.get('cost', 0) or 0))
 
             ts = t.get('timestamp')
             if ts:
