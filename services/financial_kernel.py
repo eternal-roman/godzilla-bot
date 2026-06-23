@@ -26,13 +26,12 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from ledger_kernel.money import Money
-from ledger_kernel.account import Account, AccountType
+from ledger_kernel.account import Account
 from ledger_kernel.journal import (
-    JournalEntry, make_line, create_balanced_entry, create_entry,
-    validate_entry, ValidationResult
+    JournalEntry, create_balanced_entry, validate_entry, ValidationResult
 )
 from ledger_kernel.ledger import empty_ledger, Ledger
-from ledger_kernel.verify import run_trace, TraceReplayResult, CanonicalFinancialArtifact, validate_canonical_artifact
+from ledger_kernel.verify import run_trace, validate_canonical_artifact
 from ledger_kernel.trading import make_accounts_for_trading, reconcile_buy_fill as _kernel_reconcile_buy
 
 logger = __import__('logging').getLogger(__name__)

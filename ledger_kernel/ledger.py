@@ -7,7 +7,6 @@ Use successive .apply(entry) and inspect snapshots/balances/equation at every ch
 
 from dataclasses import dataclass
 from typing import List, Optional, Dict, Tuple, Any
-from decimal import Decimal
 import hashlib
 
 from .money import Money

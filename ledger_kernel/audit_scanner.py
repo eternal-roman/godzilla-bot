@@ -9,7 +9,6 @@ Outputs inventory like the TS version.
 import ast
 import argparse
 import json
-import os
 import re
 from pathlib import Path
 from typing import List, Dict

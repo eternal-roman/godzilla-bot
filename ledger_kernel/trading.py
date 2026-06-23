@@ -8,13 +8,12 @@ ledger state.
 Everything goes through Money + create + apply.
 """
 
-from typing import Optional, List, Dict, Any
+from typing import List, Dict, Any
 from decimal import Decimal
 
 from .money import Money
 from .account import Account, AccountType
 from .journal import create_balanced_entry, JournalEntry
-from .ledger import Ledger
 from .verify import run_trace, TraceReplayResult
 
 

@@ -13,7 +13,6 @@ Faithful port of TS src/core/money.ts semantics:
 
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation, getcontext
 from typing import Optional, Any, Union, List
-import json
 
 def _quantize(d: Decimal, scale: int, rounding: Any = None) -> Decimal:
     """Helper to quantize to currency scale, mirroring decimal.js toDecimalPlaces behavior."""

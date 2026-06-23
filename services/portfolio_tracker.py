@@ -11,7 +11,6 @@ from decimal import Decimal
 
 from constants import get_cash_balance, is_cash_asset, USD_STABLECOINS
 from persistence.repositories import TradeRepository, PositionRepository
-from core.value_objects import Money
 logger = logging.getLogger(__name__)
 
 
