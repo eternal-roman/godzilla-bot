@@ -233,3 +233,22 @@ These remain specified in GB-ACCT-PLAN; this PR is the **dependency foundation**
 4. Re-import of same venue trade id does not duplicate (A-01).
 5. fee_currency persisted.
 6. Full existing test suite green + new accounting tests.
+
+---
+
+## Execution log (2026-07-10)
+
+| Task | Status | Evidence |
+|---|---|---|
+| Plan + 2 reviews | Done | This file + GB-ACCT-PLAN |
+| T1 Fees | Done | `test_accounting_fees.py` + updated `TestFeeCalculator` |
+| T2 Monitor FIFO | Done | `test_accounting_monitor_fifo.py`; position_monitor reorder |
+| T3 Fail-closed | Done | `test_oversell_under_relieved` |
+| T4 Identity | Done | `test_accounting_identity.py` |
+| T5 Fee currency | Done | identity test + entity/repo |
+| T6 Accounting pkg | Done | events + recon modules |
+| T7 Snapshot/recon | Done | script + orchestrator build_report |
+| T8 Full suite | **PASS** | `pytest tests/ -q` 100% green |
+| Commit | `50bc578` on `feat/accounting-remediation-phase1` |
+
+**Not in this PR (next):** Python ledger shadow postings, grid→trades, order lifecycle outbox, live TradeVolume wired into risk path every cycle (API method exists).
