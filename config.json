@@ -1,0 +1,59 @@
+{
+  "trading": {
+    "mode": "dry_run",
+    "pairs": [
+      "BTC/USD",
+      "ETH/USD",
+      "ADA/USD",
+      "SOL/USD"
+    ],
+    "excluded_pairs": [],
+    "intervals": [
+      "1h",
+      "4h"
+    ],
+    "confidence_threshold": 0.65,
+    "cycle_interval": 900,
+    "position_check_interval": 60,
+    "min_trade_size_usd": 10,
+    "max_trade_size_usd": 5000,
+    "db_path": "data/godzillabot.db",
+    "scanner_enabled": true,
+    "scanner_top_n": 5
+  },
+  "exchange": {
+    "name": "kraken",
+    "rate_limit_per_minute": 20,
+    "timeout": 30,
+    "retry_attempts": 3,
+    "retry_delay": 1
+  },
+  "risk": {
+    "max_position_pct": 0.1,
+    "max_daily_loss_pct": 0.05,
+    "max_open_positions": 5,
+    "stop_loss_atr_multiplier": 2,
+    "trailing_stop_enabled": true,
+    "trailing_stop_atr_multiplier": 1.5,
+    "emergency_drawdown_pct": 0.1
+  },
+  "ai": {
+    "enabled": true,
+    "provider": "xai",
+    "model": "grok-4-1-fast-reasoning",
+    "temperature": 0.2
+  },
+  "logging": {
+    "level": "INFO",
+    "console_enabled": true,
+    "file_enabled": true
+  },
+  "reconciliation": {
+    "enabled": true,
+    "auto_repair": false
+  },
+  "backtest": {
+    "slippage_pct": 0,
+    "half_spread_pct": 0
+  }
+}

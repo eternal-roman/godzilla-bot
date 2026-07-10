@@ -1,0 +1,66 @@
+# GodzillaBot v0.5.2 — Cursor rules
+
+AI-enhanced Kraken bot: Grok trend signals, regime multi-strategy routing, 10-gate risk. Repo/package: **godzilla-bot**.
+
+## Layout
+
+```
+core/          entities, value_objects, enums
+services/      TA, AI, risk, portfolio, fees, strategies, WS, learning,
+               backtester, accounting/ (shadow ledger, recon, lifecycle)
+exchange/      kraken_adapter (CCXT)
+persistence/   database, repositories
+bot/           orchestrator + optional headless admin halt
+ui/            console_app
+dashboard/     FastAPI + routers
+frontend/      React 19 + Vite SPA
+ledger/        vendored double-entry kernel (shadow only; do not edit casually)
+main.py, config.py, config.json, start_all.bat, start_dev.bat
+```
+
+## Docs (do not invent new status files)
+
+README.md, CHANGELOG.md, SECURITY.md, CLAUDE.md, LICENSE.  
+Historical plans only: `docs/plans/`, `docs/superpowers/plans/`.
+## Conventions
+
+- Files: snake_case; tests: `tests/test_*.py`
+- Portfolio value: `portfolio_value_usd`
+- Indicators: `IndicatorResult` → `.value` (incl. ATR)
+- MarketContext PnL: `current_unrealized_pnl_pct`
+- Config: `cycle_interval`, `max_position_pct`, `max_daily_loss_pct`
+- Money: Decimal / Money / Price / Quantity — never float for basis or risk math
+- CCXT symbols: `BTC/USD` not Kraken internal IDs
+- Console: no Unicode emoji (Windows)
+
+## Fees
+
+`fee_calculator.py` is source of truth. Prefer live TradeVolume. Starter tier: **0.16% maker / 0.26% taker** (0.42% RT). No inflation. Single-leg fee recording.
+
+## FIFO / shadow basis
+
+1. Buys chronological 2. Sells relieve oldest first 3. Weighted avg only on remaining lots  
+4. Portfolio prefers shadow `open_basis` when wired; float FIFO is the fallback  
+5. Shadow lot cost = notional + entry fee; sell proceeds net exit fee (parity with FIFO)
+
+## AI
+
+xAI Grok (`grok-4-1-fast-reasoning`); structured BUY/SELL/HOLD; **HOLD on any failure**.
+
+## Risk (defaults)
+
+~2% risk/trade · R:R ≥ 1.5 · daily loss 5% · cash reserve 20% · max 5 positions · all entries through gates
+
+## Env
+
+```
+KRAKEN_API_KEY / KRAKEN_SECRET_KEY / XAI_API_KEY
+```
+
+## Versioning
+
+SemVer + Keep a Changelog. Canonical version: `pyproject.toml`. Sync banner/version strings listed in CLAUDE.md. No `[Unreleased]` section.
+
+## Logging tags
+
+`[System]` purple · `[Success]` green · `[Error]` red · `[Warning]` yellow · `[Info]`/`[Market Data]`/`[AI]` cyan · `[Risk]` green/yellow · `[Executed]` green

@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Single install path: pyproject is source of truth (includes [dev] extras).
+          pip install -e ".[dev]"
+          # requirements.txt must stay installable for operators who use it.
+          pip install -r requirements.txt
+
+      - name: Run unit and integration tests
+        run: python -m pytest tests/ -v --tb=short
+
+      - name: Verify imports
+        run: |
+          python -c "from config import load_settings; print('config OK')"
+          python -c "from core import Trade, Position, MarketData; print('core OK')"
+          python -c "from core.value_objects import Price, Quantity, TradingPair; print('core.value_objects OK')"
+          python -c "from core.enums import TradeSide, TradeStatus, OrderType; print('core.enums OK')"
+          python -c "from services.technical_analysis import compute_rsi, compute_macd, compute_atr, analyze_pair; print('TA OK')"
+          python -c "from services.fee_calculator import calculate_fees, get_fee_rates; print('fees OK')"
+          python -c "from services.risk_manager import RiskManager; print('risk OK')"
+          python -c "from services.ai_decision_engine import AIDecisionEngine, MarketContext; print('AI OK')"
+          python -c "from services.grid_strategy import GridStrategy; print('grid OK')"
+          python -c "from services.mean_reversion_strategy import MeanReversionStrategy; print('MR OK')"
+          python -c "from services.backtester import Backtester; print('backtester OK')"
+          python -c "from services.pair_scanner import PairScanner; print('scanner OK')"
+          python -c "from services.position_monitor import PositionMonitor; print('monitor OK')"
+          python -c "from services.trade_journal import TradeJournal; print('journal OK')"
+          python -c "from services.sentiment_service import SentimentService; print('sentiment OK')"
+          python -c "from services.market_data_service import MarketDataService; print('market_data OK')"
+          python -c "from exchange.kraken_adapter import KrakenExchangeAdapter, KrakenAssetMapper; print('exchange OK')"
+          python -c "from services.strategy_engine import StrategyEngine; print('strategy OK')"
+          python -c "from services.portfolio_tracker import PortfolioTracker; print('portfolio OK')"
+          python -c "from services.accounting import FillEvent, ShadowLedger, OrderLifecycleStore; print('accounting OK')"
+          python -c "from services.websocket_feed import KrakenWebSocketFeed; print('websocket OK')"
+          python -c "from persistence.database import Database; print('database OK')"
+          python -c "from persistence.repositories import TradeRepository, PositionRepository, MarketDataRepository; print('repos OK')"
+          python -c "from bot.orchestrator import TradingOrchestrator; print('orchestrator OK')"
+          python -c "from ui.console_app import ConsoleApplication; print('ui OK')"
+          python -c "from constants import Colors; print('constants OK')"
+          python -c "from logging_setup import setup_logging; print('logging OK')"
+          python -c "from dashboard.app import create_app; print('dashboard OK')"
+          python -c "from dashboard.event_bus import EventBus, BotState; print('event_bus OK')"
+          python -c "from dashboard.ws_manager import WebSocketManager; print('ws_manager OK')"
+
+      - name: Verify packaging name and no legacy package
+        run: |
+          python -c "
+          import re, tomllib
+          from pathlib import Path
+          data = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))
+          name = data['project']['name']
+          assert name == 'godzilla-bot', f'expected package name godzilla-bot, got {name!r}'
+          print(f'package name OK: {name}')
+          try:
+              import godzillabot  # noqa: F401
+              raise AssertionError('legacy godzillabot package must not be importable')
+          except ImportError:
+              print('confirmed: legacy godzillabot package removed')
+          "
+
+      - name: Verify version consistency
+        run: |
+          python -c "
+          import re, sys, json
+          # Read version from pyproject.toml (canonical source)
+          with open('pyproject.toml') as f:
+              match = re.search(r'version\s*=\s*\"(.+?)\"', f.read())
+              version = match.group(1)
+          # Check main.py
+          with open('main.py') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'main.py missing v{version}'
+          # Check ui/console_app.py
+          with open('ui/console_app.py') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'ui/console_app.py missing v{version}'
+          # Check README.md
+          with open('README.md') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'README.md missing v{version}'
+          # Check CLAUDE.md
+          with open('CLAUDE.md') as f:
+              content = f.read()
+              assert f'v{version}' in content or version in content, f'CLAUDE.md missing v{version}'
+          # Check .cursorrules
+          with open('.cursorrules') as f:
+              content = f.read()
+              assert f'v{version}' in content or version in content, f'.cursorrules missing v{version}'
+          # Check dashboard/app.py
+          with open('dashboard/app.py') as f:
+              content = f.read()
+              assert f'version=\"{version}\"' in content or version in content, f'dashboard/app.py missing {version}'
+          # Check frontend/package.json
+          with open('frontend/package.json') as f:
+              pkg = json.load(f)
+              assert pkg['version'] == version, f'frontend/package.json version {pkg[\"version\"]} != {version}'
+          # Check frontend Sidebar.tsx
+          with open('frontend/src/components/Layout/Sidebar.tsx') as f:
+              content = f.read()
+              assert f'v{version}' in content, f'Sidebar.tsx missing v{version}'
+          print(f'version v{version} consistent across all files')
+          "
+
+      - name: Lint ParameterStore usage
+        run: python scripts/lint_param_store.py
+
+      - name: Lint unused imports (tight gate)
+        # Vendored ledger kernel is a reference copy — not linted as app code
+        run: ruff check --select F401 --exclude tests/ --exclude ledger/ .
+
+      - name: Run full ruff configuration (advisory)
+        # Uses the rule set from pyproject.toml so new errors are surfaced
+        # without hard-failing the build on pre-existing warnings.
+        run: ruff check --exclude tests/ --exclude ledger/ . || true
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck and production build
+        run: npm run build

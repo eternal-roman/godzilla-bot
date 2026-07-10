@@ -1,0 +1,134 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "godzilla-bot"
+version = "0.5.2"
+description = "AI-Enhanced Cryptocurrency Trading Bot using xAI Grok"
+authors = [{name = "GodzillaBot Team", email = "dev@godzillabot.com"}]
+license = {text = "MIT"}
+readme = "README.md"
+requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+
+dependencies = [
+    "ccxt>=4.1.0,<5.0.0",
+    "numpy>=1.24.0,<3.0.0",
+    "aiohttp>=3.9.0,<4.0.0",
+    "aiosqlite>=0.19.0",
+    "python-dotenv>=1.0.0",
+    "openai>=1.0.0",
+    "python-kraken-sdk>=3.2.0,<4.0.0",
+    # Dashboard deps are required for ``main.py --dashboard`` which is the
+    # recommended run mode. Keep them in core so ``pip install godzilla-bot``
+    # (or ``pip install .``) gives a working install (matches requirements.txt).
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
+    "pydantic>=2.0.0,<3.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.11.0",
+    "mypy>=1.7.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/eternal-roman/godzilla-bot"
+Repository = "https://github.com/eternal-roman/godzilla-bot"
+Issues = "https://github.com/eternal-roman/godzilla-bot/issues"
+Changelog = "https://github.com/eternal-roman/godzilla-bot/blob/main/CHANGELOG.md"
+
+[project.scripts]
+godzillabot = "main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["bot*", "core*", "dashboard*", "exchange*", "persistence*", "services*", "ui*"]
+
+# Top-level single-file modules that live at the repo root and are
+# imported by ``main:main`` / the service modules. They must be listed
+# explicitly so the wheel install (``pip install .``) picks them up.
+[tool.setuptools]
+py-modules = ["main", "config", "constants", "logging_setup"]
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+addopts = "-ra -q --strict-markers"
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "integration: marks tests as integration tests",
+]
+asyncio_mode = "auto"
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = false
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+follow_imports = "normal"
+ignore_missing_imports = true
+
+[tool.black]
+line-length = 88
+target-version = ['py311']
+include = '\.pyi?$'
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "C",   # flake8-comprehensions
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",  # line too long (handled by black)
+    "B008",  # do not perform function calls in argument defaults
+    "C901",  # too complex
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+
+[tool.coverage.run]
+branch = true
+parallel = true
+omit = [
+    "*/tests/*",
+    "*/test_*.py",
+    "*/__init__.py",
+]
+
+[tool.coverage.report]
+precision = 2
+show_missing = true
+skip_covered = false
