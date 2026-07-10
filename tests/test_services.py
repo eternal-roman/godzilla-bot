@@ -29,19 +29,19 @@ class TestFeeCalculator:
     """Non-duplicative fee behaviors (schedule authority lives in test_accounting_fees)."""
 
     def test_tier_10k_rates(self):
-        """$10K+ tier: 0.14% maker, 0.24% taker."""
+        """$10K+ (Tier 3): maker 0.22%, taker 0.38%."""
         rates = get_fee_rates(Decimal('15000'))
-        assert rates.maker == Decimal('0.0014')
-        assert rates.taker == Decimal('0.0024')
+        assert rates.maker == Decimal('0.0022')
+        assert rates.taker == Decimal('0.0038')
 
     def test_no_2x_inflation(self):
-        """CRITICAL: Fees must NOT be doubled. Old bug had 2x weighting."""
+        """Double-taker path must not invent a third fee leg."""
         fees = calculate_fees(
             Decimal('10000'), entry_type='taker', exit_type='taker',
         )
-        # At tier 0 taker: 0.26% * 2 (entry+exit) = 0.52% total = $52
-        assert float(fees.round_trip_fee_usd) == pytest.approx(52.0, abs=0.1)
-        assert float(fees.round_trip_fee_usd) < 60
+        # Tier 1 taker 0.80% * 2 = 1.60% → $160 on $10k
+        assert float(fees.round_trip_fee_usd) == pytest.approx(160.0, abs=0.1)
+
 
     def test_maker_fees_lower(self):
         """Maker orders should have lower fees than taker."""
@@ -314,10 +314,10 @@ class TestRiskManager:
         d = AIDecision(
             action='BUY', confidence=0.85, reasoning='test',
             pair='ADA/USD', suggested_size_pct=0.1,
-            stop_loss_pct=0.005, take_profit_pct=0.002,  # 0.2% target (fees are ~0.42%)
+            stop_loss_pct=0.005, take_profit_pct=0.002,  # 0.2% target (RT fees ~1.20% Tier 1)
         )
         r = self.rm.assess_trade(d, 0.65, 0.02, 60000, 20000, {})
-        # Should be rejected either by R:R or fee viability
+        # Rejected by R:R and/or fee viability
         assert not r.approved
 
     def test_gate_win_rate_scaling(self):

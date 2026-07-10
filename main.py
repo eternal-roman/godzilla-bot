@@ -1,4 +1,4 @@
-"""GodzillaBot v0.5.2 - AI-Enhanced Cryptocurrency Trading Bot.
+"""GodzillaBot v0.5.3.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -18,7 +18,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v0.5.2 - AI-Enhanced Cryptocurrency Trading Bot',
+        description='GodzillaBot v0.5.3',
     )
     parser.add_argument(
         '--backtest', action='store_true',

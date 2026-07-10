@@ -1,39 +1,33 @@
-# GodzillaBot — Agent / maintainer notes
+# GodzillaBot — maintainer notes
 
-v0.5.2 · Python 3.11+ · async · DDD layers · exact money (Decimal / ledger kernel)
+v0.5.3 · Python 3.11+ · async · DDD · exact money (Decimal / `ledger/`)
 
-**Repo:** `godzilla-bot` ([github.com/eternal-roman/godzilla-bot](https://github.com/eternal-roman/godzilla-bot))  
-**Package:** `godzilla-bot` · **CLI:** `godzillabot` · **Brand:** GodzillaBot (UI/titles)
+**Package:** `godzilla-bot` · **CLI:** `godzillabot` · **Brand:** GodzillaBot (UI)
 
 ## Layout
 
 ```
-core/           entities, value_objects, enums (no external deps)
-services/       TA, AI, risk, portfolio, fees, strategies, WS, learning,
-                accounting/ (shadow ledger, recon, lifecycle)
+core/           entities, value_objects, enums
+services/       TA, AI, risk, portfolio, fees, strategies, WS, learning, accounting/
 exchange/       kraken_adapter (CCXT, nonces)
 persistence/    SQLite WAL, repositories
 bot/            dual-speed orchestrator (analysis ~5–30m, monitor ~10–60s)
 ui/             headless console
-dashboard/      FastAPI + WS; routers/* (14 REST modules)
-frontend/       React 19 + TS + Vite + Zustand + Recharts (6 pages)
+dashboard/      FastAPI + WS; routers/*
+frontend/       React 19 + TS + Vite + Zustand + Recharts
+ledger/         vendored kernel (shadow only; re-copy from upstream, do not edit casually)
 main.py         --dry-run | --live | --backtest | --optimize | --dashboard
 config.json     operator settings (defaults in config.py)
-start_all.bat / start_dev.bat
 ```
-
-Vendored ledger: root `ledger/` only (shadow accounting via `kernel_import`). Do not edit casually — re-copy from upstream.
 
 ## Run
 
 ```bash
 pip install -r requirements.txt   # or pip install -e ".[dev]"
 python main.py --dashboard --dry-run --port 8080
-python main.py --dry-run
-python main.py --live
+python main.py --dry-run | --live
 python main.py --backtest --pair BTC/USD --bars 720 --capital 600
-python main.py --backtest --optimize --pair ETH/USD --bars 2000
-python -m pytest tests/ -v        # ~300+ tests (incl. accounting integrity)
+python -m pytest tests/ -v
 ```
 
 `.env`: `KRAKEN_API_KEY`, `KRAKEN_SECRET_KEY`, `XAI_API_KEY`  
@@ -43,12 +37,12 @@ Optional: `GODZILLABOT_DASHBOARD_TOKEN`, `GODZILLABOT_ADMIN_TOKEN`
 
 | Regime | Strategy |
 |--------|----------|
-| Uptrend | Trend following (Grok) |
+| Uptrend | Trend (Grok) |
 | Ranging | Grid (Donchian + ATR) |
-| Downtrend / ranging | Mean reversion (RSI under 25, BB%B under 0.1); MR enforces own gate |
-| Strong downtrend | Cash preservation (no new entries) |
+| Down / ranging | Mean reversion (RSI < 25, BB%B < 0.1) |
+| Strong down | Cash (no new entries) |
 
-Regime switch needs `regime_stability_required` consecutive observations (default 2).
+Regime switch: `regime_stability_required` consecutive obs (default 2).
 
 ## Risk gates (0–9)
 
@@ -56,7 +50,7 @@ Regime switch needs `regime_stability_required` consecutive observations (defaul
 
 ## Indicators
 
-RSI14, MACD, ATR, BB(20,2σ), EMA 9/21/55, Donchian 20+55 (both weighted), OBV, trend strength. All return `IndicatorResult` — use `.value` for the float.
+RSI14, MACD, ATR, BB(20,2σ), EMA 9/21/55, Donchian 20+55, OBV, trend strength. Return `IndicatorResult` — use `.value`.
 
 ## Naming
 
@@ -64,66 +58,59 @@ RSI14, MACD, ATR, BB(20,2σ), EMA 9/21/55, Donchian 20+55 (both weighted), OBV, 
 |---------|------|
 | Portfolio value | `portfolio_value_usd` |
 | Unrealized PnL % | `current_unrealized_pnl_pct` |
-| Config | `cycle_interval`, `max_position_pct`, `max_daily_loss_pct` (legacy aliases still load) |
-| pair / asset / symbol | `BTC/USD` / `BTC` / CCXT symbol |
+| Config | `cycle_interval`, `max_position_pct`, `max_daily_loss_pct` |
+| pair / asset | `BTC/USD` / `BTC` (CCXT symbols) |
 | Methods | `get_` cache, `fetch_` API, `compute_` TA, `calculate_` business math |
 
 ## Money / ledger
 
-- Monetary math: `Decimal` / `Money` / `Price` / `Quantity` — **no native float for decisioning or basis**.
-- Shadow posts: `services/accounting` + `kernel_import` (`ledger/` only — no `third_party` / `ledger_kernel` copies).
-- Lot economics: open basis includes entry fee; dispose proceeds net exit fee (matches float FIFO).
+- Decisioning/basis: `Decimal` / `Money` / `Price` / `Quantity` — no float.
+- Shadow: `services/accounting` + `kernel_import` → root `ledger/` only.
+- Lot open basis = notional + entry fee; dispose proceeds net exit fee.
 - Portfolio basis: shadow `open_basis` when set, else float FIFO from trade history.
-- SQLite stores REAL; reconstruct with Decimal.
-- Grid fills: `grid_orders` **and** `trades` + shadow (v0.5.2).
+- SQLite REAL storage; reconstruct with Decimal. Grid fills → `grid_orders` + `trades` + shadow.
 
 ## Fees
 
-Source of truth: `fee_calculator.py` (live TradeVolume preferred over static tiers). Starter (tier 0): **maker 0.16% / taker 0.26%** (round-trip 0.42%). Never inflate. Single-leg recording (BUY entry fee, SELL exit fee). See README fee table.
+`fee_calculator.py`: live TradeVolume preferred. Static fallback = Spot Crypto volume tiers (2026-07-09). Tier 1 offline: **maker 0.40% / taker 0.80%** (RT 1.20%). Single-leg fee recording. See README table.
 
-## Kraken (must-know)
+## Kraken
 
-- Symbols: CCXT standard (`BTC/USD`), not `XXBTZUSD`.
-- Nonce: ns precision, strict increase, ≤3 retries + backoff; raise nonce window or rotate key if stuck.
-- Rate: Pro counter max 20, decay 1/s; CCXT `rateLimit` 1500 ms margin.
+- Symbols: CCXT (`BTC/USD`), not `XXBTZUSD`.
+- Nonce: ns, strict increase, ≤3 retries + backoff.
+- REST counter: Pro max 20, decay 1/s; CCXT `rateLimit` 1500 ms margin.
+  ([docs](https://docs.kraken.com/exchange/guides/rest/ratelimits))
 - OHLCV: max 720 candles/request; sleep 1s between pages.
-- WS v2: `ticker` + `book` (default depth 25); backoff 5s→300s, max 50 attempts.
-- Min sizes: BTC 0.0001, ETH 0.01, fiat ~5; code floor `min_trade_size_usd` 10.
-- Refs: [auth](https://docs.kraken.com/api/docs/guides/spot-rest-auth) · [limits](https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits) · [fees](https://www.kraken.com/features/fee-schedule) · [WS](https://docs.kraken.com/api/docs/websocket-v2/add_order)
+- WS v2: `ticker` + `book` (depth 25 default); backoff 5s→300s, max 50 attempts.
+- Min sizes (typical): BTC 0.0001, ETH 0.01, fiat ~5; code floor `min_trade_size_usd` 10.
+- Fees: [schedule](https://www.kraken.com/features/fee-schedule) · [cross-platform tiers](https://support.kraken.com/articles/cross-platform-fee-tier-changes)
 
 ## Pitfalls
 
 - `Price.__sub__` → `Decimal` (intentional).
-- `TradingPair.from_symbol()` only (no `from_string`).
-- Circuit breaker halt is **permanent** until restart.
-- Unknown cost basis → $0 PnL display, not phantom profit; enable `sync_trade_history`.
+- `TradingPair.from_symbol()` only.
+- Circuit breaker halt permanent until restart.
+- Unknown cost basis → $0 PnL display (not phantom profit); enable `sync_trade_history`.
 - Cooldowns (cycles): HOLD 1, risk reject 2, SL 4.
-- Scanner full run every `scanner_cycle_frequency` cycles (default 4).
+- Scanner full run every `scanner_cycle_frequency` (default 4).
 - Limit fill wait: `limit_order_timeout` default 120s.
-- Windows: Ctrl+Break to stop; no emoji in console.
+- Windows: Ctrl+Break; no emoji in console.
 
 ## DB
 
-Startup: close orphan OPEN journal older than 48h (SKIPPED); purge market_data older than 7d, ohlcv older than 90d.  
+Startup: close orphan OPEN journal >48h (SKIPPED); purge market_data >7d, ohlcv >90d.  
 Shutdown: commit + WAL checkpoint. FIFO from trade history, not position `entry_price`.
 
 ## Dashboard
 
-FastAPI serves `frontend/dist`. Pages: Dashboard, Positions, Journal, Backtest, Config, Logs.  
-Emergency: `POST /api/emergency-stop`. Config PUT returns `warnings[]` for clamps.  
-Dev: `start_dev.bat` → Vite :5173 → API :8080.
+Serves `frontend/dist`. Pages: Dashboard, Positions, Journal, Backtest, Config, Logs.  
+`POST /api/emergency-stop`. Config PUT returns `warnings[]`. Dev: `start_dev.bat` → Vite :5173 → API :8080.
 
 ## Versioning
 
-Canonical: `pyproject.toml`. Keep in sync: `main.py`, `ui/console_app.py`, `README.md`, `CLAUDE.md`, `.cursorrules`, `dashboard/app.py`, `frontend/package.json`, Sidebar brand.  
-CHANGELOG: Keep a Changelog, dated `## [X.Y.Z]`, no `[Unreleased]`. Footer compare links use `godzilla-bot`.
+Canonical: `pyproject.toml`. Sync: `main.py`, `ui/console_app.py`, `README.md`, `CLAUDE.md`, `.cursorrules`, `dashboard/app.py`, `frontend/package.json`, Sidebar.  
+CHANGELOG: Keep a Changelog, dated `## [X.Y.Z]`, no `[Unreleased]`. Compare links: `godzilla-bot`.
 
-## Limitations (current)
+## Limitations
 
-- AI does not choose regime; static system prompt.
-- App-level SL only; no exchange stops.
-- Orphan open orders logged, not auto-cancelled.
-- Backtest ≠ live AI / full book dynamics.
-- Dashboard not mobile-optimized; config apply usually needs restart.
-- Kraken only.
-
+AI does not choose regime. App-level SL only. Orphan orders logged not cancelled. Backtest ≠ live AI/book. Dashboard not mobile-optimized. Kraken only.

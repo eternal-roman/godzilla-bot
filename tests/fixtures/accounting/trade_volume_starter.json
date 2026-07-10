@@ -1,13 +1,27 @@
 {
-  "source": "kraken-cli skills/kraken-fee-optimization (starter tier) + TradeVolume shape",
+  "source": "Kraken TradeVolume response shape; Tier 1 Spot Crypto rates (2026-07-09)",
   "verified": "2026-07-10",
   "volume": "0",
   "currency": "ZUSD",
   "fees": {
-    "XXBTZUSD": { "fee": "0.0026", "minfee": "0.0010", "maxfee": "0.0026", "nextfee": "0.0024", "tiervolume": "0", "nextvolume": "10000" }
+    "XXBTZUSD": {
+      "fee": "0.0080",
+      "minfee": "0.0005",
+      "maxfee": "0.0080",
+      "nextfee": "0.0060",
+      "tiervolume": "0",
+      "nextvolume": "2500"
+    }
   },
   "fees_maker": {
-    "XXBTZUSD": { "fee": "0.0016", "minfee": "0.0000", "maxfee": "0.0016", "nextfee": "0.0014", "tiervolume": "0", "nextvolume": "10000" }
+    "XXBTZUSD": {
+      "fee": "0.0040",
+      "minfee": "0.0000",
+      "maxfee": "0.0040",
+      "nextfee": "0.0030",
+      "tiervolume": "0",
+      "nextvolume": "2500"
+    }
   },
-  "note": "Starter: maker 0.16%, taker 0.26% (NOT legacy 0.25%/0.40%)"
+  "note": "Tier 1 ($0+): maker 0.40%, taker 0.80%. Prefer live TradeVolume in production."
 }

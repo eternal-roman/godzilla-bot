@@ -394,7 +394,7 @@ class KrakenExchangeAdapter:
         """Create an order on the exchange with nonce-error retry."""
         self._ensure_initialized()
         kraken_params = params or {}
-        # Prefer fee in quote for stable accounting (kraken-cli oflags fciq)
+        # Prefer fee in quote (Kraken oflags fciq)
         if 'oflags' not in kraken_params and 'fee_in_quote' not in kraken_params:
             # CCXT Kraken: fciq via params if supported
             existing = kraken_params.get('oflags', '')
