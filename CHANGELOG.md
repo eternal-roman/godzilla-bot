@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-07-10
+
+### Fixed
+- Shadow ledger lot economics: open basis includes entry fee; dispose proceeds net exit fee (parity with PortfolioTracker FIFO)
+- Dashboard `TradeResponse.fee_cost` missing `Decimal` import (blocked `create_app` schema load)
+
+### Changed
+- Single vendored ledger path: root `ledger/` only via `kernel_import` (docs/CI/agent notes aligned)
+- Backtester calls `RiskManager.assess_trade` directly (no intermediate pipeline module)
+- Learning agents: plain base class (no ABC ceremony)
+
+### Removed
+- Duplicate vendored trees `third_party/ledger` and `ledger_kernel/`
+- Dead `services/financial_kernel.py`, `services/trade_risk_pipeline.py`
+- Unused `Percentage` / `ConfidenceScore` VOs, `managed_kraken_adapter`, unused `circuit_breaker_recovery_pct`
+- Archived `AUDIT_REPORT.md` / `LEDGER_AUDIT_REPORT.md`
+
+### Added
+- `tests/test_accounting_integrity.py` — fee/basis parity, realized PnL, circuit-breaker halt, admin halt auth
+- Portfolio SoT tests for shadow preference and FIFO fallback
+
 ## [0.5.1] - 2026-07-10
 
 ### Changed
@@ -447,6 +468,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
+[0.5.2]: https://github.com/eternal-roman/godzilla-bot/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/eternal-roman/godzilla-bot/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/eternal-roman/godzilla-bot/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/eternal-roman/godzilla-bot/compare/v0.4.4...v0.4.5

@@ -1,6 +1,6 @@
 # GodzillaBot — Agent / maintainer notes
 
-v0.5.1 · Python 3.11+ · async · DDD layers · exact money (Decimal / ledger kernel)
+v0.5.2 · Python 3.11+ · async · DDD layers · exact money (Decimal / ledger kernel)
 
 **Repo:** `godzilla-bot` ([github.com/eternal-roman/godzilla-bot](https://github.com/eternal-roman/godzilla-bot))  
 **Package:** `godzilla-bot` · **CLI:** `godzillabot` · **Brand:** GodzillaBot (UI/titles)
@@ -75,7 +75,7 @@ RSI14, MACD, ATR, BB(20,2σ), EMA 9/21/55, Donchian 20+55 (both weighted), OBV, 
 - Lot economics: open basis includes entry fee; dispose proceeds net exit fee (matches float FIFO).
 - Portfolio basis: shadow `open_basis` when set, else float FIFO from trade history.
 - SQLite stores REAL; reconstruct with Decimal.
-- Grid fills: `grid_orders` **and** `trades` + shadow (v0.5.1).
+- Grid fills: `grid_orders` **and** `trades` + shadow (v0.5.2).
 
 ## Fees
 
