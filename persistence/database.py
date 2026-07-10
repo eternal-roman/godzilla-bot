@@ -50,9 +50,9 @@ class Database:
             "CREATE INDEX IF NOT EXISTS idx_trades_pair ON trades(pair_base, pair_quote)")
         await self._connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_trades_created_at ON trades(created_at DESC)")
-        await self._connection.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_venue_trade_id "
-            "ON trades(venue_trade_id) WHERE venue_trade_id IS NOT NULL")
+        # idx_trades_venue_trade_id is created in _apply_migrations after
+        # venue_trade_id is ensured on existing DBs (CREATE TABLE IF NOT EXISTS
+        # does not add columns to pre-v0.5 trades tables).
 
         await self._connection.execute("""
             CREATE TABLE IF NOT EXISTS positions (

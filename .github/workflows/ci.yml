@@ -70,6 +70,7 @@ jobs:
           python -c "from dashboard.app import create_app; print('dashboard OK')"
           python -c "from dashboard.event_bus import EventBus, BotState; print('event_bus OK')"
           python -c "from dashboard.ws_manager import WebSocketManager; print('ws_manager OK')"
+          python -c "from security import tokens_equal, is_loopback_host; assert tokens_equal('a','a') and is_loopback_host('127.0.0.1'); print('security OK')"
 
       - name: Verify packaging name and no legacy package
         run: |

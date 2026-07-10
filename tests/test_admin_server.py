@@ -1,5 +1,7 @@
 """Regression tests for optional headless admin bind parsing."""
 
+import pytest
+
 from bot.admin_server import _parse_bind
 
 
@@ -26,3 +28,11 @@ def test_parse_bind_host_only_uses_default_port():
     host, port = _parse_bind("localhost")
     assert host == "localhost"
     assert port == 9099
+
+
+@pytest.mark.asyncio
+async def test_start_admin_requires_token(monkeypatch):
+    from bot.admin_server import start_admin_server
+
+    monkeypatch.delenv("GODZILLABOT_ADMIN_TOKEN", raising=False)
+    assert await start_admin_server("127.0.0.1:9099", object()) is None  # type: ignore[arg-type]

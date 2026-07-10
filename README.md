@@ -1,8 +1,10 @@
-# GodzillaBot v0.5.3
+# GodzillaBot v0.5.4
 
 Kraken spot trading bot: regime-based strategies, optional xAI Grok trend signals, 10 risk gates, shadow ledger (Decimal), FastAPI + React dashboard.
 
 **Repo:** [eternal-roman/godzilla-bot](https://github.com/eternal-roman/godzilla-bot) · **Package:** `godzilla-bot` · **CLI:** `godzillabot`
+
+> **Not financial advice.** Default mode is **dry-run**. Live trading can lose money. You are responsible for keys, permissions, taxes, and exchange compliance. MIT licensed — no warranty.
 
 ## Quick start
 
@@ -11,13 +13,11 @@ git clone https://github.com/eternal-roman/godzilla-bot.git
 cd godzilla-bot
 pip install -r requirements.txt   # or: pip install -e ".[dev]"
 
-# .env
-KRAKEN_API_KEY=...
-KRAKEN_SECRET_KEY=...
-XAI_API_KEY=...
+cp .env.example .env              # fill KRAKEN_* and optional XAI_* / tokens
 
 python main.py --dashboard --dry-run --port 8080   # or start_all.bat
 python main.py --dry-run
+# live only when ready: python main.py --live
 ```
 
 ## Pipeline
@@ -188,4 +188,9 @@ Skip if `id` already exists.
 
 ## Security
 
-Secrets from `.env` only. Emergency: dashboard + `POST /api/emergency-stop`. Headless: `trading.admin_bind` + `GODZILLABOT_ADMIN_TOKEN` → `POST /halt`. Drawdown circuit breaker (default 10%) halts until process restart. Reports: [SECURITY.md](SECURITY.md).
+- Secrets from `.env` only (see `.env.example`). Never commit keys.
+- Dashboard defaults to **127.0.0.1**. Binding `0.0.0.0` requires `GODZILLABOT_DASHBOARD_TOKEN`.
+- With token set: mutating `/api/*` need `Authorization: Bearer …`; frontend stores token in `localStorage` key `godzillabot_token`.
+- Headless halt: `trading.admin_bind` + `GODZILLABOT_ADMIN_TOKEN` → `POST /halt` (**loopback only**).
+- Drawdown circuit breaker (default 10%) and emergency stop halt until process restart.
+- Full policy: [SECURITY.md](SECURITY.md).

@@ -1,4 +1,4 @@
-"""GodzillaBot v0.5.3.
+"""GodzillaBot v0.5.4.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -18,7 +18,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v0.5.3',
+        description='GodzillaBot v0.5.4',
     )
     parser.add_argument(
         '--backtest', action='store_true',
@@ -219,6 +219,7 @@ def main():
         mode_override = 'dry_run'
     elif args.live:
         mode_override = 'live'
+        print("\n  WARNING: LIVE mode — real orders may be placed. Prefer --dry-run first.\n")
 
     app = ConsoleApplication(mode_override=mode_override)
 

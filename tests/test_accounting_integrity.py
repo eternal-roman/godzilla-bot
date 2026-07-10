@@ -248,7 +248,7 @@ class TestCircuitBreakerHalt:
 class TestAdminHaltAuth:
     async def test_halt_requires_token_and_stops_monitor(self):
         """Auth gate + halt side-effects (same contract as bot.admin_server.halt)."""
-        import hmac
+        from security import tokens_equal
 
         monitor = MagicMock()
         orch = MagicMock()
@@ -259,7 +259,7 @@ class TestAdminHaltAuth:
 
         async def halt(request: web.Request) -> web.Response:
             provided = request.headers.get("X-Admin-Token", "")
-            if not hmac.compare_digest(provided, token):
+            if not tokens_equal(provided, token):
                 return web.Response(status=403, text="Forbidden")
             orch._monitor.halt(orch._last_portfolio_value)
             orch._running = False
