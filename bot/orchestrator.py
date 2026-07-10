@@ -50,9 +50,7 @@ logger = logging.getLogger(__name__)
 class TradingOrchestrator:
     """Main trading loop orchestrator with dual-speed architecture."""
 
-    # Fallback round-trip fee percentage (tier-0 maker+taker) for when
-    # the fee calculator itself fails. Matches fee_calculator.get_fee_rates(0).
-    # Starter maker+taker (0.16%+0.26%) as percent points — fee_calculator.STARTER_ROUND_TRIP_FEE_PCT
+    # Fallback RT fee % if fee calculator raises (Tier 1 table default).
     TIER0_ROUND_TRIP_FEE_PCT = STARTER_ROUND_TRIP_FEE_PCT
 
     def __init__(
@@ -204,7 +202,7 @@ class TradingOrchestrator:
         except Exception as e:
             logger.warning(f"[System] order lifecycle schema: {e}")
 
-        # Live fee tier from TradeVolume (kraken-cli volume contract)
+        # Live fee tier from TradeVolume
         await self._refresh_fee_volume()
 
         # (Portfolio peak is seeded AFTER trade-history sync so that FIFO
@@ -1038,8 +1036,6 @@ class TradingOrchestrator:
             )
         except Exception:
             from types import SimpleNamespace
-            # Tier-0 round-trip fee (0.25% maker + 0.40% taker) used as a
-            # fallback when the fee calculator fails -- see fee_calculator.py.
             fees = SimpleNamespace(break_even_pct=self.TIER0_ROUND_TRIP_FEE_PCT)
 
         # Get learning context from journal

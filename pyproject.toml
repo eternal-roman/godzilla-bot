@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "godzilla-bot"
-version = "0.5.2"
-description = "AI-Enhanced Cryptocurrency Trading Bot using xAI Grok"
+version = "0.5.3"
+description = "Kraken spot trading bot with regime strategies, optional Grok signals, and risk gates"
 authors = [{name = "GodzillaBot Team", email = "dev@godzillabot.com"}]
 license = {text = "MIT"}
 readme = "README.md"
