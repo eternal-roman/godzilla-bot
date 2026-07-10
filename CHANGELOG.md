@@ -5,19 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — accounting remediation (feat/accounting-remediation-phase1)
+## [0.5.0] - 2026-07-10
+
+### Added (Accounting system Phases 1–7)
+- `services/accounting/` ShadowLedger, FillEvent, recon, lifecycle, books snapshot API
+- Vendored/path ledger kernel posts for fills; grid fills unified into `trades` + shadow
+- `GET /api/accounting/snapshot`; `scripts/accounting_snapshot.py`
+- Order lifecycle INTENT → SUBMITTED → FILLED; funding deposit/withdrawal ledger sync
+- TradeVolume fee refresh; kraken-cli-aligned starter fees (0.16% maker / 0.26% taker)
 
 ### Fixed (Accounting / Fees)
-- **fee_calculator:** starter Kraken tiers aligned with kraken-cli fee skill (maker **0.16%** / taker **0.26%**); `parse_trade_volume_payload` + live rate override
-- **position_monitor:** FIFO realized P&L computed **before** persisting sell (A-02)
+- **fee_calculator:** starter tiers + `parse_trade_volume_payload` + live rate override
+- **position_monitor:** FIFO realized P&L before persisting sell (A-02)
 - **portfolio_tracker:** shadow open lots preferred for basis; `under_relieved` fail-closed (A-08)
 - **history sync:** dedupe by `venue_trade_id` (A-01)
 - **trades schema:** `fee_currency`, venue/client order ids
-- **recon / funding / lifecycle / books API** (Phases 2–7)
-
-### Added
-- `services/accounting/` ShadowLedger, FillEvent, recon, lifecycle
-- `GET /api/accounting/snapshot`, `scripts/accounting_snapshot.py`
 
 ## [0.4.5] - 2026-06-22
 
@@ -431,6 +433,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
+[0.5.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.5...v0.5.0
+[0.4.5]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/eternal-roman/GodzillaBot/compare/v0.4.3...v0.4.4
 [0.4.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/eternal-roman/GodzillaBot/compare/v0.2.2...v0.3.0
