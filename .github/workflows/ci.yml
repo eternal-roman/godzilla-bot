@@ -124,9 +124,10 @@ jobs:
         run: pip install ruff
 
       - name: Lint unused imports (tight gate)
-        run: ruff check --select F401 --exclude tests/ --exclude third_party/ .
+        # Vendored kernels are reference copies — not linted as app code
+        run: ruff check --select F401 --exclude tests/ --exclude third_party/ --exclude ledger/ --exclude ledger_kernel/ .
 
       - name: Run full ruff configuration (advisory)
         # Uses the rule set from pyproject.toml so new errors are surfaced
         # without hard-failing the build on pre-existing warnings.
-        run: ruff check --exclude tests/ . || true
+        run: ruff check --exclude tests/ --exclude third_party/ --exclude ledger/ --exclude ledger_kernel/ . || true
