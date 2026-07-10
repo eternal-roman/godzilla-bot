@@ -46,6 +46,7 @@ class PositionMonitor:
         self._ws_feed = ws_feed
         self._param_store = None
         self._portfolio_tracker = None
+        self._shadow = None  # optional ShadowLedger
 
         # Trailing stop tracking: asset -> highest_price_since_entry
         self._high_watermarks: Dict[str, float] = {}
@@ -66,6 +67,22 @@ class PositionMonitor:
     def set_portfolio_tracker(self, tracker) -> None:
         """Inject PortfolioTracker for FIFO cost basis lookups."""
         self._portfolio_tracker = tracker
+
+    def set_shadow_ledger(self, shadow) -> None:
+        """Inject Phase-2 shadow ledger for fill postings."""
+        self._shadow = shadow
+
+    def _post_shadow(self, trade: Trade) -> None:
+        if self._shadow is None:
+            return
+        try:
+            from services.accounting.events import FillEvent
+            ev = FillEvent.from_trade_entity(trade, venue='KRAKEN')
+            res = self._shadow.post_fill(ev)
+            if not res.ok:
+                logger.warning(f"[Shadow] monitor post failed: {res.error}")
+        except Exception as e:
+            logger.debug(f"[Shadow] monitor skip: {e}")
 
     @property
     def is_halted(self) -> bool:
@@ -428,6 +445,8 @@ class PositionMonitor:
                 async with self._db.write_transaction():
                     await self._trade_repo.save(trade, commit=False)
                     await self._position_repo.save(position, commit=False)
+
+                self._post_shadow(trade)
 
                 pnl_usd = exec_pnl_usd
                 pnl_pct = exec_pnl_pct

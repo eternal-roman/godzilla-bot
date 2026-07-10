@@ -251,4 +251,16 @@ These remain specified in GB-ACCT-PLAN; this PR is the **dependency foundation**
 | T8 Full suite | **PASS** | `pytest tests/ -q` 100% green |
 | Commit | `50bc578` on `feat/accounting-remediation-phase1` |
 
-**Not in this PR (next):** Python ledger shadow postings, grid→trades, order lifecycle outbox, live TradeVolume wired into risk path every cycle (API method exists).
+**Not in this PR (next):** ~~Python ledger shadow~~ **DONE** · ~~grid→trades~~ **DONE** · ~~lifecycle foundation~~ **DONE** · ~~TradeVolume on startup~~ **DONE**. Remaining: Phase 3 SoT cutover (dashboard/portfolio from shadow lots), deposit/ledger import, exchange-side SL/TP, continuous TradeVolume refresh mid-session.
+
+### Phase 2–6 execution (continued)
+
+| Item | Status |
+|---|---|
+| Vendor `third_party/ledger` | Done |
+| `ShadowLedger` multi-asset | Done + tests |
+| Wire execute/monitor/sync | Done |
+| TradeVolume on startup | Done |
+| Grid → trades + shadow | Done |
+| order_lifecycle table | Done + tests |
+| Full pytest | Green |

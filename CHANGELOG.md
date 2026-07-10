@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **recon:** structured `services.accounting.recon` report (CRITICAL/WARN) used by orchestrator
 - **adapter:** `fetch_trade_volume` (TradeVolume); prefer fee-in-quote (`fciq`) on create_order
 
+### Added (Phase 2–6 continuation)
+- **Shadow ledger:** vendored `third_party/ledger` + `ShadowLedger` multi-asset posts; wired on execute, monitor exit, history sync
+- **TradeVolume refresh** on startup into fee estimates (`_volume_30d`, live maker/taker)
+- **Grid unification:** grid fills persist to `trades` + shadow (same FIFO chain)
+- **Order lifecycle** table + FILLED upsert on execute
+- FillEvent, recon, lifecycle tests; shadow hash/idempotency tests
+
 ### Added
 - `services/accounting/` FillEvent + recon foundation
 - `scripts/accounting_snapshot.py`, accounting pytest suite, superpowers implementation plan

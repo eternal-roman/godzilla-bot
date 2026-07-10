@@ -547,13 +547,23 @@ class GridStrategy:
                          level.order_id),
                     )
 
+                    fee_info = order_status.get('fee') or {}
+                    fee_cost = 0.0
+                    fee_currency = None
+                    if isinstance(fee_info, dict):
+                        fee_cost = float(fee_info.get('cost', 0) or 0)
+                        fee_currency = fee_info.get('currency')
                     fill_events.append({
                         'pair': pair,
                         'level': level.level_index,
                         'side': level.side,
-                        'price': fill_price,
-                        'quantity': fill_qty,
+                        'price': float(fill_price),
+                        'quantity': float(fill_qty),
                         'profit_usd': level.profit_usd,
+                        'order_id': level.order_id,
+                        'fee_cost': fee_cost,
+                        'fee_currency': fee_currency,
+                        'source': 'grid',
                     })
 
                     logger.info(

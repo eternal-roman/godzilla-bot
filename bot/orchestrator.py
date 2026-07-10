@@ -30,7 +30,7 @@ from services.technical_analysis import (
 from services.ai_decision_engine import AIDecisionEngine, AIDecision, MarketContext
 from services.risk_manager import RiskManager
 from services.portfolio_tracker import PortfolioTracker
-from services.fee_calculator import calculate_fees
+from services.fee_calculator import calculate_fees, parse_trade_volume_payload, STARTER_ROUND_TRIP_FEE_PCT
 from services.trade_journal import TradeJournal
 from services.position_monitor import PositionMonitor
 from services.pair_scanner import PairScanner
@@ -39,6 +39,9 @@ from services.grid_strategy import GridStrategy
 from services.mean_reversion_strategy import MeanReversionStrategy
 from services.sentiment_service import SentimentService
 from services.learning_agents import LearningAgentOrchestrator
+from services.accounting.events import FillEvent
+from services.accounting.ledger_bridge import ShadowLedger
+from services.accounting.lifecycle import OrderLifecycleStore
 from constants import Colors, get_cash_balance, is_cash_asset, USD_QUOTE_SUFFIXES
 
 logger = logging.getLogger(__name__)
@@ -50,7 +53,7 @@ class TradingOrchestrator:
     # Fallback round-trip fee percentage (tier-0 maker+taker) for when
     # the fee calculator itself fails. Matches fee_calculator.get_fee_rates(0).
     # Starter maker+taker (0.16%+0.26%) as percent points — fee_calculator.STARTER_ROUND_TRIP_FEE_PCT
-    TIER0_ROUND_TRIP_FEE_PCT = Decimal('0.42')
+    TIER0_ROUND_TRIP_FEE_PCT = STARTER_ROUND_TRIP_FEE_PCT
 
     def __init__(
         self,
@@ -76,6 +79,15 @@ class TradingOrchestrator:
         self._position_repo = PositionRepository(db)
         self._market_repo = MarketDataRepository(db)
 
+        # Live fee tier cache (TradeVolume); refreshed on startup
+        self._volume_30d = Decimal('0')
+        self._live_maker: Optional[Decimal] = None
+        self._live_taker: Optional[Decimal] = None
+
+        # Shadow double-entry books (Phase 2) + order lifecycle (Phase 6)
+        self._shadow = ShadowLedger(venue='KRAKEN')
+        self._lifecycle = OrderLifecycleStore(db)
+
         # WebSocket feed for real-time market data
         self._ws_feed = KrakenWebSocketFeed()
 
@@ -94,6 +106,8 @@ class TradingOrchestrator:
             trading_config=settings.trading,
             ws_feed=self._ws_feed,
         )
+        # Allow monitor exits to post to the same shadow ledger
+        self._monitor.set_shadow_ledger(self._shadow)
 
         # Sentiment service for Fear & Greed Index data
         self._sentiment = SentimentService()
@@ -183,6 +197,14 @@ class TradingOrchestrator:
         await self._param_store.initialize()
         # Inject into risk manager (created externally, so use setter)
         self._risk.set_param_store(self._param_store)
+
+        try:
+            await self._lifecycle.ensure_schema()
+        except Exception as e:
+            logger.warning(f"[System] order lifecycle schema: {e}")
+
+        # Live fee tier from TradeVolume (kraken-cli volume contract)
+        await self._refresh_fee_volume()
 
         # (Portfolio peak is seeded AFTER trade-history sync so that FIFO
         # cost basis is populated first -- otherwise we under-seed the peak
@@ -1189,6 +1211,7 @@ class TradingOrchestrator:
                 # Check for fills and place counter-orders
                 fill_events = await self._grid_strategy.check_fills(pair_symbol)
                 for event in fill_events:
+                    await self._persist_grid_fill(event)
                     await self._journal.record_decision(
                         pair=pair_symbol,
                         action=event['side'].upper(),
@@ -1427,6 +1450,9 @@ class TradingOrchestrator:
                         trade_amount_usd=trade_size_usd,
                         entry_type=fee_type,
                         exit_type=fee_type,
+                        volume_30d_usd=self._volume_30d,
+                        live_maker=self._live_maker,
+                        live_taker=self._live_taker,
                     )
                     trade.fee_cost = float(fee_result.entry_fee_usd)
                 except Exception:
@@ -1443,6 +1469,20 @@ class TradingOrchestrator:
                 # to avoid UUID + kraken_* double-lots (A-01).
                 if not trade.venue_trade_id:
                     trade.venue_trade_id = str(oid)
+            trade.client_order_id = str(trade.id)
+
+            try:
+                await self._lifecycle.upsert(
+                    client_order_id=str(trade.id),
+                    pair=symbol,
+                    side=decision.action.lower(),
+                    state='FILLED',
+                    quantity=float(filled_qty),
+                    filled_qty=float(filled_qty),
+                    venue_order_id=str(oid) if oid else None,
+                )
+            except Exception as e:
+                logger.debug(f"lifecycle upsert: {e}")
 
             if decision.action == 'BUY':
                 if existing_position and not existing_position.is_closed:
@@ -1462,6 +1502,7 @@ class TradingOrchestrator:
                 async with self._db.write_transaction():
                     await self._trade_repo.save(trade, commit=False)
                     await self._position_repo.save(pos_to_save, commit=False)
+                self._post_shadow_from_trade(trade)
 
             elif decision.action == 'SELL' and existing_position:
                 sell_qty = float(existing_position.quantity.value)
@@ -1531,6 +1572,7 @@ class TradingOrchestrator:
                             hold_duration_hours=hold_hours,
                             commit=False,
                         )
+                self._post_shadow_from_trade(trade)
 
             logger.info(
                 f"{Colors.SUCCESS}[Executed]{Colors.RESET} "
@@ -1563,6 +1605,103 @@ class TradingOrchestrator:
             await self._db.commit()
         except Exception as e:
             logger.debug(f"Failed to mark journal {journal_id} SKIPPED: {e}")
+
+    # ------------------------------------------------------------------
+    # Fee volume + shadow accounting helpers
+    # ------------------------------------------------------------------
+
+    async def _refresh_fee_volume(self) -> None:
+        """Pull TradeVolume; cache volume + live maker/taker rates."""
+        try:
+            raw = await self._exchange.fetch_trade_volume()
+            if not raw:
+                logger.info(
+                    f"{Colors.INFO}[Fees]{Colors.RESET} "
+                    f"TradeVolume empty; using starter table "
+                    f"(maker {self.TIER0_ROUND_TRIP_FEE_PCT} RT%)"
+                )
+                return
+            parsed = parse_trade_volume_payload(raw)
+            self._volume_30d = parsed['volume_30d_usd']
+            self._live_maker = parsed['maker']
+            self._live_taker = parsed['taker']
+            logger.info(
+                f"{Colors.INFO}[Fees]{Colors.RESET} "
+                f"30d volume=${self._volume_30d:,.0f} | "
+                f"maker={self._live_maker} taker={self._live_taker}"
+            )
+        except Exception as e:
+            logger.warning(f"[Fees] TradeVolume refresh failed: {e}")
+
+    def _post_shadow_from_trade(self, trade: Trade) -> None:
+        """Best-effort shadow post; never blocks trading."""
+        try:
+            if trade.status != TradeStatus.EXECUTED:
+                return
+            ev = FillEvent.from_trade_entity(trade, venue='KRAKEN')
+            res = self._shadow.post_fill(ev)
+            if not res.ok:
+                logger.warning(
+                    f"{Colors.WARNING}[Shadow]{Colors.RESET} "
+                    f"post failed {ev.venue_trade_id}: {res.error}"
+                )
+            elif not res.skipped:
+                logger.debug(
+                    f"[Shadow] posted {ev.side} {ev.base} "
+                    f"hash={res.audit_hash and res.audit_hash[:12]}"
+                )
+        except Exception as e:
+            logger.debug(f"[Shadow] skip: {e}")
+
+    async def _persist_grid_fill(self, event: Dict) -> None:
+        """Write grid fill into trades + shadow (Phase 5 unification)."""
+        try:
+            pair_s = event.get('pair') or ''
+            if '/' not in pair_s:
+                return
+            base, quote = pair_s.split('/', 1)
+            side = str(event.get('side', '')).upper()
+            if side not in ('BUY', 'SELL'):
+                return
+            qty = float(event.get('quantity') or 0)
+            price = float(event.get('price') or 0)
+            if qty <= 0 or price <= 0:
+                return
+            oid = str(event.get('order_id') or '')
+            venue_tid = oid or f"grid-{base}-{event.get('level')}-{price}"
+            # Dedupe
+            if await self._trade_repo.get_by_venue_trade_id(venue_tid):
+                return
+            trade_id = f"grid_{venue_tid}"[:100]
+            if len(trade_id) < 3:
+                trade_id = f"grid-{TradeId.generate().value[:12]}"
+            if await self._trade_repo.get(trade_id):
+                return
+            now = datetime.now(timezone.utc)
+            trade = Trade(
+                id=TradeId(trade_id),
+                pair=TradingPair(base, quote),
+                side=TradeSide(side),
+                quantity=Quantity(qty),
+                price=Price(price),
+                order_type=OrderType.LIMIT,
+                status=TradeStatus.EXECUTED,
+                created_at=now,
+                executed_at=now,
+                executed_price=Price(price),
+                fee_cost=float(event.get('fee_cost') or 0),
+                fee_currency=(event.get('fee_currency') or quote),
+                venue_trade_id=venue_tid,
+                venue_order_id=oid or None,
+            )
+            await self._trade_repo.save(trade)
+            self._post_shadow_from_trade(trade)
+            logger.info(
+                f"{Colors.SUCCESS}[Grid]{Colors.RESET} "
+                f"Persisted fill to trades+shadow: {side} {qty} {base} @ {price}"
+            )
+        except Exception as e:
+            logger.warning(f"[Grid] persist fill failed: {e}")
 
     # ------------------------------------------------------------------
     # Trade history sync (Kraken -> local DB for cost basis)
@@ -1766,6 +1905,7 @@ class TradingOrchestrator:
             )
             try:
                 await self._trade_repo.save(trade)
+                self._post_shadow_from_trade(trade)
                 imported += 1
             except Exception as e:
                 logger.debug(f"[Sync] Skip trade {trade_id}: {e}")
@@ -1777,6 +1917,12 @@ class TradingOrchestrator:
             f"{len(all_trades)} total from exchange "
             f"({len(usd_trades)} USD/USDC-quoted)"
         )
+        if imported:
+            logger.info(
+                f"{Colors.INFO}[Shadow]{Colors.RESET} "
+                f"audit_hash={self._shadow.audit_hash()[:16]}… "
+                f"posted={len(self._shadow._posted_ids)}"
+            )
 
     # ------------------------------------------------------------------
     # Logging helpers
