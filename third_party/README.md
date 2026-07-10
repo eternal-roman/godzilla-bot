@@ -1,13 +1,8 @@
-# Third-party vendored dependencies
+# Vendored third-party code
 
 ## `ledger/`
 
-Python reference kernel from:
+Python ledger reference kernel (snapshot from upstream `ledger` package).
 
-`C:\Users\elamj\Dev\ledger\reference-implementations\python\ledger`
-
-Version alignment: see `ledger/__init__.py` (`__version__`).
-
-Used by `services/accounting/kernel_import.py` for shadow double-entry posting
-(Phase 2 of accounting remediation). Re-copy after upstream ledger releases
-when shadow hash compatibility is desired.
+- **Used by:** `services/accounting/kernel_import.py` (shadow double-entry).
+- **Also present:** repo-root `ledger/` (preferred import path) and `ledger_kernel/` (used by `services/financial_kernel.py` proofs). Prefer re-copy from upstream over hand-edits; keep versions aligned via each package’s `__version__` / README.

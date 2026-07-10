@@ -1,13 +1,10 @@
 # GodzillaBot — Codebase Audit Report
 
-**Branch:** `claude/codebase-audit-h2oeQ`
-**Date:** 2026-04-04
-**Protocol:** Zero-Skip, every file read top-to-bottom, no sampling.
+> **ARCHIVED (historical).** Snapshot from **2026-04-04**. Findings F-01–F-27 and later follow-ups were addressed in subsequent releases (see CHANGELOG through v0.5.0). **Do not treat as current status** — use README.md and CLAUDE.md.
 
-This audit is a READ-ONLY inventory of defects, stubs, wiring issues,
-calculation errors, security concerns, and structural problems. It makes
-NO code changes — the user requested the report only, then will merge
-fixes separately.
+**Branch:** `claude/codebase-audit-h2oeQ`  
+**Date:** 2026-04-04  
+**Protocol:** Zero-Skip inventory (read-only at the time).
 
 Tags: **BUG** (incorrect behavior), **CALC** (math/accounting),
 **WIRING** (config/call-site mismatch), **STUB** (incomplete),

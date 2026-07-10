@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **history sync:** dedupe by `venue_trade_id` (A-01)
 - **trades schema:** `fee_currency`, venue/client order ids
 
+### Changed (Docs)
+- README, CLAUDE, `.cursorrules`, frontend/SECURITY notes aligned to v0.5.0 (fees 0.16/0.26, ~300 tests, React 19, grid→trades, log path `data/`)
+- Marked AUDIT_REPORT, LEDGER_AUDIT_REPORT, and accounting plans as archived historical
+
 ## [0.4.5] - 2026-06-22
 
 ### Added (Ledger Kernel + Exact Money Standards)
