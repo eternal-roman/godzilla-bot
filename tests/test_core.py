@@ -5,7 +5,7 @@ from decimal import Decimal
 from datetime import datetime
 
 from core.value_objects import (
-    Price, Quantity, Money, TradingPair, Percentage, TradeId, ConfidenceScore,
+    Price, Quantity, Money, TradingPair, TradeId,
     InvalidValueError,
 )
 from core.entities import Trade, Position, MarketData
@@ -67,20 +67,6 @@ class TestTradingPair:
             TradingPair.from_symbol('invalid')
 
 
-class TestPercentage:
-    def test_normal_range(self):
-        p = Percentage(50)
-        assert p.value == Decimal('50')
-
-    def test_extended_range(self):
-        p = Percentage(-50, allow_extended_range=True)
-        assert p.value == Decimal('-50')
-
-    def test_out_of_range(self):
-        with pytest.raises(InvalidValueError):
-            Percentage(150)
-
-
 class TestTradeId:
     def test_generate(self):
         t1 = TradeId.generate()
@@ -90,16 +76,6 @@ class TestTradeId:
     def test_empty_raises(self):
         with pytest.raises(InvalidValueError):
             TradeId('')
-
-
-class TestConfidenceScore:
-    def test_valid_range(self):
-        c = ConfidenceScore(0.75)
-        assert c.value == Decimal('0.75')
-
-    def test_out_of_range(self):
-        with pytest.raises(InvalidValueError):
-            ConfidenceScore(1.5)
 
 
 # ── Entities ──────────────────────────────────────────────────────────

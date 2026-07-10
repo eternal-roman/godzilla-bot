@@ -50,7 +50,6 @@ class PortfolioTracker:
         self._trade_repo = trade_repo
         self._position_repo = position_repo
         self._shadow = None  # optional ShadowLedger (Phase 3 SoT for basis)
-        # ponytail: prefer shadow open_basis when present; else float FIFO
 
     def set_shadow_ledger(self, shadow) -> None:
         self._shadow = shadow
@@ -205,6 +204,7 @@ class PortfolioTracker:
 
     async def _cost_basis_for(self, asset: str, qty: float) -> Dict[str, float]:
         """Prefer shadow open lots; fall back to float FIFO."""
+        # ponytail: float FIFO when shadow missing/empty; drop FIFO once shadow is always injected and covers every held asset
         if self._shadow is not None:
             sb = self._shadow.open_basis(asset)
             if sb and sb.get("total_cost", 0) > 0:

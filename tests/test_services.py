@@ -26,24 +26,13 @@ from config import RiskConfig
 # ── Fee Calculator ─────────────────────────────────────────────────────
 
 class TestFeeCalculator:
-    def test_tier_0_rates(self):
-        """Tier 0: 0.16% maker, 0.26% taker (kraken-cli / TradeVolume starter)."""
-        rates = get_fee_rates(Decimal('0'))
-        assert rates.maker == Decimal('0.0016')
-        assert rates.taker == Decimal('0.0026')
+    """Non-duplicative fee behaviors (schedule authority lives in test_accounting_fees)."""
 
     def test_tier_10k_rates(self):
         """$10K+ tier: 0.14% maker, 0.24% taker."""
         rates = get_fee_rates(Decimal('15000'))
         assert rates.maker == Decimal('0.0014')
         assert rates.taker == Decimal('0.0024')
-
-    def test_round_trip_fees_accurate(self):
-        """Round-trip default fees (maker entry, taker exit) on $1000 = $4.20 (0.42%)."""
-        fees = calculate_fees(Decimal('1000'))
-        # Default: maker 0.16% + taker 0.26% = 0.42% round-trip
-        assert float(fees.round_trip_fee_usd) == pytest.approx(4.20, abs=0.01)
-        assert float(fees.fee_pct) == pytest.approx(0.42, abs=0.01)
 
     def test_no_2x_inflation(self):
         """CRITICAL: Fees must NOT be doubled. Old bug had 2x weighting."""
@@ -52,7 +41,6 @@ class TestFeeCalculator:
         )
         # At tier 0 taker: 0.26% * 2 (entry+exit) = 0.52% total = $52
         assert float(fees.round_trip_fee_usd) == pytest.approx(52.0, abs=0.1)
-        # NOT 2x inflated
         assert float(fees.round_trip_fee_usd) < 60
 
     def test_maker_fees_lower(self):
@@ -76,12 +64,6 @@ class TestFeeCalculator:
         """Break-even should equal the round-trip fee percentage."""
         fees = calculate_fees(Decimal('5000'))
         assert float(fees.break_even_pct) == pytest.approx(float(fees.fee_pct), abs=0.001)
-
-    def test_higher_tier_lower_fees(self):
-        """Higher volume tiers should have lower fees."""
-        low = calculate_fees(Decimal('1000'), volume_30d_usd=Decimal('0'))
-        high = calculate_fees(Decimal('1000'), volume_30d_usd=Decimal('1000000'))
-        assert float(high.round_trip_fee_usd) < float(low.round_trip_fee_usd)
 
 
 # ── Technical Analysis ─────────────────────────────────────────────────

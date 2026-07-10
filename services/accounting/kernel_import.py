@@ -1,4 +1,4 @@
-"""Import vendored Python ledger kernel (third_party/ledger)."""
+"""Import repo-root vendored ledger package (ledger/)."""
 
 from __future__ import annotations
 
@@ -6,13 +6,9 @@ import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
-# Prefer repo-root `ledger/` (main v0.4.5) then `third_party/`
-for _p in (_ROOT, _ROOT / "third_party"):
-    if (_p / "ledger").is_dir() and str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-        break
+if (_ROOT / "ledger").is_dir() and str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
-# Re-export common symbols after path setup
 from ledger.money import Money, register_scale_resolver  # noqa: E402
 from ledger.account import Account, AccountType  # noqa: E402
 from ledger.journal import (  # noqa: E402
