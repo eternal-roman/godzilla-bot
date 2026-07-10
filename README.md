@@ -2,11 +2,19 @@
 
 Algorithmic cryptocurrency trading bot on **Kraken** with **xAI Grok** AI signal generation, multi-strategy regime routing, and 10-gate risk management.
 
+**Repository:** [eternal-roman/godzilla-bot](https://github.com/eternal-roman/godzilla-bot)  
+**Package name:** `godzilla-bot` (CLI entry point: `godzillabot`)
+
 ## Quick Start
 
 ```bash
+# 0. Clone (kebab-case repo name)
+git clone https://github.com/eternal-roman/godzilla-bot.git
+cd godzilla-bot
+
 # 1. Install dependencies
 pip install -r requirements.txt
+# or: pip install -e ".[dev]"
 
 # 2. Set environment variables in .env
 KRAKEN_API_KEY=your_key

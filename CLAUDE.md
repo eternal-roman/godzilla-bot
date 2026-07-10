@@ -4,6 +4,8 @@
 
 GodzillaBot v0.5.0 is an AI-enhanced cryptocurrency trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management. Python 3.11+, async architecture, DDD layered design. (Ledger kernel standards applied.)
 
+**Repository / packaging:** GitHub repo and local checkout use kebab-case `godzilla-bot` (`https://github.com/eternal-roman/godzilla-bot`). PyPI/distribution name is `godzilla-bot`; CLI entry point remains `godzillabot`. Product titles/branding stay "GodzillaBot".
+
 ## Repository Structure
 
 ```

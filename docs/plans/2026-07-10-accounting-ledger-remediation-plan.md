@@ -5,7 +5,7 @@
 | **Document ID** | `GB-ACCT-PLAN-2026-07-10` |
 | **Date** | 2026-07-10 (rev 1.1 — kraken-cli integration) |
 | **Status** | REFERENCE — do not implement until Phase 0 ADR approved |
-| **Repos** | `C:\Users\elamj\Dev\GodzillaBot` (target) · `C:\Users\elamj\Dev\ledger` (kernel) · `C:\Users\elamj\Dev\kraken-cli` (**venue API + fee authority**, v0.3.2) |
+| **Repos** | `C:\Users\elamj\Dev\godzilla-bot` (target) · `C:\Users\elamj\Dev\ledger` (kernel) · `C:\Users\elamj\Dev\kraken-cli` (**venue API + fee authority**, v0.3.2) |
 | **Prior art** | `AUDIT_REPORT.md` (2026-04-04); CLAUDE.md Known Limitations; CHANGELOG v0.2–v0.4 fixes |
 | **Venue reference** | kraken-cli `v0.3.2` (`aa32814` tip); skills under `kraken-cli/skills/`; tool catalog `agents/tool-catalog.json` |
 | **Commit policy** | Save as local reference only unless owner explicitly commits |
