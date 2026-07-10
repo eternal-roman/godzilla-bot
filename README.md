@@ -34,20 +34,21 @@ Market data → TA → Regime → Strategy route → Risk gates → Execute
 3. **Routing** — Regime (uptrend / ranging / downtrend) selects strategy deterministically.
 4. **AI** — Grok (optional multi-agent debate) for trend entries only; HOLD on failure.
 5. **Risk** — Shared gates for discretionary buys and grid deploy; MR may skip AI after HOLD when `mean_reversion_exclusive` (default true).
-6. **Execution** — Limit first (maker), market fallback after timeout; FIFO cost basis; shadow ledger posts on fills.
+6. **Execution** — Limit first (maker), market fallback after timeout; cost basis prefers shadow lots (fee-inclusive), with float FIFO fallback; shadow ledger posts on fills.
 
 ## Layout
 
 | Path | Role |
 |------|------|
 | `core/` | Domain: entities, value objects, enums |
-| `services/` | TA, AI, risk, strategies, portfolio, fees, WS, accounting |
+| `services/` | TA, AI, risk, strategies, portfolio, fees, WS, learning, accounting |
 | `exchange/` | Kraken adapter (CCXT + nonces) |
 | `persistence/` | SQLite WAL + repositories |
-| `bot/` | Dual-speed orchestrator |
+| `bot/` | Dual-speed orchestrator; optional headless `POST /halt` |
 | `ui/` | Headless console |
 | `dashboard/` | FastAPI + WebSocket API |
 | `frontend/` | React SPA (Vite) |
+| `ledger/` | Vendored double-entry kernel (shadow accounting only) |
 | `main.py`, `config.py`, `config.json` | Entry + settings |
 
 ## Modes
@@ -139,7 +140,7 @@ ATR-normalized: `size ≈ risk_budget / (ATR × stop_mult)`, default ~2% portfol
 python -m pytest tests/ -v
 ```
 
-~300 tests: domain VOs, fees/TA/risk/strategies, FIFO, Kraken adapter, scanner, ParameterStore, sessions, sentiment, WebSocket, backtest friction, accounting (shadow ledger, recon, lifecycle), admin halt.
+~300+ tests: domain VOs, fees/TA/risk/strategies, FIFO, Kraken adapter, scanner, ParameterStore, sessions, sentiment, WebSocket, backtest friction, accounting (shadow ledger, recon, lifecycle, fee/basis integrity, shadow↔FIFO parity), circuit breaker + admin halt auth.
 
 CI (GitHub Actions): Python 3.11/3.12 tests + import/version gates + frontend production build. Dependabot covers pip, npm, and Actions.
 

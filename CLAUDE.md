@@ -33,7 +33,7 @@ python main.py --dry-run
 python main.py --live
 python main.py --backtest --pair BTC/USD --bars 720 --capital 600
 python main.py --backtest --optimize --pair ETH/USD --bars 2000
-python -m pytest tests/ -v        # ~300 tests
+python -m pytest tests/ -v        # ~300+ tests (incl. accounting integrity)
 ```
 
 `.env`: `KRAKEN_API_KEY`, `KRAKEN_SECRET_KEY`, `XAI_API_KEY`  
@@ -71,7 +71,9 @@ RSI14, MACD, ATR, BB(20,2σ), EMA 9/21/55, Donchian 20+55 (both weighted), OBV, 
 ## Money / ledger
 
 - Monetary math: `Decimal` / `Money` / `Price` / `Quantity` — **no native float for decisioning or basis**.
-- Shadow posts: `services/accounting` + `kernel_import` (`ledger/`).
+- Shadow posts: `services/accounting` + `kernel_import` (`ledger/` only — no `third_party` / `ledger_kernel` copies).
+- Lot economics: open basis includes entry fee; dispose proceeds net exit fee (matches float FIFO).
+- Portfolio basis: shadow `open_basis` when set, else float FIFO from trade history.
 - SQLite stores REAL; reconstruct with Decimal.
 - Grid fills: `grid_orders` **and** `trades` + shadow (v0.5.1).
 
