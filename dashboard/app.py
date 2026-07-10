@@ -187,7 +187,7 @@ def create_app(
 
     app = FastAPI(
         title="GodzillaBot Dashboard",
-        version="0.4.5",
+        version="0.5.0",
         lifespan=lifespan,
     )
 
