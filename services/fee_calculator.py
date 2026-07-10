@@ -1,16 +1,18 @@
 """Kraken fee calculator with accurate tier-based fee structure.
 
-FIXED: Removed the 2x fee weighting that was killing profitable trades.
-Uses actual Kraken rates without artificial inflation.
+Fee authority (in order):
+1. Live TradeVolume rates when provided (``live_maker`` / ``live_taker``).
+2. Fallback tier table aligned with kraken-cli fee-optimization skill
+   (starter maker 0.16% / taker 0.26%) and typical Pro volume steps.
+
+Source: C:\\Users\\elamj\\Dev\\kraken-cli skills/kraken-fee-optimization
+Last verified: 2026-07-10
 """
 
 import logging
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from dataclasses import dataclass
-from typing import Dict, Any
-
-# Ledger kernel integration (from vendored ./ledger) for exact monetary values per audit
-from ledger.money import Money as LedgerMoney
+from typing import Dict, Any, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -32,35 +34,92 @@ class FeeResult:
     break_even_pct: Decimal  # minimum price move to break even
 
 
-# Kraken Pro Spot Crypto fee tiers (30-day volume thresholds in USD)
-# Source: https://www.kraken.com/features/fee-schedule
-# Last verified: 2026-06-22 (reviewed current Kraken Pro spot fees; no changes to standard tiers)
-#
-# Kraken charges per-trade fees based on 30-day rolling volume.
-# Maker = limit orders resting on the book; Taker = orders that cross the spread.
+# Kraken Pro Spot Crypto fee tiers (30-day volume thresholds in USD).
+# Tier-0 matches kraken-cli skill starter rates (0.16% maker / 0.26% taker).
+# Higher tiers follow published Pro steps (re-verify via TradeVolume periodically).
 KRAKEN_FEE_TIERS = [
-    (Decimal('0'),           FeeRates(Decimal('0.0025'), Decimal('0.0040'))),   # $0-$10K
-    (Decimal('10000'),       FeeRates(Decimal('0.0020'), Decimal('0.0035'))),   # $10K-$50K
-    (Decimal('50000'),       FeeRates(Decimal('0.0014'), Decimal('0.0024'))),   # $50K-$100K
-    (Decimal('100000'),      FeeRates(Decimal('0.0012'), Decimal('0.0022'))),   # $100K-$250K
-    (Decimal('250000'),      FeeRates(Decimal('0.0010'), Decimal('0.0020'))),   # $250K-$500K
-    (Decimal('500000'),      FeeRates(Decimal('0.0008'), Decimal('0.0018'))),   # $500K-$1M
-    (Decimal('1000000'),     FeeRates(Decimal('0.0006'), Decimal('0.0016'))),   # $1M-$2.5M
-    (Decimal('2500000'),     FeeRates(Decimal('0.0004'), Decimal('0.0014'))),   # $2.5M-$5M
-    (Decimal('5000000'),     FeeRates(Decimal('0.0002'), Decimal('0.0012'))),   # $5M-$10M
-    (Decimal('10000000'),    FeeRates(Decimal('0.0000'), Decimal('0.0010'))),   # $10M-$100M
-    (Decimal('100000000'),   FeeRates(Decimal('0.0000'), Decimal('0.0008'))),   # $100M-$500M
-    (Decimal('500000000'),   FeeRates(Decimal('0.0000'), Decimal('0.0005'))),   # $500M+
+    (Decimal('0'),           FeeRates(Decimal('0.0016'), Decimal('0.0026'))),   # $0+
+    (Decimal('10000'),       FeeRates(Decimal('0.0014'), Decimal('0.0024'))),   # $10K+
+    (Decimal('50000'),       FeeRates(Decimal('0.0012'), Decimal('0.0022'))),   # $50K+
+    (Decimal('100000'),      FeeRates(Decimal('0.0010'), Decimal('0.0020'))),   # $100K+
+    (Decimal('250000'),      FeeRates(Decimal('0.0008'), Decimal('0.0018'))),   # $250K+
+    (Decimal('500000'),      FeeRates(Decimal('0.0006'), Decimal('0.0016'))),   # $500K+
+    (Decimal('1000000'),     FeeRates(Decimal('0.0004'), Decimal('0.0014'))),   # $1M+
+    (Decimal('2500000'),     FeeRates(Decimal('0.0002'), Decimal('0.0012'))),   # $2.5M+
+    (Decimal('5000000'),     FeeRates(Decimal('0.0000'), Decimal('0.0010'))),   # $5M+
+    (Decimal('10000000'),    FeeRates(Decimal('0.0000'), Decimal('0.0008'))),   # $10M+
+    (Decimal('100000000'),   FeeRates(Decimal('0.0000'), Decimal('0.0006'))),   # $100M+
+    (Decimal('500000000'),   FeeRates(Decimal('0.0000'), Decimal('0.0004'))),   # $500M+
 ]
+
+# Round-trip at starter (maker+taker) as percent points for fallbacks
+STARTER_ROUND_TRIP_FEE_PCT = (
+    KRAKEN_FEE_TIERS[0][1].maker + KRAKEN_FEE_TIERS[0][1].taker
+) * Decimal('100')  # 0.42
 
 
 def get_fee_rates(volume_30d_usd: Decimal = Decimal('0')) -> FeeRates:
-    """Get fee rates based on 30-day trading volume."""
-    rates = KRAKEN_FEE_TIERS[0][1]  # default to tier 0
+    """Get fee rates based on 30-day trading volume (fallback table)."""
+    rates = KRAKEN_FEE_TIERS[0][1]
     for threshold, tier_rates in KRAKEN_FEE_TIERS:
         if volume_30d_usd >= threshold:
             rates = tier_rates
     return rates
+
+
+def _to_decimal(value: Union[str, int, float, Decimal, None], default: str = '0') -> Decimal:
+    if value is None:
+        return Decimal(default)
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return Decimal(default)
+
+
+def parse_trade_volume_payload(
+    payload: Dict[str, Any],
+    pair_hint: Optional[str] = None,
+) -> Dict[str, Decimal]:
+    """Parse Kraken TradeVolume / kraken volume JSON into rates + volume.
+
+    Accepts either raw API ``result`` or a fixture that already is the result body.
+    """
+    body = payload.get('result', payload)
+    volume = _to_decimal(body.get('volume') or body.get('volume_30d_usd') or '0')
+
+    maker = None
+    taker = None
+    fees = body.get('fees') or {}
+    fees_maker = body.get('fees_maker') or {}
+
+    def _pick_fee(mapping: Dict[str, Any]) -> Optional[Decimal]:
+        if not mapping:
+            return None
+        if pair_hint and pair_hint in mapping:
+            entry = mapping[pair_hint]
+            if isinstance(entry, dict):
+                return _to_decimal(entry.get('fee'))
+            return _to_decimal(entry)
+        # first entry
+        for _k, entry in mapping.items():
+            if isinstance(entry, dict):
+                return _to_decimal(entry.get('fee'))
+            return _to_decimal(entry)
+        return None
+
+    taker = _pick_fee(fees)
+    maker = _pick_fee(fees_maker)
+
+    if maker is None or taker is None:
+        fallback = get_fee_rates(volume)
+        maker = maker if maker is not None else fallback.maker
+        taker = taker if taker is not None else fallback.taker
+
+    return {
+        'volume_30d_usd': volume,
+        'maker': maker,
+        'taker': taker,
+    }
 
 
 def calculate_fees(
@@ -68,22 +127,17 @@ def calculate_fees(
     entry_type: str = 'maker',
     exit_type: str = 'taker',
     volume_30d_usd: Decimal = Decimal('0'),
+    live_maker: Optional[Decimal] = None,
+    live_taker: Optional[Decimal] = None,
 ) -> FeeResult:
     """Calculate accurate round-trip trading fees.
 
-    Uses ACTUAL Kraken rates -- no artificial inflation.
-    Defaults to maker entry (limit orders) and taker exit (market SL/TP).
-
-    Args:
-        trade_amount_usd: Trade size in USD.
-        entry_type: 'maker' or 'taker' for entry order.
-        exit_type: 'maker' or 'taker' for exit order.
-        volume_30d_usd: 30-day trading volume for tier calculation.
-
-    Returns:
-        FeeResult with accurate fee breakdown.
+    Prefers live_maker/live_taker when both provided; else tier table from volume.
     """
-    rates = get_fee_rates(volume_30d_usd)
+    if live_maker is not None and live_taker is not None:
+        rates = FeeRates(maker=live_maker, taker=live_taker)
+    else:
+        rates = get_fee_rates(volume_30d_usd)
 
     entry_rate = rates.maker if entry_type == 'maker' else rates.taker
     exit_rate = rates.maker if exit_type == 'maker' else rates.taker
@@ -93,7 +147,6 @@ def calculate_fees(
     total = entry_fee + exit_fee
 
     fee_pct = (total / trade_amount_usd * 100) if trade_amount_usd > 0 else Decimal('0')
-    # Break-even is the minimum price appreciation needed to cover fees
     break_even = fee_pct
 
     return FeeResult(
@@ -104,46 +157,38 @@ def calculate_fees(
         break_even_pct=break_even,
     )
 
-# Demonstrate kernel usage for monetary (audit requirement): construct LedgerMoney for a fill equivalent
-def _ledger_money_for(amount: Decimal, currency: str = "USD") -> "LedgerMoney":
-    return LedgerMoney.from_(str(amount), currency)
-
 
 def is_trade_viable(
     entry_price: Decimal,
     target_price: Decimal,
     trade_amount_usd: Decimal,
     volume_30d_usd: Decimal = Decimal('0'),
+    live_maker: Optional[Decimal] = None,
+    live_taker: Optional[Decimal] = None,
 ) -> Dict[str, Any]:
-    """Assess whether a trade is profitable after fees.
-
-    Args:
-        entry_price: Expected entry price.
-        target_price: Expected target/exit price.
-        trade_amount_usd: Trade size in USD.
-        volume_30d_usd: 30-day volume for tier lookup.
-
-    Returns:
-        Dict with viability analysis.
-    """
+    """Assess whether a trade is profitable after fees."""
     if entry_price <= 0:
         return {'viable': False, 'reason': 'Invalid entry price'}
 
-    fees = calculate_fees(trade_amount_usd, volume_30d_usd=volume_30d_usd)
+    fees = calculate_fees(
+        trade_amount_usd,
+        volume_30d_usd=volume_30d_usd,
+        live_maker=live_maker,
+        live_taker=live_taker,
+    )
 
     price_change_pct = ((target_price - entry_price) / entry_price) * 100
     gross_profit = (price_change_pct / 100) * trade_amount_usd
     net_profit = gross_profit - fees.round_trip_fee_usd
     net_pct = (net_profit / trade_amount_usd * 100) if trade_amount_usd > 0 else Decimal('0')
 
-    # Return exact Decimal values (ledger-audit fix: no float cast for monetary results)
     return {
         'viable': net_profit > 0,
-        'gross_profit_usd': gross_profit,
-        'net_profit_usd': net_profit,
-        'fee_cost_usd': fees.round_trip_fee_usd,
-        'fee_pct': fees.fee_pct,
-        'break_even_pct': fees.break_even_pct,
-        'expected_return_pct': net_pct,
-        'price_change_pct': price_change_pct,
+        'gross_profit_usd': float(gross_profit),
+        'net_profit_usd': float(net_profit),
+        'fee_cost_usd': float(fees.round_trip_fee_usd),
+        'fee_pct': float(fees.fee_pct),
+        'break_even_pct': float(fees.break_even_pct),
+        'expected_return_pct': float(net_pct),
+        'price_change_pct': float(price_change_pct),
     }

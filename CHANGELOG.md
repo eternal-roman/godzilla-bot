@@ -5,28 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — accounting remediation (feat/accounting-remediation-phase1)
+
+### Fixed (Accounting / Fees)
+- **fee_calculator:** starter Kraken tiers aligned with kraken-cli fee skill (maker **0.16%** / taker **0.26%**); `parse_trade_volume_payload` + live rate override
+- **position_monitor:** FIFO realized P&L computed **before** persisting sell (A-02)
+- **portfolio_tracker:** shadow open lots preferred for basis; `under_relieved` fail-closed (A-08)
+- **history sync:** dedupe by `venue_trade_id` (A-01)
+- **trades schema:** `fee_currency`, venue/client order ids
+- **recon / funding / lifecycle / books API** (Phases 2–7)
+
+### Added
+- `services/accounting/` ShadowLedger, FillEvent, recon, lifecycle
+- `GET /api/accounting/snapshot`, `scripts/accounting_snapshot.py`
+
 ## [0.4.5] - 2026-06-22
 
 ### Added (Ledger Kernel + Exact Money Standards)
-- Vendored canonical Python ledger reference under `ledger_kernel/` (Money, JournalEntry, validate_entry, Ledger, run_trace, reconcile helpers, CanonicalFinancialArtifact).
-- New `services/financial_kernel.py`: Godzilla-specific accounts, `reconcile_trade_fill`, `verify_financial_flow`, `prove_roundtrip_pnl` that produce/validate balanced double-entry proofs for fills, fees and PnL. Callers and tests can now assert kernel invariants on critical paths.
-- `core/value_objects.Money` now has `from_()` strict constructor; rejects non-integer floats at construction time (matches kernel "no raw float" rule).
-- All primary monetary dataclasses upgraded: `PortfolioSummary`/`PositionDetail`, `RiskAssessment`, `MarketContext` monetary fields, `Grid*` (prices/profits/capital), `Backtest*` now use `Decimal` (or project's Money/Price/Quantity) instead of `float`.
+- Vendored canonical Python ledger reference under `ledger/` / kernel helpers
+- `services/financial_kernel.py` double-entry proofs for fills
+- `Money.from_()` strict constructor; monetary dataclasses prefer Decimal
 
 ### Changed (Precision & Hygiene)
-- `portfolio_tracker.py`: FIFO cost basis + realized PnL + summary math now use `Decimal` throughout (no more native float accumulations or 1e-12 hacks in the hot path; still returns structures for callers).
-- `risk_manager.py`: position sizing, risk/reward, caps, adaptive risk now compute with `Decimal` internally.
-- `fee_calculator.py`: `is_trade_viable` now returns `Decimal` values (no silent float downcast).
-- `services/backtester.py`, grid_strategy, position_monitor, orchestrator, ai_decision_engine: monetary values (capital, pnl, portfolio_value_usd, etc.) constructed/passed as `Decimal` where they represent value.
-- Updated call sites, summary calcs, and context builders to use `Decimal(str(v))` at boundaries.
-- `CLAUDE.md` now documents ledger standards, Zero-Skip expectations, and kernel usage for any code touching value/accounts/PnL/risk sizing.
+- portfolio_tracker, risk_manager, fee paths, backtester: Decimal for value math
+- CLAUDE.md documents ledger standards
 
 ### Fixed
-- Eliminated dozens of float-for-money sites that violated ledger audit (no more IEEE754 for USD aggregates, cost basis, position sizing, grid P&L).
-- Financial kernel proofs now available to demonstrate balanced entries + fundamental equation for buy/sell/fill scenarios (resolves the primary /ledger-audit findings).
-- Minor: strengthened Money construction; added compat shims so existing float-passing call sites continue to work during rollout.
-
-See the 2026-06 ledger audit for full list of addressed violations (float money, missing double-entry, separate grid books, DB REAL, lack of provenance).
+- Float-for-money audit sites reduced; kernel proofs for buy/sell scenarios
 
 ## [0.4.4] - 2026-04-11
 

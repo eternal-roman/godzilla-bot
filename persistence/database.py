@@ -39,13 +39,20 @@ class Database:
                 status TEXT NOT NULL, created_at TIMESTAMP NOT NULL,
                 executed_at TIMESTAMP, executed_price REAL,
                 stop_loss REAL, take_profit REAL, cancel_reason TEXT,
-                fee_cost REAL NOT NULL DEFAULT 0
+                fee_cost REAL NOT NULL DEFAULT 0,
+                fee_currency TEXT,
+                venue_trade_id TEXT,
+                venue_order_id TEXT,
+                client_order_id TEXT
             )
         """)
         await self._connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_trades_pair ON trades(pair_base, pair_quote)")
         await self._connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_trades_created_at ON trades(created_at DESC)")
+        await self._connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_venue_trade_id "
+            "ON trades(venue_trade_id) WHERE venue_trade_id IS NOT NULL")
 
         await self._connection.execute("""
             CREATE TABLE IF NOT EXISTS positions (
@@ -234,6 +241,24 @@ class Database:
                 await self._connection.execute(
                     "ALTER TABLE trades ADD COLUMN fee_cost REAL NOT NULL DEFAULT 0")
                 await self._connection.commit()
+            for col, decl in (
+                ('fee_currency', 'TEXT'),
+                ('venue_trade_id', 'TEXT'),
+                ('venue_order_id', 'TEXT'),
+                ('client_order_id', 'TEXT'),
+            ):
+                if col not in cols:
+                    await self._connection.execute(
+                        f"ALTER TABLE trades ADD COLUMN {col} {decl}"
+                    )
+                    await self._connection.commit()
+                    logger.info(f"[DB] Migrated trades: added {col}")
+            # Unique index for venue trade dedupe (NULL venue_trade_id allowed multiple)
+            await self._connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_venue_trade_id "
+                "ON trades(venue_trade_id) WHERE venue_trade_id IS NOT NULL"
+            )
+            await self._connection.commit()
         except Exception as e:
             logger.error(f"Migration error (trades): {e}")
             try:

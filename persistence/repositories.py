@@ -3,6 +3,7 @@
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+from decimal import Decimal
 from typing import Optional, List, Dict, Any
 from constants import USD_EQUIVALENTS, USD_STABLECOINS
 from core.value_objects import TradingPair, Price, Quantity, TradeId, Money
@@ -24,8 +25,9 @@ class TradeRepository:
             INSERT OR REPLACE INTO trades
             (id, pair_base, pair_quote, side, order_type, quantity, price,
              status, created_at, executed_at, executed_price, stop_loss, take_profit,
-             cancel_reason, fee_cost)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             cancel_reason, fee_cost, fee_currency, venue_trade_id, venue_order_id,
+             client_order_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             str(trade.id), trade.pair.base, trade.pair.quote,
             trade.side.value, trade.order_type.value,
@@ -37,12 +39,26 @@ class TradeRepository:
             float(trade.take_profit.value) if trade.take_profit else None,
             trade.cancel_reason,
             float(trade.fee_cost) if trade.fee_cost is not None else 0.0,
+            trade.fee_currency,
+            trade.venue_trade_id,
+            trade.venue_order_id,
+            trade.client_order_id,
         ))
         if commit:
             await self._db.commit()
 
     async def get(self, trade_id: str) -> Optional[Trade]:
         row = await self._db.fetchone("SELECT * FROM trades WHERE id = ?", (trade_id,))
+        return self._row_to_trade(row) if row else None
+
+    async def get_by_venue_trade_id(self, venue_trade_id: str) -> Optional[Trade]:
+        """Lookup by exchange fill id (dedupe for history sync)."""
+        if not venue_trade_id:
+            return None
+        row = await self._db.fetchone(
+            "SELECT * FROM trades WHERE venue_trade_id = ?",
+            (venue_trade_id,),
+        )
         return self._row_to_trade(row) if row else None
 
     async def find_by_pair(self, base: str, quote: str) -> List[Trade]:
@@ -76,14 +92,23 @@ class TradeRepository:
         for r in rows:
             price = r['executed_price'] if r['executed_price'] is not None else r['price']
             qty = r['quantity']
+            fee_ccy = None
+            try:
+                fee_ccy = r['fee_currency']
+            except (IndexError, KeyError, TypeError):
+                fee_ccy = None
             result.append({
                 'id': r['id'], 'side': r['side'].lower(),
                 'amount': qty,
                 'price': price,
                 'cost': price * qty,
-                'fee': {'cost': r['fee_cost'] if r['fee_cost'] is not None else 0},
+                'fee': {
+                    'cost': r['fee_cost'] if r['fee_cost'] is not None else 0,
+                    'currency': fee_ccy,
+                },
                 'timestamp': r['created_at'],
                 'pair': f"{r['pair_base']}/{r['pair_quote']}",
+                'venue_trade_id': _optional_str(r, 'venue_trade_id'),
             })
         return result
 
@@ -143,7 +168,19 @@ class TradeRepository:
             take_profit=Price(row['take_profit']) if row['take_profit'] is not None else None,
             cancel_reason=row['cancel_reason'] if row['cancel_reason'] is not None else None,
             fee_cost=Decimal(str(row['fee_cost'])) if row['fee_cost'] is not None else Decimal('0'),
+            fee_currency=_optional_str(row, 'fee_currency'),
+            venue_trade_id=_optional_str(row, 'venue_trade_id'),
+            venue_order_id=_optional_str(row, 'venue_order_id'),
+            client_order_id=_optional_str(row, 'client_order_id'),
         )
+
+
+def _optional_str(row, key: str) -> Optional[str]:
+    try:
+        val = row[key]
+        return str(val) if val is not None else None
+    except (IndexError, KeyError, TypeError):
+        return None
 
 
 class PositionRepository:

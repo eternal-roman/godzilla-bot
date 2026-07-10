@@ -46,6 +46,7 @@ class PositionMonitor:
         self._ws_feed = ws_feed
         self._param_store = None
         self._portfolio_tracker = None
+        self._shadow = None  # optional ShadowLedger
 
         # Trailing stop tracking: asset -> highest_price_since_entry
         self._high_watermarks: Dict[str, float] = {}
@@ -66,6 +67,22 @@ class PositionMonitor:
     def set_portfolio_tracker(self, tracker) -> None:
         """Inject PortfolioTracker for FIFO cost basis lookups."""
         self._portfolio_tracker = tracker
+
+    def set_shadow_ledger(self, shadow) -> None:
+        """Inject Phase-2 shadow ledger for fill postings."""
+        self._shadow = shadow
+
+    def _post_shadow(self, trade: Trade) -> None:
+        if self._shadow is None:
+            return
+        try:
+            from services.accounting.events import FillEvent
+            ev = FillEvent.from_trade_entity(trade, venue='KRAKEN')
+            res = self._shadow.post_fill(ev)
+            if not res.ok:
+                logger.warning(f"[Shadow] monitor post failed: {res.error}")
+        except Exception as e:
+            logger.debug(f"[Shadow] monitor skip: {e}")
 
     @property
     def is_halted(self) -> bool:
@@ -372,32 +389,42 @@ class PositionMonitor:
                 trade.execute(Price(exec_price))
                 # Prefer actual Kraken fee from order response; fall back to estimate
                 actual_fee = 0.0
+                fee_currency = None
                 fee_info = order.get('fee', {})
                 if isinstance(fee_info, dict):
                     actual_fee = float(fee_info.get('cost', 0) or 0)
+                    fee_currency = fee_info.get('currency')
                 if actual_fee > 0:
-                    trade.fee_cost = Decimal(str(actual_fee))
+                    trade.fee_cost = actual_fee
                 else:
                     exec_value = Decimal(str(exec_price)) * Decimal(str(filled_qty))
-                    trade.fee_cost = calculate_fees(exec_value, exit_type='taker').exit_fee_usd  # Decimal
+                    trade.fee_cost = float(
+                        calculate_fees(exec_value, exit_type='taker').exit_fee_usd
+                    )
+                if fee_currency:
+                    trade.fee_currency = str(fee_currency).upper()
+                # Prefer exchange order id as stable venue key when present
+                oid = order.get('id')
+                if oid:
+                    trade.venue_order_id = str(oid)
+                    trade.venue_trade_id = str(oid)
 
-                # Close the position
-                position.close(Price(exec_price))
-
-                # Atomic write: trade + position in one transaction
-                async with self._db.write_transaction():
-                    await self._trade_repo.save(trade, commit=False)
-                    await self._position_repo.save(position, commit=False)
-
-                # Recalculate P&L with actual execution price and fee
-                actual_fee = float(trade.fee_cost)  # for local calc only
+                # A-02: compute FIFO *before* persisting the sell so this fill
+                # is not counted as a prior disposal (which zeroed basis).
+                actual_fee = float(trade.fee_cost)
                 exec_pnl_usd = None
                 exec_pnl_pct = None
                 if self._portfolio_tracker is not None:
                     try:
                         fifo = await self._portfolio_tracker.calculate_fifo_realized_pnl(
                             asset, filled_qty, exec_price, actual_fee,
+                            exclude_trade_ids={str(trade.id)},
                         )
+                        if fifo and fifo.get('under_relieved'):
+                            logger.error(
+                                f"[Monitor] FIFO under-relieved for {asset}; "
+                                f"flagging P&L as unreliable"
+                            )
                         if fifo and fifo.get('pnl_usd') is not None:
                             exec_pnl_usd = float(fifo.get('pnl_usd') or 0.0)
                             exec_pnl_pct = float(fifo.get('pnl_pct') or 0.0)
@@ -410,6 +437,17 @@ class PositionMonitor:
                     exec_pnl_pct = (
                         exec_pnl_usd / (entry * filled_qty) * 100 if entry > 0 else 0
                     )
+
+                # Close the position after PnL is fixed
+                position.close(Price(exec_price))
+
+                # Atomic write: trade + position in one transaction
+                async with self._db.write_transaction():
+                    await self._trade_repo.save(trade, commit=False)
+                    await self._position_repo.save(position, commit=False)
+
+                self._post_shadow(trade)
+
                 pnl_usd = exec_pnl_usd
                 pnl_pct = exec_pnl_pct
                 result['pnl_usd'] = pnl_usd
