@@ -1,10 +1,10 @@
 # GodzillaBot Ledger Kernel Audit Report
 
-**Target:** godzillabot-audit (v0.4.4)  
+> **ARCHIVED (historical).** Written against **v0.4.4** (2026-06-23). v0.4.5–v0.5.0 added `financial_kernel`, `services/accounting` shadow ledger, and fee/FIFO fixes. **Do not treat “zero kernel usage” as current** — use CLAUDE.md “Money / ledger” and CHANGELOG [0.5.0].
+
+**Target:** v0.4.4 snapshot  
 **Date:** 2026-06-23  
-**Auditor:** Grok (ledger-audit skill)  
-**Kernel:** Python reference canonical (0.7.7-ref) — copied to `ledger_kernel/`  
-**Status:** Critical flows modeled + proven with kernel. Native code: zero kernel usage.
+**Kernel copy:** `ledger_kernel/` (0.7.7-ref era)
 
 ---
 

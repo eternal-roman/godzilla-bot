@@ -1,18 +1,14 @@
 # GodzillaBot Accounting Remediation — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (inline) or subagent-driven-development. Steps use checkbox syntax. TDD: red → green → verify. No production code without a failing test first for behavior changes.
+> **ARCHIVED / IMPLEMENTED.** Execution plan for Phases 1–7; landed in **v0.5.0** (CHANGELOG). Do not re-run as a greenfield task. For current accounting behavior see `services/accounting/`, CLAUDE.md, and tests under `tests/test_accounting_*.py`.
 
-**Goal:** Close count/P&L discrepancies via dependency-ordered fixes (identity, FIFO path, fees, recon foundation) verified by pytest at every gate; wire toward ledger shadow and kraken-cli fee authority.
+**Original goal:** Close count/P&L gaps (identity, FIFO, fees, recon) then shadow ledger + kraken-cli fee authority.
 
-**Architecture:** Phase 1 stops bleeding (A-01, A-02, A-07, A-08, A-25/26) without full double-entry cutover. Phase 2 adds `services/accounting/` event + recon + optional ledger shadow. Later phases (grid, lifecycle, SoT cutover) depend on Phase 1–2 green.
+**Spec source (also archived):** `docs/plans/2026-07-10-accounting-ledger-remediation-plan.md`
 
-**Tech Stack:** Python 3.11+, pytest-asyncio, aiosqlite, CCXT/Kraken adapter, Decimal VO, kraken-cli v0.3.2 fee contract, ledger Python ref (shadow).
+## Global Constraints (historical)
 
-**Spec sources:** `docs/plans/2026-07-10-accounting-ledger-remediation-plan.md` (GB-ACCT-PLAN rev 1.1), kraken-cli fee skill.
-
-## Global Constraints
-
-- Branch: `feat/accounting-remediation-phase1` (never implement on main without consent).
+- Branch used: `feat/accounting-remediation-phase1` (merged).
 - Windows pwsh: no bare Unix pipes; use Select-Object.
 - Money domain: prefer Decimal strings; no new float math in FIFO/fee core.
 - Fee estimates: TradeVolume when available; fallback table must match kraken-cli starter **0.16% maker / 0.26% taker** (not 0.40% taker).

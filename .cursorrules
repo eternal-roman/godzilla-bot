@@ -1,134 +1,64 @@
-# GodzillaBot v0.5.0 Cursor Rules
+# GodzillaBot v0.5.0 — Cursor rules
 
-## Architecture Overview
+AI-enhanced Kraken bot: Grok trend signals, regime multi-strategy routing, 10-gate risk. Repo/package: **godzilla-bot**.
 
-GodzillaBot v0.5.0 is an AI-enhanced crypto trading bot on Kraken with xAI Grok signal generation for trend-following, deterministic multi-strategy regime routing, and 10-gate risk management.
-
-**File structure:**
-```
-core/          -- entities.py, value_objects.py, enums.py (domain layer)
-services/      -- 18 modules: ai_decision_engine, technical_analysis, risk_manager,
-                  portfolio_tracker, fee_calculator, market_data_service, websocket_feed,
-                  position_monitor, trade_journal, sentiment_service, backtester,
-                  pair_scanner, strategy_engine, grid_strategy, mean_reversion_strategy,
-                  parameter_store, learning_agents, trade_risk_pipeline
-exchange/      -- kraken_adapter.py (CCXT-based Kraken integration)
-persistence/   -- database.py, repositories.py (SQLite via aiosqlite)
-bot/           -- orchestrator.py (dual-speed trading loop)
-ui/            -- console_app.py (headless console mode)
-dashboard/     -- FastAPI backend + React SPA (web dashboard)
-frontend/      -- React + TypeScript + Vite (retro terminal theme)
-config.py, constants.py, logging_setup.py
-main.py, config.json, start_all.bat, start_dev.bat
-```
-
-## Documentation
-
-Standard repo files: README.md, CHANGELOG.md, SECURITY.md, AUDIT_REPORT.md, CLAUDE.md, LICENSE.
-Do not create ad-hoc status documents or analysis reports outside these files.
-
-## File Naming Convention
-
-**DEFAULT**: snake_case for all file names.
-**TEST FILES**: test_*.py format in tests/ directory.
-**EXCEPTIONS**: Follow tool conventions (requirements.txt, pyproject.toml, Dockerfile).
-
-## Core Development Principles
-
-**FOCUS**: Fix existing code, not just generate new files.
-
-**TESTING PHILOSOPHY**: NEVER just fix the tests, fix the underlying bugs. The goal of writing a test file is to uncover critical flaws in the underlying code, not to get a passing test.
-
-## Environment Variables
-
-```python
-load_dotenv()
-api_key = os.getenv('KRAKEN_API_KEY')
-secret = os.getenv('KRAKEN_SECRET_KEY')
-ai_key = os.getenv('XAI_API_KEY')
-```
-
-## Portfolio Display Format
+## Layout
 
 ```
-CURRENT PORTFOLIO:
-PORTFOLIO VALUE: $32600.58 ($6364.18 cash)
-
-HOLDINGS BREAKDOWN:
- |-- ADA: 15639.071936 ($14244.1606 USD @ $0.9108)
-    |-- Cost Basis: $0.9265 | Total Invested: $14490.04
-    |-- Current Value: $14244.16 | P&L: -1.7% ($-245.88) !! BELOW COST BASIS
-
-UNREALIZED P&L: $-266.62 !! AT LOSS
+core/          entities, value_objects, enums
+services/      ~19 modules + accounting/: AI, TA, risk, portfolio, fees, strategies,
+               WS, learning, backtester, financial_kernel, trade_risk_pipeline
+exchange/      kraken_adapter (CCXT)
+persistence/   database, repositories
+bot/           orchestrator
+ui/            console_app
+dashboard/     FastAPI + routers
+frontend/      React 19 + Vite SPA
+main.py, config.py, config.json, start_all.bat, start_dev.bat
 ```
 
-**NOTE**: Avoid unicode emoji in console output (charmap codec issues on Windows).
+## Docs (do not invent new status files)
 
-## Cost Basis Accounting
+README.md, CHANGELOG.md, SECURITY.md, CLAUDE.md, LICENSE.  
+Historical only: AUDIT_REPORT.md, LEDGER_AUDIT_REPORT.md, docs/plans/.
 
-**CRITICAL**: Always use FIFO (First In, First Out) cost basis:
-1. Sort buy transactions chronologically by timestamp
-2. Apply sells to oldest purchases first (FIFO)
-3. Calculate weighted average price only on remaining holdings after FIFO allocation
+## Conventions
 
-## Fee Calculator
+- Files: snake_case; tests: `tests/test_*.py`
+- Portfolio value: `portfolio_value_usd`
+- Indicators: `IndicatorResult` → `.value` (incl. ATR)
+- MarketContext PnL: `current_unrealized_pnl_pct`
+- Config: `cycle_interval`, `max_position_pct`, `max_daily_loss_pct`
+- Money: Decimal / Money / Price / Quantity — never float for basis or risk math
+- CCXT symbols: `BTC/USD` not Kraken internal IDs
+- Console: no Unicode emoji (Windows)
 
-**CRITICAL**: Use actual Kraken fee rates with NO artificial inflation.
-- The old 2x fee_weighting bug has been fixed
-- Tier 0 rates (< $10K 30-day volume): maker 0.25%, taker 0.40%
-- Round-trip at tier 0 (maker entry + taker exit): 0.65%
-- See fee_calculator.py KRAKEN_FEE_TIERS for all 12 tiers (verified 2026-04-06)
-- Never add buffer percentages on top of actual fees
-- Fee recording is single-leg: BUY stores entry fee, SELL stores exit fee (not round-trip per trade)
-- Fee schedule reference: https://www.kraken.com/features/fee-schedule
+## Fees
 
-## AI Decision Engine
+`fee_calculator.py` is source of truth. Prefer live TradeVolume. Starter tier: **0.16% maker / 0.26% taker** (0.42% RT). No inflation. Single-leg fee recording.
 
-- Provider: xAI (Grok) via OpenAI-compatible API
-- Model: grok-4-1-fast-reasoning (configurable in config.json)
-- Structured JSON response: action, confidence, reasoning, size, SL, TP
-- Fallback: HOLD on any AI failure (never trade when AI is unavailable)
+## FIFO
 
-## Naming Conventions
+1. Buys chronological 2. Sells relieve oldest first 3. Weighted avg only on remaining lots
 
-- Portfolio value parameter: always `portfolio_value_usd` (not `portfolio_value`)
-- All indicators return `IndicatorResult` (including ATR). Use `.value` for the numeric value
-- MarketContext P&L field: `current_unrealized_pnl_pct` (not `current_pnl_pct`)
-- Config keys: use modern names (`cycle_interval`, `max_position_pct`, `max_daily_loss_pct`)
+## AI
 
-## Risk Management
+xAI Grok (`grok-4-1-fast-reasoning`); structured BUY/SELL/HOLD; **HOLD on any failure**.
 
-- ATR-based volatility-normalized position sizing
-- Maximum 2% portfolio risk per trade
-- Minimum 1.5:1 reward/risk ratio
-- Daily loss limits (5% default)
-- Cash reserve requirement (20% default)
-- All decisions pass through risk gate before execution
+## Risk (defaults)
 
-## Kraken Integration
+~2% risk/trade · R:R ≥ 1.5 · daily loss 5% · cash reserve 20% · max 5 positions · all entries through gates
 
-- CCXT uses STANDARD symbols (BTC/USD, ADA/USD), NOT Kraken internal format
-- Asset mapping: XBT->BTC, XXBT->BTC, ZUSD->USD, etc.
-- Nonce management with retry logic for API conflicts
-- Balance includes all suffixes: F (flex), M, B, S (staked)
+## Env
 
-## Versioning & Changelog
+```
+KRAKEN_API_KEY / KRAKEN_SECRET_KEY / XAI_API_KEY
+```
 
-- Follows [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/)
-- Version must be consistent across: `pyproject.toml` (canonical), `main.py`, `ui/console_app.py`, `README.md`, `CLAUDE.md`, `.cursorrules`
-- CHANGELOG.md entries go under a dated version heading (`## [X.Y.Z] - YYYY-MM-DD`), categorized as: Added, Fixed, Changed, Removed, Deprecated, Security
-- No `[Unreleased]` section — commit changes directly under the version heading being released
-- Bump patch for bug fixes, minor for features/structural changes, major for production-ready or breaking changes
+## Versioning
 
-## Logging Standards
+SemVer + Keep a Changelog. Canonical version: `pyproject.toml`. Sync banner/version strings listed in CLAUDE.md. No `[Unreleased]` section.
 
-**COLOR TAGS**:
-- System Messages: Purple `[System]`
-- Success/Profit: Green `[Success]`
-- Errors/Losses: Red `[Error]`
-- Warnings: Yellow `[Warning]`
-- Info: Cyan `[Info]`
-- Market Data: Cyan `[Market Data]`
-- AI Decisions: Cyan `[AI]`
-- Risk Gate: Green/Yellow `[Risk]`
-- Execution: Green `[Executed]` or Red `[Execution]`
+## Logging tags
+
+`[System]` purple · `[Success]` green · `[Error]` red · `[Warning]` yellow · `[Info]`/`[Market Data]`/`[AI]` cyan · `[Risk]` green/yellow · `[Executed]` green
