@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "godzilla-bot"
-version = "0.5.4"
+version = "0.5.5"
 description = "Kraken spot trading bot with regime strategies, optional Grok signals, and risk gates"
 authors = [{name = "eternal-roman"}]
 license = {text = "MIT"}

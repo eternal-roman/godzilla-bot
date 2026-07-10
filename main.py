@@ -1,4 +1,4 @@
-"""GodzillaBot v0.5.4.
+"""GodzillaBot v0.5.5.
 
 Entry point:
   Dry run:       python main.py --dry-run
@@ -18,7 +18,7 @@ import signal
 def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description='GodzillaBot v0.5.4',
+        description='GodzillaBot v0.5.5',
     )
     parser.add_argument(
         '--backtest', action='store_true',

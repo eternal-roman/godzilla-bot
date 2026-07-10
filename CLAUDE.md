@@ -1,6 +1,6 @@
 # GodzillaBot — maintainer notes
 
-v0.5.4 · Python 3.11+ · async · DDD · exact money (Decimal / `ledger/`)
+v0.5.5 · Python 3.11+ · async · DDD · exact money (Decimal / `ledger/`)
 
 **Package:** `godzilla-bot` · **CLI:** `godzillabot` · **Brand:** GodzillaBot (UI)
 

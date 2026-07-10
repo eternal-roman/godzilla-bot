@@ -71,7 +71,7 @@ export function StatusBar() {
       <span>
         Status:{' '}
         <strong className={botStatus === 'halted' || tradingHalted ? 'text-loss' : ''}>
-          {tradingHalted || botStatus === 'halted' ? 'halted' : botStatus}
+          {tradingHalted || botStatus === 'halted' ? 'halted (restart to resume)' : botStatus}
         </strong>
       </span>
       <span className="status-divider">|</span>

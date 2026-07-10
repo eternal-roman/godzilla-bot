@@ -28,6 +28,9 @@ const PARAM_LABELS: Record<string, string> = {
   take_profit_mult: 'Take Profit (x SL)',
 };
 
+/** Matches Backtester.MIN_LOOKBACK (EMA200 warm-up). */
+const MIN_BARS = 210;
+
 export function BacktestPage() {
   const [pair, setPair] = useState('BTC/USD');
   const [bars, setBars] = useState(720);
@@ -56,6 +59,11 @@ export function BacktestPage() {
     setRunning(true);
     setError(null);
     setResult(null);
+    if (!Number.isFinite(bars) || bars < MIN_BARS) {
+      setError(`Bars must be at least ${MIN_BARS} (indicator warm-up).`);
+      setRunning(false);
+      return;
+    }
     try {
       const res = await apiFetch<BacktestResult>('/backtest', {
         method: 'POST',
@@ -68,9 +76,10 @@ export function BacktestPage() {
           const status = await apiFetch<BacktestResult>(`/backtest/${res.job_id}`);
           if (cancelledRef.current) return;
           if (status.status === 'completed' || status.status === 'failed') {
-            setResult(status);
+            setResult(status.status === 'completed' ? status : null);
             setRunning(false);
             if (status.error) setError(status.error);
+            else if (status.status === 'failed') setError('Backtest failed');
             return;
           }
         } catch {
@@ -113,8 +122,14 @@ export function BacktestPage() {
             <input className="input" value={pair} onChange={(e) => setPair(e.target.value)} />
           </div>
           <div className="form-field">
-            <label>Bars (1h candles)</label>
-            <input className="input" type="number" value={bars} onChange={(e) => setBars(Number(e.target.value))} />
+            <label>Bars (1h candles, min {MIN_BARS})</label>
+            <input
+              className="input"
+              type="number"
+              min={MIN_BARS}
+              value={bars}
+              onChange={(e) => setBars(Number(e.target.value))}
+            />
           </div>
           <div className="form-field">
             <label>Capital ($)</label>

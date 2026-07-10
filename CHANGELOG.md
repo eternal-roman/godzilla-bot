@@ -5,65 +5,65 @@ All notable changes to this project are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).  
 Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Git history was reset to a single clean root at **v0.5.2**. Entries at/above that version are the product line after the baseline.
+Git history was reset to a single clean root at **v0.5.2**.
+
+---
+
+## [0.5.5] - 2026-07-10
+
+### Fixed
+- Headless dry-run no longer requires Kraken keys (public market data only; live still requires keys)
+- Backtest with fewer than 210 bars fails with a clear error instead of empty “completed” results
+- Config PUT unwraps accidental `{ "config": … }` wrappers and rejects bodies without `trading`
+- Config UI reports restart required (no longer “saved and applied”)
+- Emergency / admin halt no longer kills orchestrator loops — prices keep updating; resume still requires process restart
+- Portfolio peak seeds to 0 when balances unavailable (no-key dry-run)
+- Immediate + halted-cycle price publish so market ticker is not stuck empty
+- Book checksum mismatches logged at debug (less Logs-page spam)
+
+### Added
+- Agent-only demo seed (`GODZILLABOT_AGENT_DEMO=1`) + `scripts/agent_ui_eval.py` for automated UI/API probes (not a user product mode)
+- UI empty-state copy (portfolio, journal, prices, halt status)
+- Backtest UI enforces minimum bars (210)
+
+### Changed
+- README: dry-run without keys documented
 
 ---
 
 ## [0.5.4] - 2026-07-10
 
 ### Fixed
-- SQLite startup on pre-v0.5 databases: `venue_trade_id` index created only after column migrations (was fatal: `no such column: venue_trade_id`)
-- Auth token compares: length-safe constant-time equality (`security.tokens_equal`) so mismatched lengths do not raise
+- SQLite startup on pre-v0.5 databases: `venue_trade_id` index after column migrations
+- Length-safe constant-time auth token compares
 
 ### Security
-- Headless admin server refuses non-loopback binds (loopback only)
-- Dashboard CORS origins include `127.0.0.1` Vite ports
-- Documented public-safe defaults (dry-run, loopback, optional dashboard token)
+- Headless admin refuses non-loopback binds
+- Dashboard CORS includes 127.0.0.1 Vite ports
+- Documented public-safe defaults
 
 ### Added
-- `.env.example` for operator onboarding
-- `tests/test_db_migrations.py`, `tests/test_security.py`
-- README financial-risk disclaimer
-
-### Changed
-- `SECURITY.md` expanded for public operators
-- Package metadata author field cleaned for public listing
+- `.env.example`, migration/security tests, README risk disclaimer
 
 ---
 
 ## [0.5.3] - 2026-07-10
 
 ### Fixed
-- Static Kraken fee fallback aligned to Spot Crypto tiers effective **2026-07-09** (Tier 1 offline: maker **0.40%** / taker **0.80%**; live TradeVolume still preferred)
-- Docs and fixtures that still cited the pre-2026-07 schedule (0.16%/0.26%)
+- Static Kraken fee fallback aligned to Spot Crypto tiers effective **2026-07-09**
 
 ### Changed
-- README, CLAUDE.md, `.cursorrules`, SECURITY, frontend/ledger READMEs compacted
-- CHANGELOG truncated to baseline divider
-
-### Removed
-- `docs/plans/`, `docs/superpowers/` historical remediation plans
+- Docs compacted post-baseline
 
 ---
 
 ## [0.5.2] - 2026-07-10 — clean baseline
 
-Product state at the history squash (single signed root commit).
-
-### Included
-- Dual-speed orchestrator; regime strategies (trend / grid / mean reversion / cash)
-- Risk gates 0–9; app-level stops and permanent drawdown circuit breaker
-- Shadow ledger via root `ledger/` + fee-inclusive lot basis; grid fills → `trades` + shadow
-- Live TradeVolume fee refresh with static volume fallback
-- FastAPI dashboard + React 19 SPA; headless admin halt
-- Accounting integrity tests; CI (Python 3.11/3.12 + frontend build); Dependabot
-
-### Known limits (still true)
-- AI does not choose regime; app-level SL only; orphan open orders logged not cancelled
-- Backtest ≠ live AI / full book; Kraken spot only
+Product state at the history squash.
 
 ---
 
+[0.5.5]: https://github.com/eternal-roman/godzilla-bot/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/eternal-roman/godzilla-bot/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/eternal-roman/godzilla-bot/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/eternal-roman/godzilla-bot/releases/tag/v0.5.2

@@ -35,13 +35,13 @@ async def emergency_stop(request: Request, body: EmergencyStopRequest):
     monitor = orchestrator._monitor
     positions_closed = 0
 
-    # Halt the position monitor (same as circuit breaker). Setting
-    # ``_running = False`` tells the next loop iteration to stop, but does
-    # NOT interrupt an in-progress cycle -- the PositionMonitor.halt()
-    # call above is what actually blocks new entries in the current
-    # cycle via the ``is_halted`` gate each strategy branch checks.
+    # Halt permanently until process restart. Keep orchestrator loops alive
+    # so market prices still refresh for the dashboard; entries/exits are
+    # blocked via PositionMonitor.is_halted.
     monitor.halt(getattr(orchestrator, '_last_portfolio_value', 0.0))
-    orchestrator._running = False
+    bus = getattr(request.app.state, 'event_bus', None)
+    if bus is not None:
+        await bus.publish("circuit_breaker", {"reason": "emergency_stop"})
 
     logger.warning("[EMERGENCY STOP] Kill switch activated via dashboard")
 

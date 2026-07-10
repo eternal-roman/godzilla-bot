@@ -25,7 +25,7 @@ BANNER = f"""
 ██    ██ ██    ██ ██   ██  ███    ██ ██      ██      ██   ██ ██   ██ ██    ██    ██
  ██████   ██████  ██████  ███████ ██ ███████ ███████ ██   ██ ██████   ██████     ██
 {Colors.RESET}
-{Colors.SYSTEM} v0.5.4 | Kraken spot trading{Colors.RESET}
+{Colors.SYSTEM} v0.5.5 | Kraken spot trading{Colors.RESET}
 {'=' * 70}
 """
 
@@ -61,16 +61,25 @@ class ConsoleApplication:
                 console_enabled=self._settings.logging.console_enabled,
             )
 
-            logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot v0.5.4 initializing...")
+            logger.info(f"{Colors.SYSTEM}[System]{Colors.RESET} GodzillaBot v0.5.5 initializing...")
 
-            # Validate API keys
-            api_key = os.getenv('KRAKEN_API_KEY')
-            api_secret = os.getenv('KRAKEN_SECRET_KEY')
-            if not api_key or not api_secret:
-                logger.error(f"{Colors.ERROR}[System]{Colors.RESET} Missing KRAKEN_API_KEY or KRAKEN_SECRET_KEY")
+            api_key = (os.getenv('KRAKEN_API_KEY') or '').strip()
+            api_secret = (os.getenv('KRAKEN_SECRET_KEY') or '').strip()
+            mode = self._settings.trading.mode
+            # Live always needs credentials. Dry-run can use public market data only.
+            if mode == 'live' and (not api_key or not api_secret):
+                logger.error(
+                    f"{Colors.ERROR}[System]{Colors.RESET} "
+                    f"Live mode requires KRAKEN_API_KEY and KRAKEN_SECRET_KEY"
+                )
                 return
+            if mode == 'dry_run' and (not api_key or not api_secret):
+                logger.warning(
+                    f"{Colors.WARNING}[System]{Colors.RESET} "
+                    f"No Kraken API keys — dry-run with public market data only "
+                    f"(no balances, no private history, no real orders)"
+                )
 
-            # Validate AI key
             ai_key = os.getenv(self._settings.ai.api_key_env, '')
             if not ai_key and self._settings.ai.enabled:
                 logger.warning(
@@ -91,7 +100,7 @@ class ConsoleApplication:
                 api_secret=api_secret,
                 timeout=self._settings.exchange.timeout,
             )
-            require_auth = self._settings.trading.mode != 'dry_run'
+            require_auth = mode == 'live'
             await self._exchange.initialize(require_auth=require_auth)
 
             # Initialize AI engine

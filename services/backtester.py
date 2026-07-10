@@ -220,12 +220,10 @@ class Backtester:
             BacktestResult with complete performance metrics.
         """
         if len(ohlcv_data) < self.MIN_LOOKBACK:
-            logger.warning(
-                f"{Colors.WARNING}[Backtest]{Colors.RESET} "
+            raise ValueError(
                 f"Insufficient data: {len(ohlcv_data)} bars "
-                f"(need {self.MIN_LOOKBACK})"
+                f"(need at least {self.MIN_LOOKBACK} for indicator warm-up)"
             )
-            return BacktestResult(pair=pair, initial_capital=self._initial_capital)
 
         capital = self._initial_capital
         peak_capital = capital

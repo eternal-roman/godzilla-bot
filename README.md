@@ -1,4 +1,4 @@
-# GodzillaBot v0.5.4
+# GodzillaBot v0.5.5
 
 Kraken spot trading bot: regime-based strategies, optional xAI Grok trend signals, 10 risk gates, shadow ledger (Decimal), FastAPI + React dashboard.
 
@@ -16,9 +16,11 @@ pip install -r requirements.txt   # or: pip install -e ".[dev]"
 cp .env.example .env              # fill KRAKEN_* and optional XAI_* / tokens
 
 python main.py --dashboard --dry-run --port 8080   # or start_all.bat
-python main.py --dry-run
-# live only when ready: python main.py --live
+python main.py --dry-run   # public market data OK without keys; balances need keys
+# live only when ready: python main.py --live   # requires KRAKEN_* keys
 ```
+
+Dry-run without Kraken keys uses **public** market data only (no balances, no private history). Dashboard and headless behave the same.
 
 ## Pipeline
 

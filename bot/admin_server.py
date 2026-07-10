@@ -59,8 +59,8 @@ async def start_admin_server(
         provided = request.headers.get("X-Admin-Token", "")
         if not tokens_equal(provided, token):
             return web.Response(status=403, text="Forbidden")
+        # Permanent halt until process restart; leave loops running for price UI
         orchestrator._monitor.halt(orchestrator._last_portfolio_value)
-        orchestrator._running = False
         logger.warning("[Admin] Halt requested via localhost admin API")
         return web.json_response({"status": "halted", "message": "Trading halted"})
 

@@ -66,6 +66,13 @@ export function JournalPage() {
             </tr>
           </thead>
           <tbody>
+            {decisions.length === 0 && (
+              <tr>
+                <td colSpan={7} className="card-dim">
+                  No decisions yet. They appear after analysis cycles (AI or strategy HOLD/BUY/SELL).
+                </td>
+              </tr>
+            )}
             {decisions.map((d) => (
               <tr
                 key={d.id}
