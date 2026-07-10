@@ -6,7 +6,7 @@ All P&L flows through this one module to avoid the old inconsistency bugs.
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Optional, Set, Collection
 
 from constants import get_cash_balance, is_cash_asset, USD_STABLECOINS
 from persistence.repositories import TradeRepository, PositionRepository
@@ -293,7 +293,12 @@ class PortfolioTracker:
             return {'avg_price': 0.0, 'total_cost': 0.0}
 
     async def calculate_fifo_realized_pnl(
-        self, asset: str, sell_qty: float, exit_price: float, exit_fee: float = 0.0,
+        self,
+        asset: str,
+        sell_qty: float,
+        exit_price: float,
+        exit_fee: float = 0.0,
+        exclude_trade_ids: Optional[Collection[str]] = None,
     ) -> Dict[str, float]:
         """Compute realized P&L for a sale using FIFO cost basis.
 
@@ -301,8 +306,18 @@ class PortfolioTracker:
         actual cost of the units being sold, then computes:
             realized_pnl = (exit_price * sell_qty) - fifo_cost - exit_fee
 
-        Returns dict with 'pnl_usd' and 'pnl_pct'.
+        Args:
+            exclude_trade_ids: Trade ids to ignore when summing prior sells
+                (use when the current sell was already persisted — A-02).
+
+        Returns dict with 'pnl_usd', 'pnl_pct', 'qty_costed', 'under_relieved'.
+        If under_relieved (sell_qty > lots available), pnl is still computed
+        only on costed qty but ``under_relieved`` is True so callers fail closed.
         """
+        empty = {
+            'pnl_usd': 0.0, 'pnl_pct': 0.0,
+            'qty_costed': 0.0, 'under_relieved': True,
+        }
         try:
             trades = await self._trade_repo.get_trade_history_for_asset(asset)
 
@@ -311,8 +326,12 @@ class PortfolioTracker:
                 trades.extend(implicit)
                 trades.sort(key=lambda t: t.get('timestamp') or '')
 
+            exclude: Set[str] = set(exclude_trade_ids or ())
+            if exclude:
+                trades = [t for t in trades if t.get('id') not in exclude]
+
             if not trades:
-                return {'pnl_usd': 0.0, 'pnl_pct': 0.0}
+                return empty
 
             buys = sorted(
                 [t for t in trades if t['side'] == 'buy'],
@@ -323,7 +342,7 @@ class PortfolioTracker:
                 key=lambda t: t['timestamp'] or '',
             )
 
-            # Total previously sold (not including this new sale)
+            # Total previously sold (not including this new sale if excluded)
             total_previously_sold = sum(t.get('amount', 0) or 0 for t in sells)
 
             # Walk through buys, skipping lots consumed by prior sells
@@ -336,6 +355,7 @@ class PortfolioTracker:
                 buy_price = buy.get('price', 0) or 0
                 fee_info = buy.get('fee', {})
                 buy_fee = (fee_info.get('cost', 0) or 0) if isinstance(fee_info, dict) else 0
+                original_buy_qty = buy.get('amount', 0) or 1
 
                 if remaining_prior > 0:
                     if buy_qty <= remaining_prior:
@@ -349,19 +369,40 @@ class PortfolioTracker:
                 usable = min(buy_qty, sell_qty - qty_costed)
                 if usable <= 0:
                     continue
-                ratio = usable / (buy.get('amount', 0) or 1)
+                ratio = usable / original_buy_qty if original_buy_qty else 0
                 fifo_cost += usable * buy_price + buy_fee * ratio
                 qty_costed += usable
 
-                if qty_costed >= sell_qty:
+                if qty_costed >= sell_qty - 1e-12:
                     break
 
-            proceeds = exit_price * sell_qty
-            pnl_usd = proceeds - fifo_cost - exit_fee
+            under_relieved = qty_costed + 1e-12 < sell_qty
+            if under_relieved:
+                logger.error(
+                    "FIFO under-relieved for %s: sell_qty=%.8f qty_costed=%.8f "
+                    "(missing lots — fail closed, do not invent basis)",
+                    asset, sell_qty, qty_costed,
+                )
+                # Cost only what we have; still report under_relieved for callers
+                effective_qty = qty_costed
+            else:
+                effective_qty = sell_qty
+
+            proceeds = exit_price * effective_qty
+            # Scale exit fee to costed portion when under-relieved
+            fee_used = exit_fee
+            if under_relieved and sell_qty > 0:
+                fee_used = exit_fee * (effective_qty / sell_qty)
+            pnl_usd = proceeds - fifo_cost - fee_used
             pnl_pct = (pnl_usd / fifo_cost * 100) if fifo_cost > 0 else 0.0
 
-            return {'pnl_usd': pnl_usd, 'pnl_pct': pnl_pct}
+            return {
+                'pnl_usd': pnl_usd,
+                'pnl_pct': pnl_pct,
+                'qty_costed': qty_costed,
+                'under_relieved': under_relieved,
+            }
 
         except Exception as e:
             logger.warning(f"FIFO realized P&L error for {asset}: {e}")
-            return {'pnl_usd': 0.0, 'pnl_pct': 0.0}
+            return empty

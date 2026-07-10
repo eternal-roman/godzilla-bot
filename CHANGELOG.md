@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — accounting remediation (feat/accounting-remediation-phase1)
+
+### Fixed (Accounting / Fees)
+- **fee_calculator:** starter Kraken tiers aligned with kraken-cli fee skill (maker **0.16%** / taker **0.26%**, not legacy 0.25%/0.40%); `parse_trade_volume_payload` + live rate override; `STARTER_ROUND_TRIP_FEE_PCT` = 0.42
+- **position_monitor:** FIFO realized P&L computed **before** persisting sell (A-02 — save-then-FIFO zeroed basis)
+- **portfolio_tracker:** `exclude_trade_ids` on FIFO realized; **under_relieved** fail-closed when sell exceeds lots (A-08)
+- **history sync:** dedupe by `venue_trade_id` before insert (A-01 dual UUID/`kraken_*` lots)
+- **trades schema:** `fee_currency`, `venue_trade_id`, `venue_order_id`, `client_order_id` + unique index
+- **recon:** structured `services.accounting.recon` report (CRITICAL/WARN) used by orchestrator
+- **adapter:** `fetch_trade_volume` (TradeVolume); prefer fee-in-quote (`fciq`) on create_order
+
+### Added
+- `services/accounting/` FillEvent + recon foundation
+- `scripts/accounting_snapshot.py`, accounting pytest suite, superpowers implementation plan
+
 ## [0.4.4] - 2026-04-11
 
 ### Fixed (Orchestrator)

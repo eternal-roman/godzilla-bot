@@ -1,0 +1,13 @@
+{
+  "source": "kraken-cli skills/kraken-fee-optimization (starter tier) + TradeVolume shape",
+  "verified": "2026-07-10",
+  "volume": "0",
+  "currency": "ZUSD",
+  "fees": {
+    "XXBTZUSD": { "fee": "0.0026", "minfee": "0.0010", "maxfee": "0.0026", "nextfee": "0.0024", "tiervolume": "0", "nextvolume": "10000" }
+  },
+  "fees_maker": {
+    "XXBTZUSD": { "fee": "0.0016", "minfee": "0.0000", "maxfee": "0.0016", "nextfee": "0.0014", "tiervolume": "0", "nextvolume": "10000" }
+  },
+  "note": "Starter: maker 0.16%, taker 0.26% (NOT legacy 0.25%/0.40%)"
+}

@@ -168,6 +168,20 @@ class TestFifoRealizedPnl:
         )
         # proceeds = 150*10 = 1500, cost = 100*10 = 1000, fee = 5
         assert result['pnl_usd'] == pytest.approx(495.0)
+        assert result.get('under_relieved') is False
+
+    async def test_oversell_under_relieved(self, tracker):
+        """Selling more than lots available flags under_relieved (A-08)."""
+        tracker._trade_repo.get_trade_history_for_asset.return_value = [
+            _make_trade('buy', 5.0, 100.0, fee=0.0, timestamp='2026-01-01'),
+        ]
+        result = await tracker.calculate_fifo_realized_pnl(
+            asset='TEST', sell_qty=10.0, exit_price=150.0, exit_fee=0.0,
+        )
+        assert result['under_relieved'] is True
+        assert result['qty_costed'] == pytest.approx(5.0)
+        # PnL only on costed qty: 150*5 - 500 = 250
+        assert result['pnl_usd'] == pytest.approx(250.0)
 
     async def test_simple_loss(self, tracker):
         """Buy at 100, sell at 80 = -20 loss per unit."""

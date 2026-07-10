@@ -26,7 +26,11 @@ class Trade:
     stop_loss: Optional[Price] = None
     take_profit: Optional[Price] = None
     cancel_reason: Optional[str] = None
-    fee_cost: float = 0.0  # single-leg fee paid in quote currency (BUY=entry, SELL=exit)
+    fee_cost: float = 0.0  # single-leg fee paid (BUY=entry, SELL=exit)
+    fee_currency: Optional[str] = None  # e.g. USD, BTC — None means assume quote
+    venue_trade_id: Optional[str] = None  # exchange fill/trade id (dedupe key)
+    venue_order_id: Optional[str] = None  # exchange order id
+    client_order_id: Optional[str] = None  # local cl_ord_id when set
 
     @classmethod
     def create_market_buy(

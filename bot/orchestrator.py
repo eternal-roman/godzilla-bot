@@ -49,7 +49,8 @@ class TradingOrchestrator:
 
     # Fallback round-trip fee percentage (tier-0 maker+taker) for when
     # the fee calculator itself fails. Matches fee_calculator.get_fee_rates(0).
-    TIER0_ROUND_TRIP_FEE_PCT = Decimal('0.65')
+    # Starter maker+taker (0.16%+0.26%) as percent points — fee_calculator.STARTER_ROUND_TRIP_FEE_PCT
+    TIER0_ROUND_TRIP_FEE_PCT = Decimal('0.42')
 
     def __init__(
         self,
@@ -1430,6 +1431,18 @@ class TradingOrchestrator:
                     trade.fee_cost = float(fee_result.entry_fee_usd)
                 except Exception:
                     trade.fee_cost = 0.0
+            fee_info = order.get('fee', {}) if isinstance(order.get('fee'), dict) else {}
+            if fee_info.get('currency'):
+                trade.fee_currency = str(fee_info['currency']).upper()
+            else:
+                trade.fee_currency = pair.quote
+            oid = order.get('id')
+            if oid:
+                trade.venue_order_id = str(oid)
+                # Prefer stable exchange id as primary key when available
+                # to avoid UUID + kraken_* double-lots (A-01).
+                if not trade.venue_trade_id:
+                    trade.venue_trade_id = str(oid)
 
             if decision.action == 'BUY':
                 if existing_position and not existing_position.is_closed:
@@ -1561,8 +1574,12 @@ class TradingOrchestrator:
         if recon is None or not recon.enabled:
             return
         try:
+            from services.accounting.recon import build_report
+
             balances = await self._exchange.get_balance()
             open_positions = await self._position_repo.find_open_positions()
+            books: dict = {}
+            exchange_cov: dict = {}
             for pos in open_positions:
                 # Sum across all suffix variants (spot + staked + margin +
                 # funding + bonus): Kraken reports ``BTC``, ``BTC.staked``,
@@ -1578,11 +1595,19 @@ class TradingOrchestrator:
                         except (TypeError, ValueError):
                             continue
                 qty = float(pos.quantity.value)
-                if qty > 0 and bal < qty * 0.95:
+                books[asset] = qty
+                exchange_cov[asset] = bal
+            report = build_report(books, exchange_cov, relative_tolerance=0.05)
+            for finding in report.findings:
+                if finding.severity == 'CRITICAL':
                     logger.error(
                         f"{Colors.ERROR}[RECONCILE]{Colors.RESET} "
-                        f"CRITICAL: exchange {asset} balance {bal:.8f} "
-                        f"below DB open position qty {qty:.8f}"
+                        f"CRITICAL: {finding.message}"
+                    )
+                elif finding.severity == 'WARN':
+                    logger.warning(
+                        f"{Colors.WARNING}[RECONCILE]{Colors.RESET} "
+                        f"WARN: {finding.message}"
                     )
         except Exception as e:
             logger.warning(
@@ -1680,9 +1705,14 @@ class TradingOrchestrator:
         imported = 0
         skipped = 0
         for t in usd_trades:
-            trade_id = f"kraken_{t['id']}"
-            # Check if already in DB
-            existing = await self._trade_repo.get(trade_id)
+            venue_tid = str(t.get('id') or '')
+            if not venue_tid:
+                continue
+            trade_id = f"kraken_{venue_tid}"
+            # A-01: dedupe by venue_trade_id first, then by primary key
+            existing = await self._trade_repo.get_by_venue_trade_id(venue_tid)
+            if existing is None:
+                existing = await self._trade_repo.get(trade_id)
             if existing:
                 skipped += 1
                 continue
@@ -1694,9 +1724,12 @@ class TradingOrchestrator:
             amount = float(t.get('amount', 0))
             price = float(t.get('average') or t.get('price', 0))
             fee_cost = 0.0
+            fee_currency = quote
             fee_info = t.get('fee', {})
             if isinstance(fee_info, dict):
                 fee_cost = float(fee_info.get('cost', 0) or 0)
+                if fee_info.get('currency'):
+                    fee_currency = str(fee_info['currency']).upper()
 
             ts = t.get('timestamp')
             if ts:
@@ -1727,6 +1760,9 @@ class TradingOrchestrator:
                 executed_at=created_at,
                 executed_price=Price(price),
                 fee_cost=fee_cost,
+                fee_currency=fee_currency,
+                venue_trade_id=venue_tid,
+                venue_order_id=str(t.get('order') or t.get('order_id') or '') or None,
             )
             try:
                 await self._trade_repo.save(trade)
