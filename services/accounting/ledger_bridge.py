@@ -247,3 +247,78 @@ class ShadowLedger:
             "drift": drift,
             "ok": drift <= eps,
         }
+
+    def open_basis(self, asset: str) -> Optional[Dict[str, float]]:
+        """Open lot qty + total cost basis in quote (from lot tags). Phase 3 SoT."""
+        try:
+            r = relief_for(self._ledger, asset.upper(), "FIFO")
+            if not r.open_lots:
+                return None
+            qty = Decimal("0")
+            basis = Decimal("0")
+            quote = r.quote or "USD"
+            for lot in r.open_lots:
+                qty += lot.quantity.to_decimal()
+                basis += lot.cost_basis.to_decimal()
+            if qty <= 0:
+                return None
+            return {
+                "qty": float(qty),
+                "total_cost": float(basis),
+                "avg_price": float(basis / qty),
+                "quote": quote,
+            }
+        except Exception as e:
+            logger.debug("open_basis failed for %s: %s", asset, e)
+            return None
+
+    def post_funding(
+        self,
+        ref_id: str,
+        date: str,
+        amount: str,
+        currency: str,
+        kind: str = "deposit",
+    ) -> ShadowPostResult:
+        """Deposit/withdrawal: Dr/Cr CASH vs FUNDING equity (Phase 4)."""
+        key = f"fund:{kind}:{ref_id}"
+        if key in self._posted_ids:
+            return ShadowPostResult(ok=True, skipped=True, audit_hash=self.audit_hash())
+        try:
+            ccy = currency.upper()
+            amt = Money.from_(amount, ccy)
+            fund = self._acct(f"FUNDING:{self.venue}", "OwnerFunding", AccountType.Equity)
+            cash = self.cash(ccy)
+            d = _iso_date(date)
+            fid = _safe_id(key)
+            if kind == "deposit":
+                lines = [
+                    make_line(cash, amt, "debit"),
+                    make_line(fund, amt, "credit"),
+                ]
+            else:
+                lines = [
+                    make_line(fund, amt, "debit"),
+                    make_line(cash, amt, "credit"),
+                ]
+            entry = create_entry(fid, d, lines, f"{kind} {amount} {ccy}")
+            vr = validate_entry(entry)
+            if not vr.ok:
+                return ShadowPostResult(ok=False, error=str(vr.violations))
+            self._ledger, res = self._ledger.apply(entry)
+            if not res.ok:
+                return ShadowPostResult(ok=False, error=str(res.violations))
+            self._posted_ids.add(key)
+            return ShadowPostResult(
+                ok=True, entry_ids=[entry.id], audit_hash=self.audit_hash(),
+            )
+        except Exception as e:
+            return ShadowPostResult(ok=False, error=str(e))
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Phase 7 period snapshot for operators / API."""
+        return {
+            "audit_hash": self.audit_hash(),
+            "posted_fills": len(self._posted_ids),
+            "equation_ok": self._ledger.verify_fundamental_equation(),
+        }

@@ -96,6 +96,7 @@ class TradingOrchestrator:
             exchange, self._market_repo, ws_feed=self._ws_feed,
         )
         self._portfolio = PortfolioTracker(self._trade_repo, self._position_repo)
+        self._portfolio.set_shadow_ledger(self._shadow)
         self._journal = TradeJournal(db)
         self._monitor = PositionMonitor(
             exchange=exchange,
@@ -240,6 +241,11 @@ class TradingOrchestrator:
                     f"{Colors.WARNING}[System]{Colors.RESET} "
                     f"Trade history sync failed: {e}. Cost basis may be incomplete."
                 )
+        # Phase 4: deposit/withdrawal ledgers into shadow funding
+        try:
+            await self._sync_funding_ledgers()
+        except Exception as e:
+            logger.warning(f"[System] Funding ledger sync skipped: {e}")
 
         try:
             n = await self._position_repo.infer_open_position_quotes_from_trades()
@@ -1338,6 +1344,22 @@ class TradingOrchestrator:
         """
         try:
             symbol = f"{pair.base}/{pair.quote}"
+            # Phase 6b: INTENT before exchange call
+            intent_id = str(TradeId.generate())
+            try:
+                await self._lifecycle.upsert(
+                    client_order_id=intent_id,
+                    pair=symbol,
+                    side=decision.action.lower(),
+                    state='INTENT',
+                    quantity=float(
+                        assessment.position_size_qty
+                        if decision.action == 'BUY'
+                        else (float(existing_position.quantity.value) if existing_position else 0)
+                    ),
+                )
+            except Exception:
+                pass
 
             if decision.action == 'BUY':
                 # Use limit order at best bid for maker fee
@@ -1348,6 +1370,13 @@ class TradingOrchestrator:
                 else:
                     limit_price = current_price
 
+                try:
+                    await self._lifecycle.upsert(
+                        client_order_id=intent_id, pair=symbol, side='buy',
+                        state='SUBMITTED',
+                    )
+                except Exception:
+                    pass
                 order = await self._exchange.create_limit_order_with_timeout(
                     symbol=symbol,
                     side='buy',
@@ -1381,6 +1410,13 @@ class TradingOrchestrator:
             elif decision.action == 'SELL' and existing_position:
                 sell_qty = float(existing_position.quantity.value)
                 slip = self._settings.trading.max_market_slippage_pct
+                try:
+                    await self._lifecycle.upsert(
+                        client_order_id=intent_id, pair=symbol, side='sell',
+                        state='SUBMITTED', quantity=sell_qty,
+                    )
+                except Exception:
+                    pass
                 order = await self._exchange.execute_slippage_capped_remainder(
                     symbol, 'sell', sell_qty, slip,
                 )
@@ -1469,11 +1505,11 @@ class TradingOrchestrator:
                 # to avoid UUID + kraken_* double-lots (A-01).
                 if not trade.venue_trade_id:
                     trade.venue_trade_id = str(oid)
-            trade.client_order_id = str(trade.id)
+            trade.client_order_id = intent_id
 
             try:
                 await self._lifecycle.upsert(
-                    client_order_id=str(trade.id),
+                    client_order_id=intent_id,
                     pair=symbol,
                     side=decision.action.lower(),
                     state='FILLED',
@@ -1632,6 +1668,48 @@ class TradingOrchestrator:
             )
         except Exception as e:
             logger.warning(f"[Fees] TradeVolume refresh failed: {e}")
+
+    async def _sync_funding_ledgers(self) -> None:
+        """Import deposit/withdrawal ledgers into shadow funding (Phase 4)."""
+        imported = 0
+        for kind in ('deposit', 'withdrawal'):
+            try:
+                result = await self._exchange.fetch_ledgers(ledger_type=kind)
+            except Exception as e:
+                logger.debug(f"ledgers {kind}: {e}")
+                continue
+            ledger = result.get('ledger') or result
+            if not isinstance(ledger, dict):
+                continue
+            for lid, row in ledger.items():
+                if not isinstance(row, dict):
+                    continue
+                asset = row.get('asset') or row.get('aclass') or ''
+                # Kraken ZUSD etc.
+                from exchange.kraken_adapter import KrakenAssetMapper
+                asset = KrakenAssetMapper.from_kraken(str(asset))
+                amount = abs(float(row.get('amount') or 0))
+                if amount <= 0:
+                    continue
+                ts = row.get('time')
+                if ts:
+                    try:
+                        date = datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat()
+                    except (TypeError, ValueError, OSError):
+                        date = datetime.now(timezone.utc).isoformat()
+                else:
+                    date = datetime.now(timezone.utc).isoformat()
+                res = self._shadow.post_funding(
+                    ref_id=str(lid), date=date, amount=str(amount),
+                    currency=asset, kind=kind,
+                )
+                if res.ok and not res.skipped:
+                    imported += 1
+        if imported:
+            logger.info(
+                f"{Colors.INFO}[Funding]{Colors.RESET} "
+                f"Posted {imported} deposit/withdrawal ledger rows to shadow"
+            )
 
     def _post_shadow_from_trade(self, trade: Trade) -> None:
         """Best-effort shadow post; never blocks trading."""

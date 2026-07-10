@@ -322,6 +322,33 @@ class KrakenExchangeAdapter:
             price=floor_price, params={'timeInForce': 'IOC'},
         )
 
+    async def fetch_ledgers(
+        self,
+        ledger_type: Optional[str] = None,
+        start: Optional[int] = None,
+        end: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Kraken Ledgers (trade/deposit/withdrawal/staking) — Phase 4 recon feed."""
+        self._ensure_initialized()
+        params: Dict[str, Any] = {}
+        if ledger_type:
+            params['type'] = ledger_type
+        if start is not None:
+            params['start'] = str(start)
+        if end is not None:
+            params['end'] = str(end)
+        try:
+            raw = await asyncio.wait_for(
+                self._exchange.private_post_ledgers(params),
+                timeout=self._timeout,
+            )
+            if isinstance(raw, dict) and 'result' in raw:
+                return raw['result'] if isinstance(raw['result'], dict) else {}
+            return raw if isinstance(raw, dict) else {}
+        except Exception as e:
+            logger.warning(f"[Ledgers] fetch failed: {e}")
+            return {}
+
     async def fetch_trade_volume(
         self, pair: Optional[str] = None,
     ) -> Dict[str, Any]:

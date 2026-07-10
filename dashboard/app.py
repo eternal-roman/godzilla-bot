@@ -226,6 +226,8 @@ def create_app(
     app.include_router(learning.router, prefix="/api", tags=["learning"])
     app.include_router(parameters.router, prefix="/api", tags=["parameters"])
     app.include_router(strategy_perf.router, prefix="/api", tags=["strategy"])
+    from dashboard.routers import accounting as accounting_router
+    app.include_router(accounting_router.router, prefix="/api", tags=["accounting"])
 
     # WebSocket endpoint
     @app.websocket("/ws")

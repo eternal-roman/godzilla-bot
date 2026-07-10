@@ -89,3 +89,20 @@ class TestShadowLedger:
         assert c["ok"] is True
         c2 = s.compare_open_qty("BTC", 0.5)
         assert c2["ok"] is False
+
+    def test_open_basis_sot(self):
+        s = ShadowLedger()
+        s.post_fill(_buy(qty="2", price="50", fee="0"))
+        b = s.open_basis("BTC")
+        assert b is not None
+        assert b["qty"] == pytest.approx(2.0)
+        assert b["total_cost"] == pytest.approx(100.0)
+
+    def test_funding_deposit(self):
+        s = ShadowLedger()
+        r = s.post_funding("dep1", "2026-01-01", "1000", "USD", kind="deposit")
+        assert r.ok, r.error
+        assert s.ledger.verify_fundamental_equation()
+        snap = s.snapshot()
+        assert snap["equation_ok"]
+        assert snap["audit_hash"]

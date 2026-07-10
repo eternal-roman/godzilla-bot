@@ -49,6 +49,11 @@ class PortfolioTracker:
     ):
         self._trade_repo = trade_repo
         self._position_repo = position_repo
+        self._shadow = None  # optional ShadowLedger (Phase 3 SoT for basis)
+        # ponytail: prefer shadow open_basis when present; else float FIFO
+
+    def set_shadow_ledger(self, shadow) -> None:
+        self._shadow = shadow
 
     async def get_portfolio_summary(
         self,
@@ -100,8 +105,8 @@ class PortfolioTracker:
             if actual_qty is None or actual_qty <= 0:
                 continue
 
-            # Calculate cost basis from trade history (FIFO)
-            cost_basis = await self._calculate_fifo_cost_basis(asset, actual_qty)
+            # Phase 3: shadow lot basis preferred over float FIFO walk
+            cost_basis = await self._cost_basis_for(asset, actual_qty)
 
             current_value = actual_qty * current_price
 
@@ -150,8 +155,7 @@ class PortfolioTracker:
             if current_price == 0:
                 continue
 
-            # Try to get cost basis from trade history
-            cost_basis = await self._calculate_fifo_cost_basis(asset, qty)
+            cost_basis = await self._cost_basis_for(asset, qty)
             current_value = qty * current_price
 
             has_basis = cost_basis['total_cost'] > 0
@@ -198,6 +202,21 @@ class PortfolioTracker:
             positions=positions_detail,
             is_profitable=unrealized_pnl >= 0,
         )
+
+    async def _cost_basis_for(self, asset: str, qty: float) -> Dict[str, float]:
+        """Prefer shadow open lots; fall back to float FIFO."""
+        if self._shadow is not None:
+            sb = self._shadow.open_basis(asset)
+            if sb and sb.get("total_cost", 0) > 0:
+                # Cap to exchange holding if shadow qty differs slightly
+                if qty > 0 and sb["qty"] > 0:
+                    ratio = min(1.0, qty / sb["qty"])
+                    return {
+                        "avg_price": sb["avg_price"],
+                        "total_cost": sb["total_cost"] * ratio,
+                    }
+                return {"avg_price": sb["avg_price"], "total_cost": sb["total_cost"]}
+        return await self._calculate_fifo_cost_basis(asset, qty)
 
     async def _calculate_fifo_cost_basis(
         self, asset: str, current_holding: float,

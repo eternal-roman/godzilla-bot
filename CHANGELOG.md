@@ -16,12 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **recon:** structured `services.accounting.recon` report (CRITICAL/WARN) used by orchestrator
 - **adapter:** `fetch_trade_volume` (TradeVolume); prefer fee-in-quote (`fciq`) on create_order
 
-### Added (Phase 2–6 continuation)
+### Added (Phase 2–7 accounting completion)
 - **Shadow ledger:** vendored `third_party/ledger` + `ShadowLedger` multi-asset posts; wired on execute, monitor exit, history sync
+- **Phase 3 SoT:** portfolio cost basis prefers shadow open lots over float FIFO
+- **Phase 4:** Kraken Ledgers deposit/withdrawal → shadow funding posts
 - **TradeVolume refresh** on startup into fee estimates (`_volume_30d`, live maker/taker)
 - **Grid unification:** grid fills persist to `trades` + shadow (same FIFO chain)
-- **Order lifecycle** table + FILLED upsert on execute
-- FillEvent, recon, lifecycle tests; shadow hash/idempotency tests
+- **Order lifecycle** INTENT→SUBMITTED→FILLED on execute path
+- **Phase 7:** `GET /api/accounting/snapshot`, period hash in accounting_snapshot script
+- FillEvent, recon, lifecycle, shadow, portfolio-SoT tests
 
 ### Added
 - `services/accounting/` FillEvent + recon foundation

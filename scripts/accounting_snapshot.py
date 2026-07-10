@@ -11,7 +11,6 @@ fee-schedule starter rates for operator diffing.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import sqlite3
 import sys
 from pathlib import Path
@@ -55,6 +54,13 @@ def main() -> int:
     rates = get_fee_rates(Decimal('0'))
     print('=== Fee authority (starter) ===')
     print(f'  maker={rates.maker} taker={rates.taker} RT%={STARTER_ROUND_TRIP_FEE_PCT}')
+    # Phase 7: empty shadow period hash (kernel present)
+    try:
+        from services.accounting.ledger_bridge import ShadowLedger
+        sh = ShadowLedger().snapshot()
+        print(f"=== Shadow kernel ===\n  empty_audit_hash={sh['audit_hash'][:16]}… equation={sh['equation_ok']}")
+    except Exception as e:
+        print(f'=== Shadow kernel unavailable: {e}')
     path = Path(args.db)
     if not path.exists():
         print(f'DB not found: {path}')

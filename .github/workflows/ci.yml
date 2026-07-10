@@ -51,6 +51,7 @@ jobs:
           python -c "from exchange.kraken_adapter import KrakenExchangeAdapter, KrakenAssetMapper; print('exchange OK')"
           python -c "from services.strategy_engine import StrategyEngine; print('strategy OK')"
           python -c "from services.portfolio_tracker import PortfolioTracker; print('portfolio OK')"
+          python -c "from services.accounting import FillEvent, ShadowLedger, OrderLifecycleStore; print('accounting OK')"
           python -c "from services.websocket_feed import KrakenWebSocketFeed; print('websocket OK')"
           python -c "from persistence.database import Database; print('database OK')"
           python -c "from persistence.repositories import TradeRepository, PositionRepository, MarketDataRepository; print('repos OK')"
@@ -123,7 +124,7 @@ jobs:
         run: pip install ruff
 
       - name: Lint unused imports (tight gate)
-        run: ruff check --select F401 --exclude tests/ .
+        run: ruff check --select F401 --exclude tests/ --exclude third_party/ .
 
       - name: Run full ruff configuration (advisory)
         # Uses the rule set from pyproject.toml so new errors are surfaced
