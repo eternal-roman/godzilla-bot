@@ -392,6 +392,8 @@ body::after {
 .text-profit { color: var(--profit); }
 .text-loss { color: var(--loss); }
 .text-amber { color: var(--text-amber); }
+.config-message { margin: 8px 0; }
+.config-warnings { margin: 8px 0; color: var(--text-secondary); }
 .text-dim { color: var(--text-dim); }
 
 /* ---- Forms / Inputs ---- */

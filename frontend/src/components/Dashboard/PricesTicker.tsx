@@ -9,7 +9,9 @@ export function PricesTicker() {
     <div className="card">
       <h3 className="card-title">MARKET PRICES</h3>
       {entries.length === 0 ? (
-        <div className="card-dim">Awaiting market data...</div>
+        <div className="card-dim">
+          Awaiting market data… (public REST/WS loads after startup; if halted, prices still refresh periodically)
+        </div>
       ) : (
         <table className="data-table">
           <thead>

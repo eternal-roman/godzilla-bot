@@ -131,7 +131,19 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
                 _jobs[job_id] = {
                     "status": "failed",
                     "result": None,
-                    "error": "No OHLCV data returned",
+                    "error": "No OHLCV data returned from exchange",
+                }
+                return
+
+            if len(ohlcv_data) < Backtester.MIN_LOOKBACK:
+                _jobs[job_id] = {
+                    "status": "failed",
+                    "result": None,
+                    "error": (
+                        f"Insufficient data: {len(ohlcv_data)} bars "
+                        f"(need at least {Backtester.MIN_LOOKBACK}). "
+                        f"Increase the Bars setting."
+                    ),
                 }
                 return
 
@@ -154,10 +166,6 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
 
                 train = wf_result["train_result"]
                 test = wf_result["test_result"]
-                # Overfit heuristic:
-                #  - If train Sharpe is positive, flag when test < 50% of train.
-                #  - If train Sharpe is non-positive, still flag if test is
-                #    materially worse (can't meaningfully use the 0.5 ratio).
                 if train.sharpe_ratio > 0:
                     overfitting = test.sharpe_ratio < train.sharpe_ratio * 0.5
                 else:
@@ -190,6 +198,13 @@ async def _run_backtest(job_id: str, params: BacktestRequest, settings):
         finally:
             await adapter.close()
 
+    except ValueError as e:
+        # Expected user-facing errors (e.g. insufficient bars from run()).
+        _jobs[job_id] = {
+            "status": "failed",
+            "result": None,
+            "error": str(e),
+        }
     except Exception as e:
         logger.error(f"Backtest job {job_id} failed: {e}", exc_info=True)
         _jobs[job_id] = {

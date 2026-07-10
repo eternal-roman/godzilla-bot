@@ -174,10 +174,10 @@ class KrakenWebSocketFeed:
                     current = self._book_cache.get(symbol)
                     if current and current.get("checksum") is not None:
                         if not self._verify_checksum(current):
-                            logger.error(
-                                f"{Colors.ERROR}[WebSocket]{Colors.RESET} "
-                                f"Book checksum mismatch on {symbol} -- "
-                                f"clearing cache, resync required"
+                            # Debug: frequent under load; avoid flooding Logs UI
+                            logger.debug(
+                                f"[WebSocket] Book checksum mismatch on {symbol} "
+                                f"-- clearing cache, resync required"
                             )
                             self._book_cache.pop(symbol, None)
 

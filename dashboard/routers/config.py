@@ -26,6 +26,25 @@ async def get_config(request: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _normalize_config_body(body: dict) -> dict:
+    """Accept bare config JSON; unwrap a single accidental ``{config: ...}`` layer."""
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Config body must be a JSON object")
+    # Frontend sends the raw config object. Reject / unwrap common mistakes.
+    if "trading" not in body and isinstance(body.get("config"), dict):
+        inner = body["config"]
+        if "trading" in inner:
+            body = inner
+        elif isinstance(inner.get("config"), dict) and "trading" in inner["config"]:
+            body = inner["config"]
+    if "trading" not in body:
+        raise HTTPException(
+            status_code=400,
+            detail="Config must include a top-level 'trading' object",
+        )
+    return body
+
+
 @router.put("/config", response_model=ConfigResponse)
 async def update_config(request: Request, body: dict):
     config_path = Path(request.app.state.config_path)
@@ -33,6 +52,7 @@ async def update_config(request: Request, body: dict):
     from config import load_settings
     tmp_path: Path | None = None
     try:
+        body = _normalize_config_body(body)
         serialized = json.dumps(body, indent=2)
         if len(serialized.encode('utf-8')) > _MAX_CONFIG_BYTES:
             raise HTTPException(

@@ -282,11 +282,17 @@ class TradingOrchestrator:
                 f"Portfolio peak initialized: ${total_value:,.2f}"
             )
         except Exception as e:
+            # Public/no-key dry-run has no balances — seed a zero peak and continue.
             logger.warning(
                 f"{Colors.WARNING}[System]{Colors.RESET} "
-                f"Could not initialize portfolio peak: {e}. "
-                f"Circuit breaker may not activate until peak is set."
+                f"Could not initialize portfolio peak from balances: {e}. "
+                f"Seeding peak=0 until the first successful portfolio update."
             )
+            try:
+                self._monitor.set_portfolio_peak(0.0)
+                self._risk.update_portfolio_peak(0.0)
+            except Exception:
+                pass
 
         # Start WebSocket feed for real-time data
         try:
@@ -299,6 +305,12 @@ class TradingOrchestrator:
                 f"{Colors.WARNING}[System]{Colors.RESET} "
                 f"WebSocket feed failed to start: {e}. Continuing with REST only."
             )
+
+        # Immediate price snapshot so the dashboard ticker is not empty for a full cycle
+        try:
+            await self._publish_dashboard_prices(self._settings.trading.pairs)
+        except Exception as e:
+            logger.debug(f"Initial price publish skipped: {e}")
 
         # Run all loops concurrently
         try:
@@ -423,8 +435,10 @@ class TradingOrchestrator:
                 if self._monitor.is_halted:
                     logger.warning(
                         f"{Colors.WARNING}[Monitor]{Colors.RESET} "
-                        f"Trading halted by circuit breaker. Waiting..."
+                        f"Trading halted. Waiting for restart..."
                     )
+                    # Keep dashboard market ticker alive while halted
+                    await self._publish_dashboard_prices(self._settings.trading.pairs)
                     await asyncio.sleep(interval * 5)
                     continue
 
@@ -603,12 +617,13 @@ class TradingOrchestrator:
             "timestamp": cycle_start.isoformat(),
         })
 
-        # Check circuit breaker
+        # Check circuit breaker — still refresh market prices for the dashboard
         if self._monitor.is_halted:
             logger.warning(
                 f"{Colors.WARNING}[System]{Colors.RESET} "
-                f"Trading halted by circuit breaker. Skipping cycle."
+                f"Trading halted. Skipping entries/exits (prices still updated)."
             )
+            await self._publish_dashboard_prices(self._settings.trading.pairs)
             return
 
         # Step 1: Determine which pairs to analyze
@@ -652,19 +667,7 @@ class TradingOrchestrator:
 
         self._log_prices(prices)
 
-        # Emit prices to dashboard
-        await self._emit("prices_updated", {
-            sym: {
-                "bid": float(data.bid.value),
-                "ask": float(data.ask.value),
-                "last": float(data.last.value),
-                "spread_pct": float(data.calculate_spread_percentage()),
-                "volume": float(data.volume.value) if data.volume else None,
-                "high_24h": float(data.high_24h.value) if data.high_24h else None,
-                "low_24h": float(data.low_24h.value) if data.low_24h else None,
-            }
-            for sym, data in prices.items()
-        })
+        await self._emit_price_map(prices)
 
         # Step 3: Get balances and portfolio
         balances = await self._market_data.get_balances()
@@ -1725,6 +1728,33 @@ class TradingOrchestrator:
                 )
         except Exception as e:
             logger.debug(f"[Shadow] skip: {e}")
+
+    async def _emit_price_map(self, prices: dict) -> None:
+        """Publish MarketData dict to the dashboard event bus."""
+        if not prices:
+            return
+        await self._emit("prices_updated", {
+            sym: {
+                "bid": float(data.bid.value),
+                "ask": float(data.ask.value),
+                "last": float(data.last.value),
+                "spread_pct": float(data.calculate_spread_percentage()),
+                "volume": float(data.volume.value) if data.volume else None,
+                "high_24h": float(data.high_24h.value) if data.high_24h else None,
+                "low_24h": float(data.low_24h.value) if data.low_24h else None,
+            }
+            for sym, data in prices.items()
+        })
+
+    async def _publish_dashboard_prices(self, pairs: list) -> None:
+        """Fetch REST/WS prices for configured pairs and push to the dashboard."""
+        if not pairs:
+            return
+        try:
+            prices = await self._market_data.fetch_prices(list(pairs))
+            await self._emit_price_map(prices)
+        except Exception as e:
+            logger.debug(f"Dashboard price publish failed: {e}")
 
     async def _persist_grid_fill(self, event: Dict) -> None:
         """Write grid fill into trades + shadow (Phase 5 unification)."""

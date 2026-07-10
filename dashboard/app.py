@@ -150,6 +150,19 @@ def create_app(
         engine_task.add_done_callback(_engine_done)
         logger.info(f"[Dashboard] Trading engine started in {mode} mode")
 
+        # Agent-only demo seed (env GODZILLABOT_AGENT_DEMO=1). Not a user feature.
+        try:
+            from dashboard.agent_demo import agent_demo_enabled, seed_agent_demo
+            if agent_demo_enabled():
+                await seed_agent_demo(app)
+                # Re-seed shortly after so early empty portfolio events don't wipe demo
+                async def _reseed() -> None:
+                    await asyncio.sleep(3)
+                    await seed_agent_demo(app)
+                asyncio.create_task(_reseed())
+        except Exception as e:
+            logger.warning(f"[AgentDemo] seed failed: {e}")
+
         yield
 
         # Shutdown
@@ -186,7 +199,7 @@ def create_app(
 
     app = FastAPI(
         title="GodzillaBot Dashboard",
-        version="0.5.4",
+        version="0.5.5",
         lifespan=lifespan,
     )
 

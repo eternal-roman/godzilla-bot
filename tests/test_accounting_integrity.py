@@ -261,8 +261,8 @@ class TestAdminHaltAuth:
             provided = request.headers.get("X-Admin-Token", "")
             if not tokens_equal(provided, token):
                 return web.Response(status=403, text="Forbidden")
+            # Halt trading only; leave loops running for price UI
             orch._monitor.halt(orch._last_portfolio_value)
-            orch._running = False
             return web.json_response({"status": "halted"})
 
         app = web.Application()
@@ -277,7 +277,7 @@ class TestAdminHaltAuth:
             assert ok.status == 200
             body = await ok.json()
             assert body["status"] == "halted"
-            assert orch._running is False
+            assert orch._running is True  # loops stay up; monitor is_halted gates trades
             monitor.halt.assert_called_once_with(12_345.0)
 
     async def test_start_admin_server_requires_env_token(self, monkeypatch):
