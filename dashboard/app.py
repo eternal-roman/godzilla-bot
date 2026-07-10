@@ -6,7 +6,6 @@ React build as static files.
 """
 
 import asyncio
-import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -187,14 +186,19 @@ def create_app(
 
     app = FastAPI(
         title="GodzillaBot Dashboard",
-        version="0.5.3",
+        version="0.5.4",
         lifespan=lifespan,
     )
 
-    # CORS for development (Vite dev server on :5173)
+    # CORS for Vite/dev only. Production serves SPA same-origin (no CORS needed).
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://localhost:3000"],
+        allow_origins=[
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -236,8 +240,9 @@ def create_app(
         # reliably intercept WebSocket scopes in Starlette.
         token = os.getenv("GODZILLABOT_DASHBOARD_TOKEN", "").strip()
         if token:
+            from security import tokens_equal
             supplied = ws.query_params.get("token", "")
-            if not hmac.compare_digest(supplied, token):
+            if not tokens_equal(supplied, token):
                 await ws.close(code=1008)
                 return
 
