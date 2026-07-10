@@ -13,7 +13,6 @@ Agents:
 
 import json
 import logging
-from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -23,6 +22,9 @@ from persistence.database import Database
 from services.parameter_store import ParameterStore
 
 logger = logging.getLogger(__name__)
+
+AUTO_APPLY_THRESHOLD = 0.85
+MIN_SAMPLE_SIZE = 30
 
 
 @dataclass
@@ -43,24 +45,22 @@ class ParameterProposal:
 
     @property
     def auto_apply(self) -> bool:
-        return self.confidence >= BaseLearningAgent.AUTO_APPLY_THRESHOLD
+        return self.confidence >= AUTO_APPLY_THRESHOLD
 
 
-class BaseLearningAgent(ABC):
-    """Base class for all learning agents."""
+class BaseLearningAgent:
+    """Shared save/apply helpers for learning agents."""
 
-    AUTO_APPLY_THRESHOLD = 0.85
-    MIN_SAMPLE_SIZE = 30
+    MIN_SAMPLE_SIZE = MIN_SAMPLE_SIZE
+    AUTO_APPLY_THRESHOLD = AUTO_APPLY_THRESHOLD
 
     def __init__(self, name: str, param_store: ParameterStore, db: Database):
         self.name = name
         self._params = param_store
         self._db = db
 
-    @abstractmethod
     async def analyze(self) -> List[ParameterProposal]:
-        """Analyze historical data and return parameter change proposals."""
-        ...
+        raise NotImplementedError
 
     async def _save_proposal(self, proposal: ParameterProposal) -> int:
         """Persist a proposal to DB."""

@@ -126,6 +126,8 @@ class ShadowLedger:
         entries = []
 
         if side == "buy":
+            # Lot cost = notional + entry fee (quote). Matches PortfolioTracker FIFO.
+            acquire_cost = notional.add(fee_m) if not fee_m.is_zero() else notional
             base_leg = create_entry(
                 f"{fill_id}-base",
                 date,
@@ -138,7 +140,7 @@ class ShadowLedger:
                             LOT_TAGS["tradeId"]: fill_id,
                             LOT_TAGS["role"]: "acquire",
                             LOT_TAGS["quote"]: quote,
-                            LOT_TAGS["costBasis"]: str(notional.to_decimal()),
+                            LOT_TAGS["costBasis"]: str(acquire_cost.to_decimal()),
                             LOT_TAGS["method"]: method,
                         },
                     ),
@@ -146,7 +148,7 @@ class ShadowLedger:
                 ],
                 f"Buy {event.quantity} {base} @ {event.price} (base)",
             )
-            cash_out = notional.add(fee_m)
+            cash_out = acquire_cost
             qlines = [make_line(self.clr(quote), notional, "debit")]
             if not fee_m.is_zero():
                 qlines.append(make_line(self.fee_exp(), fee_m, "debit"))
@@ -156,6 +158,8 @@ class ShadowLedger:
             )
             entries = [base_leg, quote_leg]
         elif side == "sell":
+            # Net proceeds after exit fee — realized P&L via relief_for matches cash.
+            net_proceeds = notional.sub(fee_m) if not fee_m.is_zero() else notional
             base_leg = create_entry(
                 f"{fill_id}-base",
                 date,
@@ -169,14 +173,14 @@ class ShadowLedger:
                             LOT_TAGS["tradeId"]: fill_id,
                             LOT_TAGS["role"]: "dispose",
                             LOT_TAGS["quote"]: quote,
-                            LOT_TAGS["proceeds"]: str(notional.to_decimal()),
+                            LOT_TAGS["proceeds"]: str(net_proceeds.to_decimal()),
                             LOT_TAGS["method"]: method,
                         },
                     ),
                 ],
                 f"Sell {event.quantity} {base} @ {event.price} (base)",
             )
-            cash_in = notional.sub(fee_m) if not fee_m.is_zero() else notional
+            cash_in = net_proceeds
             qlines = [make_line(self.cash(quote), cash_in, "debit")]
             if not fee_m.is_zero():
                 qlines.append(make_line(self.fee_exp(), fee_m, "debit"))

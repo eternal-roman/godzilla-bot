@@ -10,7 +10,7 @@ v0.5.1 · Python 3.11+ · async · DDD layers · exact money (Decimal / ledger k
 ```
 core/           entities, value_objects, enums (no external deps)
 services/       TA, AI, risk, portfolio, fees, strategies, WS, learning,
-                financial_kernel, accounting/ (shadow ledger, recon, lifecycle)
+                accounting/ (shadow ledger, recon, lifecycle)
 exchange/       kraken_adapter (CCXT, nonces)
 persistence/    SQLite WAL, repositories
 bot/            dual-speed orchestrator (analysis ~5–30m, monitor ~10–60s)
@@ -22,7 +22,7 @@ config.json     operator settings (defaults in config.py)
 start_all.bat / start_dev.bat
 ```
 
-Vendored ledger copies: prefer root `ledger/` (accounting), `ledger_kernel/` (financial_kernel proofs), `third_party/ledger` (upstream snapshot). Do not edit casually — re-copy from upstream.
+Vendored ledger: root `ledger/` only (shadow accounting via `kernel_import`). Do not edit casually — re-copy from upstream.
 
 ## Run
 
@@ -72,7 +72,6 @@ RSI14, MACD, ATR, BB(20,2σ), EMA 9/21/55, Donchian 20+55 (both weighted), OBV, 
 
 - Monetary math: `Decimal` / `Money` / `Price` / `Quantity` — **no native float for decisioning or basis**.
 - Shadow posts: `services/accounting` + `kernel_import` (`ledger/`).
-- Proof helpers: `services/financial_kernel.py` (`ledger_kernel/`).
 - SQLite stores REAL; reconstruct with Decimal.
 - Grid fills: `grid_orders` **and** `trades` + shadow (v0.5.1).
 
@@ -94,7 +93,7 @@ Source of truth: `fee_calculator.py` (live TradeVolume preferred over static tie
 
 - `Price.__sub__` → `Decimal` (intentional).
 - `TradingPair.from_symbol()` only (no `from_string`).
-- Circuit breaker halt is **permanent** until restart (`circuit_breaker_recovery_pct` is loaded but unused).
+- Circuit breaker halt is **permanent** until restart.
 - Unknown cost basis → $0 PnL display, not phantom profit; enable `sync_trade_history`.
 - Cooldowns (cycles): HOLD 1, risk reject 2, SL 4.
 - Scanner full run every `scanner_cycle_frequency` cycles (default 4).
@@ -126,4 +125,3 @@ CHANGELOG: Keep a Changelog, dated `## [X.Y.Z]`, no `[Unreleased]`. Footer compa
 - Dashboard not mobile-optimized; config apply usually needs restart.
 - Kraken only.
 
-Historical audit dumps: `AUDIT_REPORT.md` (2026-04), `LEDGER_AUDIT_REPORT.md` (2026-06) — **archived**; many findings fixed in later releases (through v0.5.1). Prefer this file + README for current truth.

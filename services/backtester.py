@@ -32,7 +32,7 @@ from services.fee_calculator import calculate_fees
 from config import RiskConfig, TradingConfig
 from constants import Colors
 from services.risk_manager import RiskManager, RiskAssessment
-from services.trade_risk_pipeline import assess_buy_like_trade
+from services.ai_decision_engine import AIDecision
 from services.technical_analysis import compute_session_context
 
 logger = logging.getLogger(__name__)
@@ -174,18 +174,22 @@ class Backtester:
         sl_pct = sl_distance / entry_fill
         tp_pct = (tp_price - entry_fill) / entry_fill
         sess = compute_session_context(utc_now=self._bar_utc(current_bar))
-        return assess_buy_like_trade(
-            self._risk_manager,
-            pair=pair,
+        decision = AIDecision(
+            action='BUY',
             confidence=confidence,
+            reasoning='backtest',
+            pair=pair,
+            suggested_size_pct=self._risk_config.max_position_pct,
             stop_loss_pct=sl_pct,
             take_profit_pct=tp_pct,
-            suggested_size_pct=self._risk_config.max_position_pct,
-            current_price=entry_fill,
-            atr=atr_val,
-            portfolio_value_usd=capital,
-            cash_available=capital,
-            current_positions={},
+        )
+        return self._risk_manager.assess_trade(
+            decision,
+            entry_fill,
+            atr_val,
+            capital,
+            capital,
+            {},
             session=sess,
         )
 

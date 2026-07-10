@@ -25,11 +25,9 @@ class TestFeeScheduleAuthority:
         rates = get_fee_rates(Decimal("0"))
         assert rates.maker == Decimal("0.0016")
         assert rates.taker == Decimal("0.0026")
-
-    def test_starter_not_legacy_040_taker(self):
-        rates = get_fee_rates(Decimal("0"))
-        assert rates.taker != Decimal("0.0040")
-        assert rates.maker != Decimal("0.0025")
+        # Guard against silent reversion to pre-v0.5 inflated static tiers
+        assert rates.taker < Decimal("0.0040")
+        assert rates.maker < Decimal("0.0025")
 
     def test_round_trip_maker_taker_default(self):
         """Maker entry + taker exit on $1000 = $4.20 (0.42%)."""

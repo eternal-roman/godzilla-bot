@@ -233,52 +233,6 @@ class TradingPair:
 
 
 @dataclass(frozen=True)
-class Percentage:
-    """Represents a percentage value.
-
-    ``allow_extended_range`` is a construction-time flag, not a value-object
-    field: it affects the validity band but not identity. Two ``Percentage``
-    instances with the same numeric value compare equal regardless of which
-    construction flag was used.
-    """
-
-    value: Decimal
-
-    def __init__(self, value: Union[str, int, float, Decimal], allow_extended_range: bool = False) -> None:
-        decimal_value = Decimal(str(value))
-        if not allow_extended_range and not (0 <= decimal_value <= 100):
-            raise InvalidValueError("Percentage must be between 0 and 100")
-        elif allow_extended_range and (decimal_value < -1000 or decimal_value > 10000):
-            raise InvalidValueError("Percentage must be between -1000% and +10000%")
-        object.__setattr__(self, 'value', decimal_value)
-
-    @classmethod
-    def from_decimal(cls, decimal: Union[float, Decimal]) -> 'Percentage':
-        """Convert a fractional decimal to a Percentage.
-
-        The input is expected in fractional form, e.g. 0.05 becomes 5%.
-        """
-        return cls(Decimal(str(decimal)) * 100)
-
-    def to_decimal(self) -> Decimal:
-        return self.value / 100
-
-    def __str__(self) -> str:
-        return f"{self.value}%"
-
-    def __repr__(self) -> str:
-        return f"Percentage({self.value})"
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Percentage):
-            return NotImplemented
-        return self.value == other.value
-
-    def __hash__(self) -> int:
-        return hash(self.value)
-
-
-@dataclass(frozen=True)
 class TradeId:
     """Represents a unique trade identifier."""
 
@@ -309,49 +263,3 @@ class TradeId:
 
     def __hash__(self) -> int:
         return hash(self.value)
-
-
-@dataclass(frozen=True)
-class ConfidenceScore:
-    """Represents an AI confidence score (0.0 to 1.0)."""
-
-    value: Decimal
-
-    def __init__(self, value: Union[str, int, float, Decimal]) -> None:
-        decimal_value = Decimal(str(value))
-        if not (Decimal('0') <= decimal_value <= Decimal('1')):
-            raise InvalidValueError("Confidence score must be between 0.0 and 1.0")
-        object.__setattr__(self, 'value', decimal_value)
-
-    @classmethod
-    def from_percentage(cls, percentage: Union[float, int, Decimal]) -> 'ConfidenceScore':
-        return cls(Decimal(str(percentage)) / 100)
-
-    def to_percentage(self) -> Decimal:
-        return self.value * 100
-
-    def __str__(self) -> str:
-        return f"{str(self.to_percentage().quantize(Decimal('0.1'), rounding=ROUND_HALF_UP))}%"
-
-    def __repr__(self) -> str:
-        return f"ConfidenceScore({self.value})"
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, ConfidenceScore):
-            return NotImplemented
-        return self.value == other.value
-
-    def __hash__(self) -> int:
-        return hash(self.value)
-
-    def __lt__(self, other: 'ConfidenceScore') -> bool:
-        return self.value < other.value
-
-    def __le__(self, other: 'ConfidenceScore') -> bool:
-        return self.value <= other.value
-
-    def __gt__(self, other: 'ConfidenceScore') -> bool:
-        return self.value > other.value
-
-    def __ge__(self, other: 'ConfidenceScore') -> bool:
-        return self.value >= other.value

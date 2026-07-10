@@ -7,7 +7,6 @@ import threading
 import logging
 from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone
-from contextlib import asynccontextmanager
 
 import ccxt.async_support as ccxt
 
@@ -929,20 +928,3 @@ class KrakenExchangeAdapter:
             market = self._exchange.market(symbol)
             return {'maker': market['maker'], 'taker': market['taker']}
         return self._exchange.fees.get('trading', {})
-
-
-@asynccontextmanager
-async def managed_kraken_adapter(api_key: str, api_secret: str):
-    """Context manager for Kraken adapter with guaranteed cleanup."""
-    adapter = KrakenExchangeAdapter(api_key, api_secret)
-    try:
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=ResourceWarning)
-            await adapter.initialize()
-            yield adapter
-    finally:
-        try:
-            await adapter.close()
-            await asyncio.sleep(0.2)
-        except Exception:
-            pass
