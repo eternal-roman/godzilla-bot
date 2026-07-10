@@ -15,6 +15,7 @@ import re
 import asyncio
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional
+from decimal import Decimal
 
 from openai import AsyncOpenAI
 
@@ -41,16 +42,20 @@ class AIDecision:
 
 @dataclass
 class MarketContext:
-    """Context provided to the AI for decision-making."""
+    """Context provided to the AI for decision-making.
+
+    Monetary fields use Decimal for ledger kernel compliance (exact values).
+    float fallbacks kept for prompt formatting during transition.
+    """
     pair: str
     current_price: float
     indicators: Dict[str, Any]
-    portfolio_value_usd: float
-    cash_available_usd: float
-    current_position_size: float  # quantity held, 0 if none
-    current_position_entry: float  # entry price, 0 if none
-    current_unrealized_pnl_pct: float  # unrealized P&L %, 0 if no position
-    fee_break_even_pct: float  # minimum move needed to cover round-trip fees
+    portfolio_value_usd: Decimal
+    cash_available_usd: Decimal
+    current_position_size: Decimal
+    current_position_entry: Decimal
+    current_unrealized_pnl_pct: Decimal
+    fee_break_even_pct: Decimal
     recent_trades: List[Dict[str, Any]] = field(default_factory=list)
     # New fields for learning system
     performance_summary: str = ""

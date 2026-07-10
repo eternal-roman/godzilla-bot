@@ -26,11 +26,12 @@ class Trade:
     stop_loss: Optional[Price] = None
     take_profit: Optional[Price] = None
     cancel_reason: Optional[str] = None
-    fee_cost: float = 0.0  # single-leg fee paid (BUY=entry, SELL=exit)
-    fee_currency: Optional[str] = None  # e.g. USD, BTC — None means assume quote
-    venue_trade_id: Optional[str] = None  # exchange fill/trade id (dedupe key)
-    venue_order_id: Optional[str] = None  # exchange order id
-    client_order_id: Optional[str] = None  # local cl_ord_id when set
+    # Decimal fee (main ledger-audit) + identity fields (accounting remediation)
+    fee_cost: Decimal = field(default_factory=lambda: Decimal('0'))
+    fee_currency: Optional[str] = None
+    venue_trade_id: Optional[str] = None
+    venue_order_id: Optional[str] = None
+    client_order_id: Optional[str] = None
 
     @classmethod
     def create_market_buy(
@@ -138,10 +139,7 @@ class Position:
         """Add to position using weighted-average entry price.
 
         NOTE: This uses weighted-average cost, NOT FIFO.  The FIFO cost-basis
-        calculation lives in portfolio_tracker.py (``_compute_fifo_cost_basis``)
-        and is used for P&L reporting.  This method is intentionally simpler
-        because it only tracks the blended entry for stop-loss / take-profit
-        placement, not for tax-lot accounting.
+        calculation lives in portfolio_tracker.py and is used for P&L reporting.
         """
         if self.is_closed:
             raise ValueError("Cannot add to a closed position")
@@ -154,12 +152,7 @@ class Position:
             self.entry_price = Price(total_cost / total_quantity)
 
     def reduce(self, quantity: Quantity) -> None:
-        """Reduce position quantity without closing it (partial exit).
-
-        Entry price is preserved (remaining lots keep their cost basis).
-        Raises if the reduction would be <= 0; callers should use
-        ``close()`` for full exits.
-        """
+        """Reduce position quantity without closing it (partial exit)."""
         if self.is_closed:
             raise ValueError("Cannot reduce a closed position")
         if quantity.is_zero():

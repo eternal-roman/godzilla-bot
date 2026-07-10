@@ -21,15 +21,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class RiskAssessment:
-    """Result of risk gate evaluation."""
+    """Result of risk gate evaluation. Monetary fields are Decimal (exact, ledger-compliant)."""
     approved: bool
-    position_size_usd: float  # approved trade size in USD
-    position_size_qty: float  # approved quantity of asset
-    stop_loss_price: float
-    take_profit_price: float
-    risk_usd: float  # max loss if stop hit
-    reward_usd: float  # potential gain at target
-    reward_risk_ratio: float
+    position_size_usd: Decimal  # approved trade size in USD (Decimal per ledger-audit)
+    position_size_qty: Decimal  # approved quantity of asset
+    stop_loss_price: Decimal
+    take_profit_price: Decimal
+    risk_usd: Decimal  # max loss if stop hit
+    reward_usd: Decimal  # potential gain at target
+    reward_risk_ratio: Decimal
     rejection_reason: Optional[str] = None
     order_type: str = 'limit'  # 'limit' for entries, 'market' for emergency exits
 
@@ -61,18 +61,15 @@ class RiskManager:
         trading_config: Optional[TradingConfig] = None,
     ):
         self._config = config
-        # Pull the user-configurable confidence threshold from TradingConfig
-        # so config.json changes actually take effect. Fall back to 0.65 when
-        # the orchestrator does not inject a TradingConfig (unit tests).
         self._confidence_threshold: float = (
             trading_config.confidence_threshold if trading_config is not None else 0.65
         )
-        self._daily_pnl: float = 0.0
-        self._portfolio_peak: float = 0.0
-        self._portfolio_floor: float = 0.0  # profit lock-in floor
-        self._initial_capital: float = 0.0   # set on first trade
+        self._daily_pnl: Decimal = Decimal('0')
+        self._portfolio_peak: Decimal = Decimal('0')
+        self._portfolio_floor: Decimal = Decimal('0')  # profit lock-in floor
+        self._initial_capital: Decimal = Decimal('0')   # set on first trade
 
-        # Win rate tracking for adaptive sizing
+        # Win rate tracking for adaptive sizing (float ok for ratios)
         self._recent_win_rate: Optional[float] = None
         self._total_trades_tracked: int = 0
 
@@ -94,14 +91,14 @@ class RiskManager:
         """
         self._param_store = store
 
-    def update_portfolio_peak(self, value: float) -> None:
+    def update_portfolio_peak(self, value: Decimal) -> None:
         """Synchronize the portfolio peak from external sources (e.g. orchestrator).
 
         This keeps the risk manager's peak in sync with the position monitor's
         peak so that drawdown calculations are consistent.
 
         Args:
-            value: Current portfolio value in USD.
+            value: Current portfolio value in USD (Decimal).
         """
         if value > self._portfolio_peak:
             self._portfolio_peak = value
@@ -165,10 +162,11 @@ class RiskManager:
             )
 
         # -- Gate 2: Daily loss limit --
-        if self._daily_pnl < -(portfolio_value_usd * self._config.max_daily_loss_pct):
+        pv_for_gate = Decimal(str(portfolio_value_usd))
+        if self._daily_pnl < -(pv_for_gate * Decimal(str(self._config.max_daily_loss_pct))):
             return self._reject(
-                f"Daily loss limit reached: ${self._daily_pnl:,.2f} "
-                f"(limit: ${portfolio_value_usd * self._config.max_daily_loss_pct:,.2f})",
+                f"Daily loss limit reached: ${float(self._daily_pnl):,.2f} "
+                f"(limit: ${float(pv_for_gate * Decimal(str(self._config.max_daily_loss_pct))):,.2f})",
                 pair=pair,
             )
 
@@ -208,14 +206,15 @@ class RiskManager:
 
         # -- Gate 5: Portfolio drawdown circuit breaker --
         effective_peak = self._portfolio_peak
+        pv_gate = Decimal(str(portfolio_value_usd))
         if effective_peak > 0:
-            drawdown = (effective_peak - portfolio_value_usd) / effective_peak
+            drawdown = (effective_peak - pv_gate) / effective_peak
             emergency_pct = getattr(self._config, 'emergency_drawdown_pct', 0.10)
             # Pre-trigger at 80% of configured circuit-breaker (e.g., 8% if
             # emergency_drawdown_pct=10%) to block new entries before full halt.
-            if entry_like and drawdown >= emergency_pct * 0.8:
+            if entry_like and drawdown >= Decimal(str(emergency_pct * 0.8)):
                 return self._reject(
-                    f"Near drawdown limit: {drawdown:.1%} "
+                    f"Near drawdown limit: {float(drawdown):.1%} "
                     f"(threshold: {emergency_pct:.0%}). No new positions.",
                     pair=pair,
                 )
@@ -364,74 +363,81 @@ class RiskManager:
         """
         pair = getattr(decision, 'pair', '?')
 
+        # Normalize all monetary inputs to Decimal immediately (ledger-audit fix: no float money)
+        pv = Decimal(str(portfolio_value_usd))
+        cash = Decimal(str(cash_available))
+        price = Decimal(str(current_price))
+        pos_map: Dict[str, Decimal] = {k: Decimal(str(v)) for k, v in (current_positions or {}).items()}
+
         # Update portfolio peak on EVERY call (not just approved BUYs).
         # Save previous peak for _adaptive_risk_pct profit lock-in detection.
         previous_peak = self._portfolio_peak
-        if portfolio_value_usd > self._portfolio_peak:
-            self._portfolio_peak = portfolio_value_usd
+        if pv > self._portfolio_peak:
+            self._portfolio_peak = pv
 
         if decision.action == 'HOLD':
+            z = Decimal('0')
             return RiskAssessment(
-                approved=False, position_size_usd=0, position_size_qty=0,
-                stop_loss_price=0, take_profit_price=0,
-                risk_usd=0, reward_usd=0, reward_risk_ratio=0,
+                approved=False, position_size_usd=z, position_size_qty=z,
+                stop_loss_price=z, take_profit_price=z,
+                risk_usd=z, reward_usd=z, reward_risk_ratio=z,
                 rejection_reason="HOLD decision - no trade needed",
             )
 
         pre = self._preflight_entry_gates(
             pair, decision.action, decision.confidence,
-            portfolio_value_usd, cash_available, current_positions, session,
+            float(pv), float(cash), {k: float(v) for k, v in pos_map.items()}, session,
         )
         if pre:
             return pre
 
-        min_cash = portfolio_value_usd * self._config.min_cash_reserve_pct
-        investable_cash = max(0, cash_available - min_cash)
+        min_cash = pv * Decimal(str(self._config.min_cash_reserve_pct))
+        investable_cash = max(Decimal('0'), cash - min_cash)
 
         # -- Position sizing --
         if decision.action == 'BUY':
             position_size_usd = self._calculate_position_size(
-                decision, current_price, atr, portfolio_value_usd, investable_cash,
+                decision, float(price), atr, float(pv), float(investable_cash),
                 previous_peak=previous_peak,
             )
         else:
-            position_size_usd = 0
+            position_size_usd = Decimal('0')
 
-        # -- Stop loss and take profit --
-        stop_loss_pct = decision.stop_loss_pct or self._default_stop_loss_pct(atr, current_price)
+        # -- Stop loss and take profit (keep pct as float for now, convert prices) --
+        stop_loss_pct = decision.stop_loss_pct or self._default_stop_loss_pct(atr, float(price))
         take_profit_pct = decision.take_profit_pct or (stop_loss_pct * 2.5)
 
         if decision.action == 'BUY':
-            stop_loss_price = current_price * (1 - stop_loss_pct)
-            take_profit_price = current_price * (1 + take_profit_pct)
+            stop_loss_price = price * (Decimal('1') - Decimal(str(stop_loss_pct)))
+            take_profit_price = price * (Decimal('1') + Decimal(str(take_profit_pct)))
         else:
-            stop_loss_price = current_price * (1 + stop_loss_pct)
-            take_profit_price = current_price * (1 - take_profit_pct)
+            stop_loss_price = price * (Decimal('1') + Decimal(str(stop_loss_pct)))
+            take_profit_price = price * (Decimal('1') - Decimal(str(take_profit_pct)))
 
         # -- Gate 6: Reward/Risk ratio --
-        risk_usd = position_size_usd * stop_loss_pct
-        reward_usd = position_size_usd * take_profit_pct
-        rr_ratio = (reward_usd / risk_usd) if risk_usd > 0 else 0
+        risk_usd = position_size_usd * Decimal(str(stop_loss_pct))
+        reward_usd = position_size_usd * Decimal(str(take_profit_pct))
+        rr_ratio = (reward_usd / risk_usd) if risk_usd > 0 else Decimal('0')
 
         rr_min = (
             self._param_store.get_float('risk.rr_min')
             if self._param_store else 1.5
         )
-        if decision.action == 'BUY' and rr_ratio < rr_min:
+        if decision.action == 'BUY' and rr_ratio < Decimal(str(rr_min)):
             return self._reject(
-                f"R:R ratio too low: {rr_ratio:.1f} < {rr_min:.1f}", pair=pair
+                f"R:R ratio too low: {float(rr_ratio):.1f} < {rr_min:.1f}", pair=pair
             )
 
         # -- Gate 7: Fee viability (maker entry, taker exit for SL/TP) --
         fees = calculate_fees(
-            Decimal(str(position_size_usd)),
+            position_size_usd if isinstance(position_size_usd, Decimal) else Decimal(str(position_size_usd)),
             entry_type='maker', exit_type='taker',
         )
         fee_viability_pct = (
             self._param_store.get_float('risk.fee_viability_pct')
             if self._param_store else 0.30
         )
-        if float(fees.break_even_pct) > take_profit_pct * 100 * fee_viability_pct:
+        if fees.break_even_pct > Decimal(str(take_profit_pct * 100 * fee_viability_pct)):
             return self._reject(
                 f"Fees eat too much of profit: break-even {float(fees.break_even_pct):.2f}% "
                 f"vs target {take_profit_pct * 100:.2f}%",
@@ -448,58 +454,59 @@ class RiskManager:
                 and self._recent_win_rate < wr_halve
                 and decision.action == 'BUY'):
             original_size = position_size_usd
-            position_size_usd = position_size_usd * 0.5
+            position_size_usd = position_size_usd * Decimal('0.5')
             logger.info(
                 f"{Colors.WARNING}[Risk]{Colors.RESET} "
                 f"Win rate low ({self._recent_win_rate:.0%}): "
                 f"size reduced ${original_size:,.2f} -> ${position_size_usd:,.2f}"
             )
             # Recalculate risk/reward
-            risk_usd = position_size_usd * stop_loss_pct
-            reward_usd = position_size_usd * take_profit_pct
+            risk_usd = position_size_usd * Decimal(str(stop_loss_pct))
+            reward_usd = position_size_usd * Decimal(str(take_profit_pct))
 
         # -- Gate 9: Session-based position size scaling --
         if session and decision.action == 'BUY':
             session_scale = self._session_size_multiplier(session)
             if session_scale < 1.0:
                 original_size = position_size_usd
-                position_size_usd = position_size_usd * session_scale
+                position_size_usd = position_size_usd * Decimal(str(session_scale))
                 logger.info(
                     f"{Colors.WARNING}[Risk]{Colors.RESET} "
                     f"Session adjustment ({session.primary_session}, "
                     f"vol_bias={session.volatility_bias}): "
                     f"size scaled {session_scale:.0%} "
-                    f"${original_size:,.2f} -> ${position_size_usd:,.2f}"
+                    f"${float(original_size):,.2f} -> ${float(position_size_usd):,.2f}"
                 )
                 # Recalculate risk/reward after session adjustment
-                risk_usd = position_size_usd * stop_loss_pct
-                reward_usd = position_size_usd * take_profit_pct
+                risk_usd = position_size_usd * Decimal(str(stop_loss_pct))
+                reward_usd = position_size_usd * Decimal(str(take_profit_pct))
 
         # Post-gate floor: reject if final size is below minimum after scaling
-        if decision.action == 'BUY' and position_size_usd < self.MIN_TRADE_SIZE_USD:
+        min_size = Decimal(str(self.MIN_TRADE_SIZE_USD))
+        if decision.action == 'BUY' and position_size_usd < min_size:
             return self._reject(
                 f"Position size below minimum after gates: "
-                f"${position_size_usd:,.2f} < ${self.MIN_TRADE_SIZE_USD:,.2f}",
+                f"${float(position_size_usd):,.2f} < ${self.MIN_TRADE_SIZE_USD:,.2f}",
                 pair=pair,
             )
 
-        position_size_qty = position_size_usd / current_price if current_price > 0 else 0
+        position_size_qty = (position_size_usd / price) if price > 0 else Decimal('0')
 
         logger.info(
             f"{Colors.SUCCESS}[Risk]{Colors.RESET} "
-            f"APPROVED: ${position_size_usd:,.2f} ({position_size_qty:.6f} units) "
-            f"| SL: {stop_loss_pct:.1%} | TP: {take_profit_pct:.1%} | R:R={rr_ratio:.1f}"
+            f"APPROVED: ${float(position_size_usd):,.2f} ({float(position_size_qty):.6f} units) "
+            f"| SL: {stop_loss_pct:.1%} | TP: {take_profit_pct:.1%} | R:R={float(rr_ratio):.1f}"
         )
 
         return RiskAssessment(
             approved=True,
-            position_size_usd=position_size_usd,
-            position_size_qty=position_size_qty,
-            stop_loss_price=stop_loss_price,
-            take_profit_price=take_profit_price,
-            risk_usd=risk_usd,
-            reward_usd=reward_usd,
-            reward_risk_ratio=rr_ratio,
+            position_size_usd=position_size_usd if isinstance(position_size_usd, Decimal) else Decimal(str(position_size_usd)),
+            position_size_qty=position_size_qty if isinstance(position_size_qty, Decimal) else Decimal(str(position_size_qty)),
+            stop_loss_price=stop_loss_price if isinstance(stop_loss_price, Decimal) else Decimal(str(stop_loss_price)),
+            take_profit_price=take_profit_price if isinstance(take_profit_price, Decimal) else Decimal(str(take_profit_price)),
+            risk_usd=risk_usd if isinstance(risk_usd, Decimal) else Decimal(str(risk_usd)),
+            reward_usd=reward_usd if isinstance(reward_usd, Decimal) else Decimal(str(reward_usd)),
+            reward_risk_ratio=rr_ratio if isinstance(rr_ratio, Decimal) else Decimal(str(rr_ratio)),
         )
 
     def _calculate_position_size(
@@ -510,7 +517,7 @@ class RiskManager:
         portfolio_value_usd: float,
         investable_cash: float,
         previous_peak: float = 0.0,
-    ) -> float:
+    ) -> Decimal:
         """Calculate position size using ATR-based volatility normalization.
 
         Core formula: position_size = (risk_budget) / (atr * multiplier)
@@ -518,36 +525,41 @@ class RiskManager:
         Adaptive: risk per trade scales with win rate and portfolio growth
         (compounding position sizer).
         """
-        # Compounding-aware adaptive risk per trade
-        risk_pct = self._adaptive_risk_pct(portfolio_value_usd, previous_peak)
+        # Normalize to Decimal for exact money math (ledger-audit)
+        pv = Decimal(str(portfolio_value_usd))
+        cash = Decimal(str(investable_cash))
+        cp = Decimal(str(current_price))
 
-        risk_budget = portfolio_value_usd * risk_pct
+        # Compounding-aware adaptive risk per trade
+        risk_pct = Decimal(str(self._adaptive_risk_pct(float(pv), float(previous_peak))))
+
+        risk_budget = pv * risk_pct
 
         # ATR-based sizing (if ATR available)
-        if atr and atr > 0 and current_price > 0:
-            stop_distance = atr * self._config.stop_loss_atr_multiplier
+        if atr and atr > 0 and cp > 0:
+            stop_distance = Decimal(str(atr)) * Decimal(str(self._config.stop_loss_atr_multiplier))
             qty = risk_budget / stop_distance
-            size_usd = qty * current_price
+            size_usd = qty * cp
         else:
             # Fallback: use AI's suggested size scaled by confidence
             suggested = decision.suggested_size_pct if decision.suggested_size_pct is not None else 0.1
-            size_usd = investable_cash * suggested * decision.confidence
+            size_usd = cash * Decimal(str(suggested)) * Decimal(str(decision.confidence))
 
         # Cap by max position size
-        max_size = portfolio_value_usd * self._config.max_position_pct
+        max_size = pv * Decimal(str(self._config.max_position_pct))
         size_usd = min(size_usd, max_size)
 
         # Cap by available cash
-        size_usd = min(size_usd, investable_cash)
+        size_usd = min(size_usd, cash)
 
         # Profit lock-in: reduce size if approaching the floor
         floor_low = (
             self._param_store.get_float('risk.profit_lock_floor_low')
             if self._param_store else 1.05
         )
-        if self._portfolio_floor > 0 and portfolio_value_usd < self._portfolio_floor * floor_low:
+        if self._portfolio_floor > 0 and pv < self._portfolio_floor * Decimal(str(floor_low)):
             original_size = size_usd
-            size_usd = size_usd * 0.50  # halve size near floor
+            size_usd = size_usd * Decimal('0.5')  # halve size near floor
             logger.info(
                 f"{Colors.WARNING}[Risk]{Colors.RESET} "
                 f"Near profit floor (${self._portfolio_floor:,.2f}): "
@@ -555,10 +567,11 @@ class RiskManager:
             )
 
         # Floor by minimum trade size
-        if size_usd < self.MIN_TRADE_SIZE_USD:
-            size_usd = 0
+        if size_usd < Decimal(str(self.MIN_TRADE_SIZE_USD)):
+            size_usd = Decimal('0')
 
-        return round(size_usd, 2)
+        # Return with 2dp money precision
+        return size_usd.quantize(Decimal('0.01')) if size_usd > 0 else Decimal('0')
 
     def _adaptive_risk_pct(self, portfolio_value_usd: float, previous_peak: float = 0.0) -> float:
         """Scale risk per trade based on portfolio growth and win rate.
@@ -575,11 +588,13 @@ class RiskManager:
         Returns:
             Risk percentage as a decimal (e.g., 0.02 = 2%).
         """
+        pv = float(portfolio_value_usd)
+        pp = float(previous_peak) if previous_peak else 0.0
         base_risk = self._config.risk_per_trade_pct  # 0.02 (2%)
 
         # Track initial capital for growth calculation
         if self._initial_capital <= 0:
-            self._initial_capital = portfolio_value_usd
+            self._initial_capital = Decimal(str(pv))
 
         # Win-rate boost/reduction
         boost_thresholds = (
@@ -618,17 +633,17 @@ class RiskManager:
             self._param_store.get_float('risk.profit_lock_floor_low')
             if self._param_store else 1.05
         )
-        check_peak = previous_peak if previous_peak > 0 else self._portfolio_peak
+        check_peak = pp if pp > 0 else float(self._portfolio_peak)
         if (check_peak > 0
-                and portfolio_value_usd > check_peak * floor_high):
+                and pv > check_peak * floor_high):
             # Portfolio grew past floor_high from peak -- raise floor by floor_low
-            new_floor = check_peak * floor_low
+            new_floor = Decimal(str(check_peak * floor_low))
             if new_floor > self._portfolio_floor:
                 self._portfolio_floor = new_floor
                 logger.info(
                     f"{Colors.SUCCESS}[Risk]{Colors.RESET} "
                     f"Profit lock-in: floor raised to "
-                    f"${self._portfolio_floor:,.2f} "
+                    f"${float(self._portfolio_floor):,.2f} "
                     f"(peak: ${check_peak:,.2f})"
                 )
 
@@ -688,23 +703,24 @@ class RiskManager:
             return min(0.15, (atr * self._config.stop_loss_atr_multiplier) / current_price)
         return 0.05  # 5% default fallback
 
-    def record_pnl(self, pnl_usd: float) -> None:
+    def record_pnl(self, pnl_usd: Decimal) -> None:
         """Record realized P&L for daily tracking."""
         self._daily_pnl += pnl_usd
 
-    def set_daily_pnl(self, pnl_usd: float) -> None:
+    def set_daily_pnl(self, pnl_usd: Decimal) -> None:
         """Set daily P&L to a specific value (e.g., loaded from DB on restart)."""
         self._daily_pnl = pnl_usd
 
     def reset_daily(self) -> None:
         """Reset daily P&L counter (call at start of each trading day)."""
-        self._daily_pnl = 0.0
+        self._daily_pnl = Decimal('0')
 
     def _reject(self, reason: str, pair: str = '?') -> RiskAssessment:
         logger.info(f"{Colors.WARNING}[Risk]{Colors.RESET} REJECTED [{pair}]: {reason}")
+        z = Decimal('0')
         return RiskAssessment(
-            approved=False, position_size_usd=0, position_size_qty=0,
-            stop_loss_price=0, take_profit_price=0,
-            risk_usd=0, reward_usd=0, reward_risk_ratio=0,
+            approved=False, position_size_usd=z, position_size_qty=z,
+            stop_loss_price=z, take_profit_price=z,
+            risk_usd=z, reward_usd=z, reward_risk_ratio=z,
             rejection_reason=reason,
         )

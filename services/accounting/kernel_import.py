@@ -5,9 +5,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_THIRD = Path(__file__).resolve().parents[2] / "third_party"
-if str(_THIRD) not in sys.path:
-    sys.path.insert(0, str(_THIRD))
+_ROOT = Path(__file__).resolve().parents[2]
+# Prefer repo-root `ledger/` (main v0.4.5) then `third_party/`
+for _p in (_ROOT, _ROOT / "third_party"):
+    if (_p / "ledger").is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+        break
 
 # Re-export common symbols after path setup
 from ledger.money import Money, register_scale_resolver  # noqa: E402

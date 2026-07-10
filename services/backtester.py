@@ -478,10 +478,10 @@ class Backtester:
                                 grid_entry_value = Decimal(str(grid_entry)) * Decimal(str(grid_qty))
                                 grid_exit_value = Decimal(str(grid_exit)) * Decimal(str(grid_qty))
                                 entry_fee = float(calculate_fees(grid_entry_value, entry_type='maker').entry_fee_usd)
-                                exit_fee = float(calculate_fees(grid_exit_value, exit_type='taker').exit_fee_usd)
-                                fee_cost = entry_fee + exit_fee
+                                exit_fee = float(calculate_fees(Decimal(str(grid_exit_value)), exit_type='taker').exit_fee_usd)
+                                fee_cost = Decimal(str(entry_fee)) + Decimal(str(exit_fee))
                                 gross_pnl = grid_profit_per_unit * grid_qty
-                                net_pnl = gross_pnl - fee_cost
+                                net_pnl = gross_pnl - float(fee_cost)
 
                                 # Execute all grid fills -- live grids commit
                                 # to the fill at placement, so the backtest

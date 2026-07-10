@@ -230,8 +230,8 @@ class TestRiskManager:
         d = self._make_decision(confidence=0.85)
         r = self.rm.assess_trade(d, 0.65, 0.02, 60000, 20000, {})
         assert r.approved
-        assert r.position_size_usd > 0
-        assert r.stop_loss_price > 0
+        assert float(r.position_size_usd) > 0
+        assert float(r.stop_loss_price) > 0
         assert r.take_profit_price > 0
         assert r.reward_risk_ratio >= 1.5
 
@@ -243,7 +243,7 @@ class TestRiskManager:
         # Higher ATR should result in smaller position
         assert low_vol.approved
         assert high_vol.approved
-        assert high_vol.position_size_usd <= low_vol.position_size_usd
+        assert float(high_vol.position_size_usd) <= float(low_vol.position_size_usd)
 
     def test_daily_loss_limit(self):
         d = self._make_decision()
@@ -351,7 +351,7 @@ class TestRiskManager:
 
         assert low_wr.approved
         assert high_wr.approved
-        assert low_wr.position_size_usd < high_wr.position_size_usd
+        assert float(low_wr.position_size_usd) < float(high_wr.position_size_usd)
 
     def test_sell_always_approved(self):
         """SELL decisions should always pass risk gates (position exits)."""

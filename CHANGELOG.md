@@ -8,27 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] — accounting remediation (feat/accounting-remediation-phase1)
 
 ### Fixed (Accounting / Fees)
-- **fee_calculator:** starter Kraken tiers aligned with kraken-cli fee skill (maker **0.16%** / taker **0.26%**, not legacy 0.25%/0.40%); `parse_trade_volume_payload` + live rate override; `STARTER_ROUND_TRIP_FEE_PCT` = 0.42
-- **position_monitor:** FIFO realized P&L computed **before** persisting sell (A-02 — save-then-FIFO zeroed basis)
-- **portfolio_tracker:** `exclude_trade_ids` on FIFO realized; **under_relieved** fail-closed when sell exceeds lots (A-08)
-- **history sync:** dedupe by `venue_trade_id` before insert (A-01 dual UUID/`kraken_*` lots)
-- **trades schema:** `fee_currency`, `venue_trade_id`, `venue_order_id`, `client_order_id` + unique index
-- **recon:** structured `services.accounting.recon` report (CRITICAL/WARN) used by orchestrator
-- **adapter:** `fetch_trade_volume` (TradeVolume); prefer fee-in-quote (`fciq`) on create_order
-
-### Added (Phase 2–7 accounting completion)
-- **Shadow ledger:** vendored `third_party/ledger` + `ShadowLedger` multi-asset posts; wired on execute, monitor exit, history sync
-- **Phase 3 SoT:** portfolio cost basis prefers shadow open lots over float FIFO
-- **Phase 4:** Kraken Ledgers deposit/withdrawal → shadow funding posts
-- **TradeVolume refresh** on startup into fee estimates (`_volume_30d`, live maker/taker)
-- **Grid unification:** grid fills persist to `trades` + shadow (same FIFO chain)
-- **Order lifecycle** INTENT→SUBMITTED→FILLED on execute path
-- **Phase 7:** `GET /api/accounting/snapshot`, period hash in accounting_snapshot script
-- FillEvent, recon, lifecycle, shadow, portfolio-SoT tests
+- **fee_calculator:** starter Kraken tiers aligned with kraken-cli fee skill (maker **0.16%** / taker **0.26%**); `parse_trade_volume_payload` + live rate override
+- **position_monitor:** FIFO realized P&L computed **before** persisting sell (A-02)
+- **portfolio_tracker:** shadow open lots preferred for basis; `under_relieved` fail-closed (A-08)
+- **history sync:** dedupe by `venue_trade_id` (A-01)
+- **trades schema:** `fee_currency`, venue/client order ids
+- **recon / funding / lifecycle / books API** (Phases 2–7)
 
 ### Added
-- `services/accounting/` FillEvent + recon foundation
-- `scripts/accounting_snapshot.py`, accounting pytest suite, superpowers implementation plan
+- `services/accounting/` ShadowLedger, FillEvent, recon, lifecycle
+- `GET /api/accounting/snapshot`, `scripts/accounting_snapshot.py`
+
+## [0.4.5] - 2026-06-22
+
+### Added (Ledger Kernel + Exact Money Standards)
+- Vendored canonical Python ledger reference under `ledger/` / kernel helpers
+- `services/financial_kernel.py` double-entry proofs for fills
+- `Money.from_()` strict constructor; monetary dataclasses prefer Decimal
+
+### Changed (Precision & Hygiene)
+- portfolio_tracker, risk_manager, fee paths, backtester: Decimal for value math
+- CLAUDE.md documents ledger standards
+
+### Fixed
+- Float-for-money audit sites reduced; kernel proofs for buy/sell scenarios
 
 ## [0.4.4] - 2026-04-11
 
