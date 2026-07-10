@@ -1,4 +1,4 @@
-# GodzillaBot v0.5.0
+# GodzillaBot v0.5.1
 
 AI-enhanced crypto trading bot for **Kraken**, with **xAI Grok** trend signals, regime-based multi-strategy routing, and 10-gate risk management.
 
@@ -181,7 +181,7 @@ Check `id` first; skip if present. Total value = price × quantity (not stored a
 - **Recon** — Startup history sync + optional balance check; no auto-cancel of orphaned open orders.
 - **Backtest** — No live AI path; risk gates run when RiskManager is provided; grid sim simplified; optional slippage/spread friction.
 - **Dashboard** — Not mobile-first; config is JSON textarea (server-validated); apply often needs restart. Optional `GODZILLABOT_DASHBOARD_TOKEN`.
-- **Grid** — Still tracked in `grid_orders` / `total_profit_usd`; fills also persist to `trades` + shadow ledger (v0.5.0).
+- **Grid** — Still tracked in `grid_orders` / `total_profit_usd`; fills also persist to `trades` + shadow ledger (v0.5.1).
 - **Exchange** — Kraken only.
 
 ## Security

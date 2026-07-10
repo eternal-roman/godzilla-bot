@@ -1,6 +1,6 @@
 # GodzillaBot — Agent / maintainer notes
 
-v0.5.0 · Python 3.11+ · async · DDD layers · exact money (Decimal / ledger kernel)
+v0.5.1 · Python 3.11+ · async · DDD layers · exact money (Decimal / ledger kernel)
 
 **Repo:** `godzilla-bot` ([github.com/eternal-roman/godzilla-bot](https://github.com/eternal-roman/godzilla-bot))  
 **Package:** `godzilla-bot` · **CLI:** `godzillabot` · **Brand:** GodzillaBot (UI/titles)
@@ -74,7 +74,7 @@ RSI14, MACD, ATR, BB(20,2σ), EMA 9/21/55, Donchian 20+55 (both weighted), OBV, 
 - Shadow posts: `services/accounting` + `kernel_import` (`ledger/`).
 - Proof helpers: `services/financial_kernel.py` (`ledger_kernel/`).
 - SQLite stores REAL; reconstruct with Decimal.
-- Grid fills: `grid_orders` **and** `trades` + shadow (v0.5.0).
+- Grid fills: `grid_orders` **and** `trades` + shadow (v0.5.1).
 
 ## Fees
 
@@ -126,4 +126,4 @@ CHANGELOG: Keep a Changelog, dated `## [X.Y.Z]`, no `[Unreleased]`. Footer compa
 - Dashboard not mobile-optimized; config apply usually needs restart.
 - Kraken only.
 
-Historical audit dumps: `AUDIT_REPORT.md` (2026-04), `LEDGER_AUDIT_REPORT.md` (2026-06) — **archived**; many findings fixed in later releases (through v0.5.0). Prefer this file + README for current truth.
+Historical audit dumps: `AUDIT_REPORT.md` (2026-04), `LEDGER_AUDIT_REPORT.md` (2026-06) — **archived**; many findings fixed in later releases (through v0.5.1). Prefer this file + README for current truth.

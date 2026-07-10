@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-07-10
+
+### Changed
+- Repository renamed **GodzillaBot → godzilla-bot** (kebab-case); distribution name `godzilla-bot`; CLI remains `godzillabot`
+- CI: Dependabot (pip/npm/Actions), frontend production build job, concurrency + pip cache, Actions checkout@v7 / setup-python@v6 / setup-node@v6
+- Frontend deps: react/react-dom 19.2.7, react-router-dom 7.18.1, vite 8.1.4, typescript-eslint 8.63, eslint-plugin-react-refresh 0.5.3 (`npm audit` clean)
+- Docs: accuracy pass (fees 0.16%/0.26%, ~300 tests, React 19, grid→trades); compressed README/CLAUDE/`.cursorrules`; archived stale audit/plan banners
+
+### Fixed
+- `frontend/src/components/Logs/LogsPage.tsx` was ignored by bare `logs` gitignore (broke Linux CI typecheck); scoped to `/logs`
+
+### Removed
+- Stale remote branches (Dependabot noise, merged prep/fix/research branches)
+
 ## [0.5.0] - 2026-07-10
 
 ### Added (Accounting system Phases 1–7)
@@ -20,10 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **portfolio_tracker:** shadow open lots preferred for basis; `under_relieved` fail-closed (A-08)
 - **history sync:** dedupe by `venue_trade_id` (A-01)
 - **trades schema:** `fee_currency`, venue/client order ids
-
-### Changed (Docs)
-- README, CLAUDE, `.cursorrules`, frontend/SECURITY notes aligned to v0.5.0 (fees 0.16/0.26, ~300 tests, React 19, grid→trades, log path `data/`)
-- Marked AUDIT_REPORT, LEDGER_AUDIT_REPORT, and accounting plans as archived historical
 
 ## [0.4.5] - 2026-06-22
 
@@ -437,6 +447,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Deprecated sentiment formatting method
 
+[0.5.1]: https://github.com/eternal-roman/godzilla-bot/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/eternal-roman/godzilla-bot/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/eternal-roman/godzilla-bot/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/eternal-roman/godzilla-bot/compare/v0.4.3...v0.4.4
