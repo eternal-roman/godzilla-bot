@@ -1,5 +1,10 @@
 # GodzillaBot v0.5.5
 
+> **STATUS: SUPERSEDED / ARCHIVED (2026-08-07)** — Not under active development.
+> Forward trading work lives in **[eternal-roman/hydra](https://github.com/eternal-roman/hydra)**.
+> This repo is preserved for history and reference (shadow-ledger experiments, prior dashboard).
+> Do not open feature work here without an explicit un-archive decision.
+
 Kraken spot trading bot: regime-based strategies, optional xAI Grok trend signals, 10 risk gates, shadow ledger (Decimal), FastAPI + React dashboard.
 
 **Repo:** [eternal-roman/godzilla-bot](https://github.com/eternal-roman/godzilla-bot) · **Package:** `godzilla-bot` · **CLI:** `godzillabot`
